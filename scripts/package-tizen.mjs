@@ -147,6 +147,17 @@ function validateStoreServiceOptions({
   storeBuild,
   serviceMetadataXml
 }) {
+  // The services are only mandatory for Store builds on Tizen >= 5; on
+  // Tizen 3.0 they are never packaged, so only the metadata shape matters.
+  if (Number.parseInt(compatibilityPolicy.tizenRequiredVersion, 10) < 5) {
+    if (serviceMetadataXml && !/^<tizen:metadata\b[\s\S]*\/>$/.test(serviceMetadataXml)) {
+      throw new Error(
+        "TIZEN_SERVICE_METADATA_XML must contain one self-closing <tizen:metadata .../> element."
+      );
+    }
+    return;
+  }
+
   if (storeBuild && !includeEngineFsService) {
     throw new Error(
       "Tizen Store packaging must include the local EngineFS service so supported TVs retain torrent/P2P playback. " +
@@ -455,9 +466,9 @@ function parseArgs(argv) {
     envSourcePath: process.env.TIZEN_ENV_SOURCE || "",
     storeBuild,
     includeEngineFsService:
-      configuredIncludeService == null ? true : isTruthy(configuredIncludeService),
+      configuredIncludeService == null ? false : isTruthy(configuredIncludeService),
     includePluginService:
-      configuredIncludePluginService == null ? true : isTruthy(configuredIncludePluginService),
+      configuredIncludePluginService == null ? false : isTruthy(configuredIncludePluginService),
     signingProfile: process.env.TIZEN_SECURITY_PROFILE || "",
     tizenCli: process.env.TIZEN_CLI || "tizen",
     serviceMetadataXml: String(process.env.TIZEN_SERVICE_METADATA_XML || "").trim()
