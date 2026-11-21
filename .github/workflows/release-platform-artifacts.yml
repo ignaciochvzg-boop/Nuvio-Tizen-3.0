@@ -11,6 +11,7 @@ on:
 
 jobs:
   resolve-release-payload:
+    if: github.repository_owner == 'NuvioMedia'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -27,6 +28,7 @@ jobs:
           fi
 
   build-webos-release:
+    if: github.repository_owner == 'NuvioMedia'
     runs-on: ubuntu-latest
     needs: resolve-release-payload
     permissions:
@@ -96,6 +98,7 @@ jobs:
         run: gh release upload "$TAG_NAME" "$PACKAGE_NAME" --clobber
 
   update-webos-metadata:
+    if: github.repository_owner == 'NuvioMedia'
     runs-on: ubuntu-latest
     needs:
       - resolve-release-payload
@@ -155,6 +158,7 @@ jobs:
           git push origin HEAD:main
 
   build-tizen-release:
+    if: github.repository_owner == 'NuvioMedia'
     runs-on: ubuntu-latest
     needs: resolve-release-payload
     permissions:
@@ -220,6 +224,7 @@ jobs:
         run: gh release upload "$TAG_NAME" "$PACKAGE_NAME" --clobber
 
   build-windows-installer-release:
+    if: github.repository_owner == 'NuvioMedia'
     runs-on: windows-latest
     needs:
       - resolve-release-payload
@@ -271,6 +276,7 @@ jobs:
         run: gh release upload "$env:TAG_NAME" "$env:INSTALLER_NAME" --repo "$env:SOURCE_REPO" --clobber
 
   build-mac-installer-release:
+    if: github.repository_owner == 'NuvioMedia'
     # Build each architecture natively so Electron and bundled .node modules
     # are produced for the same CPU architecture.
     strategy:
@@ -357,6 +363,7 @@ jobs:
         run: gh release upload "$TAG_NAME" "$INSTALLER_NAME" --repo "$SOURCE_REPO" --clobber
 
   build-linux-installer-release:
+    if: github.repository_owner == 'NuvioMedia'
     runs-on: ubuntu-latest
     needs:
       - resolve-release-payload
@@ -416,6 +423,7 @@ jobs:
         run: gh release upload "$TAG_NAME" "$INSTALLER_NAME" "$CLI_NAME" --repo "$SOURCE_REPO" --clobber
 
   build-ios-installer-release:
+    if: github.repository_owner == 'NuvioMedia'
     runs-on: macos-latest
     needs:
       - resolve-release-payload
@@ -485,6 +493,7 @@ jobs:
         run: gh release upload "$TAG_NAME" "$INSTALLER_NAME" "$SOURCE_NAME" --repo "$SOURCE_REPO" --clobber
 
   build-android-installer-release:
+    if: github.repository_owner == 'NuvioMedia'
     runs-on: ubuntu-latest
     needs:
       - resolve-release-payload
