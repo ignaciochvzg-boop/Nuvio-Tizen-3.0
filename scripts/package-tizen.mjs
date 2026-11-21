@@ -118,7 +118,7 @@ function buildConfigXml({
 <widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets" id="${defaultWidgetUri}" version="${version}" viewmodes="maximized">
   <access origin="*" subdomains="true"/>
   <tizen:application id="${appId}" package="${packageId}" required_version="${compatibilityPolicy.tizenInstallMinimumVersion}"/>
-  <author href="${defaultWidgetUri}">Nuvio</author>
+  <author href="https://github.com/ignaciochvzg-boop/NuvioTVSmart" email="282104966+ignaciochvzg-boop@users.noreply.github.com">Ignacio Chávez</author>
   <content src="index.html"/>
   <feature name="http://tizen.org/feature/screen.size.all"/>
 ${serviceFeature}  <icon src="icon.png"/>
@@ -530,6 +530,16 @@ function parseArgs(argv) {
 
   if (!options.appId || !options.packageId) {
     throw new Error("Tizen app id and package id are required.");
+  }
+
+  // Tizen exige package id de exactamente 10 caracteres alfanuméricos; un
+  // valor a medias genera un .wgt que la TV no puede instalar.
+  if (!/^[A-Za-z0-9]{10}$/.test(options.packageId)) {
+    throw new Error(
+      `Invalid Tizen package id "${options.packageId}". ` +
+        "A Tizen package id must be exactly 10 alphanumeric characters (A-Z, a-z, 0-9), " +
+        "e.g. NuvioTV001."
+    );
   }
 
   if (options.storeBuild && !options.signingProfile) {
