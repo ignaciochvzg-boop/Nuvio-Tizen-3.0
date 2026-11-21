@@ -418,6 +418,22 @@ async function stagePackage({
   await pruneCssFileForPlatform(path.join(stagingDir, "css", "bundle.css"), "tizen");
   // webOS-only library; nothing in the Tizen package references it.
   await rm(path.join(stagingDir, "assets", "libs", "webOSTV.js"), { force: true });
+  // Tizen 3.0 (Chromium 47) no tiene WebAssembly: estas piezas nunca se ejecutan.
+  const tizen3UnusedPaths = [
+    "assets/libs/quickjs-emscripten.global.js",
+    "assets/libs/quickjs-mvp.wasm",
+    "assets/libs/quickjs-emscripten.LICENSE",
+    "assets/libs/libbitsub_bg.wasm",
+    "assets/libs/libbitsub.LICENSE",
+    "assets/runtime/plugin-worker.js"
+  ];
+  if (Number.parseInt(compatibilityPolicy.tizenRequiredVersion, 10) < 5) {
+    await Promise.all(
+      tizen3UnusedPaths.map((relativePath) =>
+        rm(path.join(stagingDir, relativePath), { force: true })
+      )
+    );
+  }
   if (includeEngineFsService) {
     await stageTizenEngineFsService();
   }
