@@ -23,19 +23,21 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 
 ### No funciona ❌
 
-- **Torrents / streams P2P**: **no funcionan en Tizen**. No es una omisión de este port: la propia aplicación lo indica en pantalla (*«Torrent/P2P streaming is not supported on this TV»*) y su código desactiva el motor P2P en Tizen. Útil solo con addons HTML.
+- **Torrents / streams P2P**: **no funcionan en Tizen**. No es una omisión de este port: la propia aplicación lo indica en pantalla (_«Torrent/P2P streaming is not supported on this TV»_) y su código desactiva el motor P2P en Tizen. Útil solo con addons HTML.
 
 ## Rendimiento medido (UN58MU6120F)
 
-| Métrica | Resultado |
-|---|---|
-| Procesado de variables CSS (antes, cuello de botella) | 57,6 s → **9,5 s**, y sin bloquear la interfaz |
-| Contenido visible tras arrancar | 76–92 s → **~14,5 s** |
-| Movimiento D-pad | 25–111 ms por pulsación (media 52 ms) |
-| Tarjeta de stream → pantalla de reproductor | **1,4 s** |
-| Reproducción | 1080p en tiempo real, 35 min de buffer, 0 errores |
-| Pósters / tarjetas del inicio | 204×314 / 212×322 (idéntico al original) |
-| Almacenamiento | 159 KB en localStorage, 61 MB de heap, sin escrituras a disco |
+> Cifras **medidas en 1.4.4** (versión base; no se han re-medido en fases posteriores del fork).
+
+| Métrica                                               | Resultado                                                     |
+| ----------------------------------------------------- | ------------------------------------------------------------- |
+| Procesado de variables CSS (antes, cuello de botella) | 57,6 s → **9,5 s**, y sin bloquear la interfaz                |
+| Contenido visible tras arrancar                       | 76–92 s → **~14,5 s**                                         |
+| Movimiento D-pad                                      | 25–111 ms por pulsación (media 52 ms)                         |
+| Tarjeta de stream → pantalla de reproductor           | **1,4 s**                                                     |
+| Reproducción                                          | 1080p en tiempo real, 35 min de buffer, 0 errores             |
+| Pósters / tarjetas del inicio                         | 204×314 / 212×322 (idéntico al original)                      |
+| Almacenamiento                                        | 159 KB en localStorage, 61 MB de heap, sin escrituras a disco |
 
 ## Instalación
 
@@ -51,29 +53,43 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
 
 1. **TV — Developer Mode**: instala la app **«Developer Mode»** desde la tienda de la TV, introduce la IP de tu PC, actívalo y **reinicia la TV**.
 2. **Conectar**: `sdb connect <IP-DE-LA-TV>`.
-3. **Certificado**: en Tizen Studio abre *Certificate Manager* → *+* → **Author** (alias y contraseña; anótalos). Es el que permite instalar en modo desarrollador.
-4. **Compilar**: en este repositorio:
+3. **Certificado**: en Tizen Studio abre _Certificate Manager_ → _+_ → **Author** (alias y contraseña; anótalos). Es el que permite instalar en modo desarrollador.
+4. **Configuración de claves (`local.properties`)** — recomendado antes de compilar:
+
+   ```bash
+   cp local.example.properties local.properties
+   ```
+
+   Rellena `local.properties` con tus propias claves y **no la subas nunca al repositorio**. Sin `NUVIO_SUPABASE_URL`, `NUVIO_SUPABASE_ANON_KEY` y `TMDB_API_KEY` la app compila igual, pero **sin login por QR ni metadatos TMDB** (el build avisa con `WARNING: using local.example.properties as fallback`). Si prefieres que el build falle cuando falten claves:
+
+   ```bash
+   NUVIO_REQUIRE_LOCAL_PROPERTIES=1 npm run package:tizen
+   ```
+
+5. **Compilar**: en este repositorio:
 
    ```bash
    npm install
    npm run package:tizen
    ```
 
-   genera el paquete `NuvioTV001_1.3.7.wgt`.
-5. **Firmar** (reemplaza `<alias>` por el de tu certificado):
+   genera el paquete `NuvioTV001_1.4.4.wgt` (la versión sale de `package.json`).
+
+6. **Firmar** (reemplaza `<alias>` por el de tu certificado):
 
    ```bash
-   tizen package -t wgt -s <alias> -o salida -- NuvioTV001_1.3.7.wgt
+   tizen package -t wgt -s <alias> -o salida -- NuvioTV001_1.4.4.wgt
    ```
-6. **Instalar** en la TV:
+
+7. **Instalar** en la TV:
 
    ```bash
    python scripts/sdb_install.py <IP-DE-LA-TV>
    ```
 
-   (o `sdb install salida/NuvioTV001_1.3.7.wgt`).
+   (o `sdb install salida/NuvioTV001_1.4.4.wgt`).
 
-7. Abre la app en la TV y **inicia sesión escaneando el QR** con tu teléfono (con sesión en Nuvio).
+8. Abre la app en la TV y **inicia sesión escaneando el QR** con tu teléfono (con sesión en Nuvio).
 
 ## Cambios respecto al proyecto original
 
@@ -84,6 +100,15 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
 - `Node.isConnected` polyfill (posters del inicio).
 - `startFragPrefetch` activado (primer fragmento de vídeo antes).
 - Política de compatibilidad: Tizen 2017 / 3.0 / Chromium 47.
+- Paquete lean para Tizen 3.0: sin EngineFS/Plugin service, sin QuickJS/WASM/plugin-worker (Chromium 47 no soporta WebAssembly).
+- Autor propio en `config.xml`; se conserva el package id (`NuvioTV001`) para que actualizar no borre sesión ni claves.
+- Prueba automática del contenido del paquete (`npm run test:tizen-lean`).
+
+## Limitaciones conocidas
+
+- **Torrents/P2P y plugins JS no existen en Tizen 3.0**: el paquete lean no incluye los servicios EngineFS/Plugin ni QuickJS/WASM (Chromium 47 no soporta WebAssembly).
+- **Debrid sin probar**: Real-Debrid y similares no se han probado en este equipo; no se afirma ni que funcionen ni que fallen.
+- **`crypto-js` está deprecado**: se mantiene por compatibilidad con Chromium 47, donde WebCrypto completo no está garantizado.
 
 ## Licencia y atribución
 

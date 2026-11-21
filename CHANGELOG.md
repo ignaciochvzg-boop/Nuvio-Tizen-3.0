@@ -1,3 +1,13 @@
+## Fork Tizen 3.0 — lean build
+
+### Cambios del fork
+
+- Paquete lean para Tizen 3.0: sin EngineFS/Plugin service, sin QuickJS/WASM/plugin-worker (Chromium 47 no soporta WebAssembly); el `.wgt` baja de 8.05 MB a 5.34 MB
+- Autor propio en `config.xml` y validación del package id; se conserva el package id (`NuvioTV001`) para que actualizar no borre sesión ni claves
+- Prueba automática del contenido del paquete (`npm run test:tizen-lean`), añadida al final de la cadena `npm test`
+- Workflow propio de CI para el fork (`tizen-ci.yml`) y release de webOS del upstream desactivado en el fork
+- README: versión correcta (1.4.4), sección de claves (`local.properties`) y limitaciones conocidas
+
 ## 1.3.11
 
 ### Improvements & Fixes
