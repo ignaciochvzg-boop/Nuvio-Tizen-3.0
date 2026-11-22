@@ -1,4 +1,10 @@
+/* global __NUVIO_FORK_REVISION__ */
 const runtimeEnv = globalThis.__NUVIO_ENV__ || {};
+
+// Revisión del fork (fork.json), inyectada por scripts/build.mjs junto a
+// __NUVIO_APP_VERSION__. Los releases del fork usan tags vX.Y.Z-t<revisión>.
+export const FORK_REVISION =
+  typeof __NUVIO_FORK_REVISION__ !== "undefined" ? Number(__NUVIO_FORK_REVISION__) || 0 : 0;
 
 export const SUPABASE_URL = String(runtimeEnv.NUVIO_SUPABASE_URL || "").trim();
 export const SUPABASE_ANON_KEY = String(runtimeEnv.NUVIO_SUPABASE_ANON_KEY || "").trim();

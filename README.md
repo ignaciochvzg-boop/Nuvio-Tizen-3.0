@@ -91,6 +91,16 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
 
 8. Abre la app en la TV y **inicia sesión escaneando el QR** con tu teléfono (con sesión en Nuvio).
 
+## Actualizar
+
+La app **no se auto-instala**: en Tizen 3.0 una app normal no puede instalar paquetes, y el `.wgt` firmado solo se instala en las TV incluidas en el DUID del certificado con el que se firmó. Por eso la app **avisa cuando sale una versión nueva** y te explica cómo actualizar.
+
+1. Cuando haya una versión nueva (p. ej. `v1.4.5-t1`), la TV muestra un aviso con tres opciones: **Cómo actualizar** (abre esta guía en un QR para escanear con el teléfono), **Más tarde** (se vuelve a avisar en la próxima comprobación) y **No avisar de esta versión**.
+2. En el PC, descarga el `.wgt` de la [última release del fork](https://github.com/ignaciochvzg-boop/NuvioTVSmart/releases/latest).
+3. Firma e instala igual que en [Instalación](#instalación) (pasos 6 y 7): **mismo `package id` y mismo certificado de autor**, para que la actualización no borre sesión ni claves.
+
+Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.4.4-t1`): el `config.xml` de Tizen solo admite versiones numéricas `x.y.z`, así que la revisión del fork vive aparte en `fork.json` (se inyecta al compilar como `FORK_REVISION`).
+
 ## Cambios respecto al proyecto original
 
 - Compilación a dos etapas (esbuild + Babel) con verificador de sintaxis para Chromium 47.
@@ -109,6 +119,7 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
 - **Torrents/P2P y plugins JS no existen en Tizen 3.0**: el paquete lean no incluye los servicios EngineFS/Plugin ni QuickJS/WASM (Chromium 47 no soporta WebAssembly).
 - **Debrid sin probar**: Real-Debrid y similares no se han probado en este equipo; no se afirma ni que funcionen ni que fallen.
 - **`crypto-js` está deprecado**: se mantiene por compatibilidad con Chromium 47, donde WebCrypto completo no está garantizado.
+- **No se auto-actualiza**: en Tizen 3.0 una app normal no puede instalar paquetes (la app avisa y explica cómo actualizar, ver [Actualizar](#actualizar)); además, el `.wgt` firmado solo se instala en las TV incluidas en el DUID del certificado con el que se firmó.
 
 ## Licencia y atribución
 

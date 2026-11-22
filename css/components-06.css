@@ -129,6 +129,27 @@
   text-align: center;
 }
 
+/* The prompt carries three actions now: cap the notes so the whole panel
+   (48px padding + title + notes + 3×80px buttons) still fits a 1080p
+   title-safe area instead of spilling past the bottom edge. */
+.app-update-dialog .app-update-notes {
+  max-height: min(30vh, 320px);
+}
+
+/* "Cómo actualizar": QR to the fork's README update guide. White frame like
+   .qr-code-frame so phone cameras can scan it off the TV; the canvas keeps
+   its 320px bitmap and scales down into the frame. */
+.app-update-qr {
+  align-self: center;
+  background: #ffffff;
+  border-radius: 16px;
+  box-sizing: border-box;
+  display: block;
+  height: min(24vh, 240px);
+  padding: 10px;
+  width: min(24vh, 240px);
+}
+
 /* Playback crash notice — one-shot dialog reporting an abrupt process death
    during the previous session (AVPlay can kill the app outside try/catch). */
 

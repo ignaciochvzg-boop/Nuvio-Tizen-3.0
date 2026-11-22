@@ -2050,6 +2050,15 @@
     <string name="update_error_check_failed">Update check failed</string>
     <string name="update_error_download_failed">Download failed</string>
     <string name="update_error_apk_missing">Downloaded file is missing</string>
+    <string name="update_new_version_available">New version {{tag}} available</string>
+    <string name="update_how_to_update">How to update</string>
+    <string name="update_later">Later</string>
+    <string name="update_dont_notify_version">Don\'t notify me about this version</string>
+    <string name="update_how_to_subtitle">Scan the QR code with your phone to open the update guide.</string>
+    <string name="update_how_to_scan_qr">Scan to open the update guide on your phone</string>
+    <string name="update_how_to_step_download">Download the .wgt from the release page</string>
+    <string name="update_how_to_step_sign">Sign it with your own Samsung certificate</string>
+    <string name="update_how_to_step_install">Install it over the current app (same package id and author certificate)</string>
     <string name="profile_pin_save_error">Could not save PIN. Try again.</string>
     <string name="profile_pin_locked">Profile is locked. Try again in %1$ds.</string>
     <string name="profile_pin_invalid">Invalid PIN. Try again.</string>

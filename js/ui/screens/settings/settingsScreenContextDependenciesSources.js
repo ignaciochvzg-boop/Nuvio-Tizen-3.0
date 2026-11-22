@@ -151,6 +151,8 @@ export { renderLoadingIndicator } from "../../components/loadingIndicator.js";
 
 export { getLatestAppUpdate } from "../../../core/update/appUpdateService.js";
 
+export { FORK_UPDATE_DISMISSED_TAG_KEY } from "../../../core/update/updateNotifier.js";
+
 export { showAppUpdatePrompt } from "../../components/appUpdatePrompt.js";
 
 export {
@@ -161,6 +163,7 @@ export {
   SETTINGS_MARQUEE_VELOCITY_PX_PER_SECOND,
   CURRENT_APP_VERSION,
   SETTINGS_VERSION_LABEL,
+  SETTINGS_FORK_VERSION_LABEL,
   PRIVACY_URL,
   formatHalfStepSettingValue,
   NEXT_EPISODE_THRESHOLD_MODE_OPTIONS,

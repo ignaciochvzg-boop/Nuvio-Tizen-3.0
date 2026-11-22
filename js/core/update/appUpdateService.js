@@ -1,7 +1,38 @@
-const LATEST_RELEASE_URL = "https://api.github.com/repos/NuvioMedia/NuvioTVSmart/releases/latest";
+import { FORK_RELEASES_API_URL } from "../../config/forkInfo.js";
+import { FORK_REVISION } from "../../config.js";
+
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_RETRY_DELAY_MS = 2000;
 const DEFAULT_MAX_ATTEMPTS = 2;
+
+// Tags del fork: "1.4.5", "v1.4.5" o "v1.4.4-t2" (versión base + -t + revisión
+// del fork, porque el config.xml de Tizen solo admite versiones x.y.z).
+const TAG_PATTERN = /^[vV]?(\d+(?:\.\d+)*)(?:-t(\d+))?$/;
+
+export function parseReleaseTag(tag) {
+  const match = String(tag || "").trim().match(TAG_PATTERN);
+  if (!match) {
+    return null;
+  }
+  return { parts: match[1].split(".").map(Number), revision: match[2] ? Number(match[2]) : 0 };
+}
+
+export function isRemoteReleaseNewer(remoteTag, localVersion, localRevision = 0) {
+  const remote = parseReleaseTag(remoteTag);
+  const local = parseReleaseTag(localVersion);
+  if (!remote || !local) {
+    return false; // tags desconocidos (p. ej. del upstream) nunca disparan aviso
+  }
+  const length = Math.max(remote.parts.length, local.parts.length);
+  for (let index = 0; index < length; index += 1) {
+    const remotePart = remote.parts[index] || 0;
+    const localPart = local.parts[index] || 0;
+    if (remotePart !== localPart) {
+      return remotePart > localPart;
+    }
+  }
+  return remote.revision > Number(localRevision || 0);
+}
 
 export function normalizeAppVersion(raw) {
   return String(raw || "")
@@ -72,6 +103,7 @@ export function parseLatestRelease(release) {
 
 export async function getLatestAppUpdate({
   currentVersion,
+  localRevision = FORK_REVISION,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS
 } = {}) {
@@ -84,7 +116,7 @@ export async function getLatestAppUpdate({
   let timeoutId = null;
 
   try {
-    const request = fetchImpl(LATEST_RELEASE_URL, {
+    const request = fetchImpl(FORK_RELEASES_API_URL, {
       method: "GET",
       headers: {
         Accept: "application/vnd.github+json"
@@ -112,7 +144,7 @@ export async function getLatestAppUpdate({
     }
 
     const release = parseLatestRelease(await response.json());
-    if (!release || !isRemoteAppVersionNewer(release.tag, currentVersion)) {
+    if (!release || !isRemoteReleaseNewer(release.tag, currentVersion, localRevision)) {
       return null;
     }
     return release;
@@ -130,6 +162,7 @@ function isRetryableUpdateCheckError(error) {
 
 export async function getLatestAppUpdateWithRetry({
   currentVersion,
+  localRevision = FORK_REVISION,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   retryDelayMs = DEFAULT_RETRY_DELAY_MS,
@@ -140,7 +173,7 @@ export async function getLatestAppUpdateWithRetry({
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      return await getLatestAppUpdate({ currentVersion, fetchImpl, timeoutMs });
+      return await getLatestAppUpdate({ currentVersion, localRevision, fetchImpl, timeoutMs });
     } catch (error) {
       lastError = error;
       if (attempt >= attempts || !isRetryableUpdateCheckError(error)) {

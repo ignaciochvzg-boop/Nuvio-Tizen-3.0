@@ -2446,6 +2446,15 @@ Utilizas esta función bajo tu entera responsabilidad. P2P se puede desactivar e
     <string name="update_error_check_failed">Error al buscar actualizaciones</string>
     <string name="update_error_download_failed">Error en la descarga</string>
     <string name="update_error_apk_missing">Falta el archivo descargado</string>
+    <string name="update_new_version_available">Nueva versión {{tag}} disponible</string>
+    <string name="update_how_to_update">Cómo actualizar</string>
+    <string name="update_later">Más tarde</string>
+    <string name="update_dont_notify_version">No avisar de esta versión</string>
+    <string name="update_how_to_subtitle">Escanea el código QR con tu teléfono para abrir la guía de actualización.</string>
+    <string name="update_how_to_scan_qr">Escanea para abrir la guía de actualización en tu teléfono</string>
+    <string name="update_how_to_step_download">Descarga el .wgt desde la página del release</string>
+    <string name="update_how_to_step_sign">Fírmalo con tu propio certificado Samsung</string>
+    <string name="update_how_to_step_install">Instálalo sobre la app actual (mismo package id y certificado de autor)</string>
     <string name="profile_pin_save_error">No se pudo guardar el PIN. Inténtalo de nuevo.</string>
     <string name="profile_pin_locked">El perfil está bloqueado. Inténtalo de nuevo en %1$ds.</string>
     <string name="profile_pin_invalid">PIN no válido. Inténtalo de nuevo.</string>

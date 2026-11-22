@@ -8,6 +8,8 @@ import { addonRepository } from "../../../data/repository/addonRepository.js";
 
 import { LocalStore } from "../../../core/storage/localStore.js";
 
+import { FORK_REVISION } from "../../../config.js";
+
 import { SessionStore } from "../../../core/storage/sessionStore.js";
 
 import { TmdbSettingsStore } from "../../../data/local/tmdbSettingsStore.js";
@@ -149,6 +151,10 @@ export const SETTINGS_MARQUEE_VELOCITY_PX_PER_SECOND = 90;
 export const CURRENT_APP_VERSION = typeof __NUVIO_APP_VERSION__ !== "undefined" ? __NUVIO_APP_VERSION__ : "0.0.0";
 
 export const SETTINGS_VERSION_LABEL = formatSettingsVersionLabel(CURRENT_APP_VERSION);
+
+// Versión + revisión del fork (fork.json): los releases del fork son vX.Y.Z-tN.
+export const SETTINGS_FORK_VERSION_LABEL =
+  FORK_REVISION > 0 ? `${SETTINGS_VERSION_LABEL}-t${FORK_REVISION}` : SETTINGS_VERSION_LABEL;
 
 export const PRIVACY_URL = "https://nuvio.tv/privacy-policy";
 

@@ -39,6 +39,13 @@ import { LocalStore } from "./core/storage/localStore.js";
 import { I18n } from "./i18n/index.js";
 import { getLatestAppUpdateWithRetry } from "./core/update/appUpdateService.js";
 import { shouldShowUpdate } from "./core/update/updateBannerPolicy.js";
+import {
+  FORK_UPDATE_STARTUP_DELAY_MS,
+  FORK_UPDATE_LAST_CHECK_KEY,
+  FORK_UPDATE_DISMISSED_TAG_KEY,
+  shouldCheckForkUpdate,
+  readForkDismissedTag
+} from "./core/update/updateNotifier.js";
 import { showAppUpdatePrompt } from "./ui/components/appUpdatePrompt.js";
 import { showPlaybackCrashNoticeIfNeeded } from "./ui/components/playbackCrashNotice.js";
 import { clearPlaybackProbe } from "./core/player/playbackProbe.js";
@@ -120,7 +127,6 @@ let appShellRendered = false;
 let updateCheckStarted = false;
 
 const APP_VERSION = typeof __NUVIO_APP_VERSION__ !== "undefined" ? __NUVIO_APP_VERSION__ : "0.0.0";
-const UPDATE_DISMISSED_TAG_KEY = "app_update_dismissed_tag";
 const UPDATE_ROUTE_WAIT_TIMEOUT_MS = 60_000;
 
 // Settings icons are Material Icons ligatures from Google Fonts. The font only
@@ -196,6 +202,19 @@ async function checkForAppUpdateOnStartup() {
   }
   updateCheckStarted = true;
 
+  // Retardo de ~20 s: la comprobación no debe competir con el arranque de la
+  // TV (el primer pintado de Home y la restauración de sesión van primero).
+  await new Promise((resolve) => setTimeout(resolve, FORK_UPDATE_STARTUP_DELAY_MS));
+
+  // Máximo una comprobación automática cada 12 h; la de Ajustes → Acerca de es
+  // manual y no pasa por aquí. El intento se registra antes de tocar la red
+  // para no martillear GitHub con una TV que arranca sin conexión.
+  const lastCheckAt = LocalStore.get(FORK_UPDATE_LAST_CHECK_KEY, null);
+  if (!shouldCheckForkUpdate({ now: Date.now(), lastCheckAt })) {
+    return;
+  }
+  LocalStore.set(FORK_UPDATE_LAST_CHECK_KEY, Date.now());
+
   try {
     // Tizen can spend longer restoring the authenticated route because the
     // WebView and profile-sync requests start cold. Do not let a fast GitHub
@@ -208,14 +227,17 @@ async function checkForAppUpdateOnStartup() {
     if (!update) {
       return;
     }
-    const dismissedTag = LocalStore.get(UPDATE_DISMISSED_TAG_KEY, null);
+    const dismissedTag = readForkDismissedTag(LocalStore);
     if (!shouldShowUpdate({ isRemoteNewer: true, dismissedTag, updateTag: update.tag })) {
       return;
     }
     showAppUpdatePrompt(update, {
-      onClose: () => LocalStore.set(UPDATE_DISMISSED_TAG_KEY, update.tag)
+      onDismissVersion: () => LocalStore.set(FORK_UPDATE_DISMISSED_TAG_KEY, update.tag)
     });
   } catch (error) {
+    // Fallo de red o TLS (la TV 2017 puede no reconocer CA recientes): se
+    // registra una vez y no se insiste en esta sesión (updateCheckStarted ya
+    // está en true; el próximo intento será, como pronto, en 12 h).
     console.warn("App update check failed", error);
   }
 }

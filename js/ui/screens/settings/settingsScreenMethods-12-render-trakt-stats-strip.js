@@ -12,8 +12,10 @@ export function createSettingsScreenMethods12() {
     renderRootSidebar,
     getLatestAppUpdate,
     showAppUpdatePrompt,
+    LocalStore,
+    FORK_UPDATE_DISMISSED_TAG_KEY,
     CURRENT_APP_VERSION,
-    SETTINGS_VERSION_LABEL,
+    SETTINGS_FORK_VERSION_LABEL,
     PRIVACY_URL,
     SECTION_META,
     clamp,
@@ -126,8 +128,14 @@ export function createSettingsScreenMethods12() {
         await this.render({ refreshModel: false });
         try {
           const update = await getLatestAppUpdate({ currentVersion: CURRENT_APP_VERSION });
-          this.aboutUpdateStatus = update ? String(update.tag || "") : t("update_latest_version", {}, "You’re using the latest version.");
-          if (update) showAppUpdatePrompt(update);
+          this.aboutUpdateStatus = update ? String(update.tag || "") : t("update_latest_version", {}, "You're using the latest version.");
+          if (update) {
+            // "No avisar" guarda el tag descartado también desde Ajustes, para
+            // que el aviso automático no insista con la misma versión.
+            showAppUpdatePrompt(update, {
+              onDismissVersion: () => LocalStore.set(FORK_UPDATE_DISMISSED_TAG_KEY, update.tag)
+            });
+          }
         } catch (_) {
           this.aboutUpdateStatus = t("update_error_check_failed", {}, "Update check failed");
         }
@@ -145,7 +153,7 @@ export function createSettingsScreenMethods12() {
                 wrapperClass: "settings-about-wordmark"
               })}
               <p class="settings-about-copy">${t("settings.about.madeWithLove")}</p>
-              <p class="settings-about-copy">${t("settings.about.version", { version: SETTINGS_VERSION_LABEL })}</p>
+              <p class="settings-about-copy">${t("settings.about.version", { version: SETTINGS_FORK_VERSION_LABEL })}</p>
               <p class="settings-about-copy">${t("settings.about.portedBy")}</p>
             </div>
             <div class="settings-stack">

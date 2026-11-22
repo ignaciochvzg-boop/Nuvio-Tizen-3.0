@@ -1,8 +1,10 @@
 import { I18n } from "../../i18n/index.js";
 import { NuvioDialog } from "./nuvioDialog.js";
+import { QrCodeGenerator } from "../../core/qr/qrCodeGenerator.js";
+import { FORK_README_UPDATE_URL } from "../../config/forkInfo.js";
 
-function t(key, fallback) {
-  return I18n.t(key, {}, { fallback });
+function t(key, fallback, params = {}) {
+  return I18n.t(key, params, { fallback });
 }
 
 function normalizeReleaseNoteLine(rawLine) {
@@ -59,7 +61,10 @@ export function buildReleaseNotesContent(notes, documentRef = globalThis.documen
   return container;
 }
 
-export function showAppUpdatePrompt(update, { documentRef = globalThis.document, onClose } = {}) {
+export function showAppUpdatePrompt(
+  update,
+  { documentRef = globalThis.document, onClose, onDismissVersion } = {}
+) {
   if (!update || !documentRef?.body) {
     return null;
   }
@@ -67,9 +72,10 @@ export function showAppUpdatePrompt(update, { documentRef = globalThis.document,
   const content = documentRef.createElement("div");
   content.className = "app-update-content";
 
+  const tagText = /^[vV]/.test(update.tag) ? update.tag : `v${update.tag}`;
   const version = documentRef.createElement("div");
   version.className = "app-update-version";
-  version.textContent = /^[vV]/.test(update.tag) ? update.tag : `v${update.tag}`;
+  version.textContent = tagText;
   content.appendChild(version);
 
   const notesLabel = documentRef.createElement("div");
@@ -99,10 +105,109 @@ export function showAppUpdatePrompt(update, { documentRef = globalThis.document,
   };
 
   dialog = new NuvioDialog({
-    title: t("update_title", "App Update"),
+    title: t("update_new_version_available", "New version {{tag}} available", {
+      tag: tagText
+    }),
     subtitle: t(
       "update_installer_required",
       "Use Nuvio TV Installer to update the app on your TV."
+    ),
+    widthVw: 52.1,
+    panelClassName: "app-update-dialog",
+    actionsClassName: "app-update-actions",
+    content,
+    onVerticalNavigate(direction) {
+      const previous = notes.scrollTop;
+      notes.scrollTop += direction * Math.max(120, Math.round(notes.clientHeight * 0.7));
+      return notes.scrollTop !== previous;
+    },
+    buttons: [
+      {
+        key: "howto",
+        label: t("update_how_to_update", "How to update"),
+        onAction: () => {
+          close();
+          showAppUpdateHowToDialog(update, { documentRef });
+        }
+      },
+      {
+        key: "later",
+        label: t("update_later", "Later"),
+        onAction: close
+      },
+      {
+        key: "dismiss",
+        label: t("update_dont_notify_version", "Don't notify me about this version"),
+        onAction: () => {
+          close();
+          if (typeof onDismissVersion === "function") {
+            onDismissVersion();
+          }
+        }
+      }
+    ],
+    onDismiss: () => {
+      dialog = null;
+      notifyClosed();
+    }
+  });
+  dialog.mount(documentRef.body);
+  return dialog;
+}
+
+// "Cómo actualizar": QR al README del fork + pasos + notas de la versión.
+// Es un diálogo (no una ruta nueva) para no tocar router ni foco en la TV.
+export function showAppUpdateHowToDialog(update, { documentRef = globalThis.document } = {}) {
+  if (!documentRef?.body) {
+    return null;
+  }
+
+  const content = documentRef.createElement("div");
+  content.className = "app-update-content";
+
+  const qr = documentRef.createElement("canvas");
+  qr.className = "app-update-qr";
+  qr.setAttribute(
+    "aria-label",
+    t("update_how_to_scan_qr", "Scan to open the update guide on your phone")
+  );
+  content.appendChild(qr);
+
+  const notes = buildReleaseNotesContent(update?.notes, documentRef);
+  const steps = [
+    t("update_how_to_step_download", "Download the .wgt from the release page"),
+    t("update_how_to_step_sign", "Sign it with your own Samsung certificate"),
+    t(
+      "update_how_to_step_install",
+      "Install it over the current app (same package id and author certificate)"
+    )
+  ];
+  for (let index = steps.length - 1; index >= 0; index -= 1) {
+    const line = documentRef.createElement("div");
+    // Paragraph (not bullet): the steps are already numbered and
+    // .app-update-notes-bullet::before would paint an extra "•".
+    line.className = "app-update-notes-paragraph";
+    line.textContent = `${index + 1}. ${steps[index]}`;
+    notes.insertBefore(line, notes.firstChild);
+  }
+  content.appendChild(notes);
+
+  // Mismo generador que el login por QR: la librería se carga bajo demanda y
+  // el canvas se rellena solo cuando la librería llega.
+  QrCodeGenerator.generate(qr, FORK_README_UPDATE_URL, 320);
+
+  let dialog = null;
+  const close = () => {
+    const activeDialog = dialog;
+    dialog = null;
+    activeDialog?.destroy();
+  };
+
+  dialog = new NuvioDialog({
+    title: t("update_how_to_update", "How to update"),
+    subtitle: t(
+      "update_how_to_subtitle",
+      "Scan the QR code with your phone to open the update guide."
     ),
     widthVw: 52.1,
     panelClassName: "app-update-dialog",
@@ -122,7 +227,6 @@ export function showAppUpdatePrompt(update, { documentRef = globalThis.document,
     ],
     onDismiss: () => {
       dialog = null;
-      notifyClosed();
     }
   });
   dialog.mount(documentRef.body);

@@ -783,8 +783,20 @@ async function buildSubtitleAutoSyncWorker() {
   });
 }
 
+async function readForkRevision() {
+  try {
+    const raw = JSON.parse(await readFile(path.join(rootDir, "fork.json"), "utf8"));
+    const revision = Number(raw?.revision);
+    return Number.isFinite(revision) && revision > 0 ? Math.trunc(revision) : 0;
+  } catch (_) {
+    // Sin fork.json o inválido: revisión 0 (sin sufijo -t en el aviso).
+    return 0;
+  }
+}
+
 async function buildBundle() {
   const { version } = await readAppMetadata();
+  const forkRevision = await readForkRevision();
 
   // Chrome 47 boot markers (see scripts/splitLegacyBundle.mjs): every module
   // body starts with a title marker gated behind window.__NUVIO_BOOT_TRACE__
@@ -828,7 +840,8 @@ async function buildBundle() {
     metafile: true,
     define: {
       "process.env.NODE_ENV": '"production"',
-      __NUVIO_APP_VERSION__: JSON.stringify(version)
+      __NUVIO_APP_VERSION__: JSON.stringify(version),
+      __NUVIO_FORK_REVISION__: JSON.stringify(forkRevision)
     }
   });
   if (
