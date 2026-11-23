@@ -36,6 +36,7 @@ import {
 } from "./platform/tvRuntimePerformance.js";
 import { createFramePaceMonitor, storeMeasuredTvTier } from "./platform/tvAdaptiveTier.js";
 import { LocalStore } from "./core/storage/localStore.js";
+import { runVersionStamp } from "./core/storage/versionStamp.js";
 import { I18n } from "./i18n/index.js";
 import { getLatestAppUpdateWithRetry } from "./core/update/appUpdateService.js";
 import { shouldShowUpdate } from "./core/update/updateBannerPolicy.js";
@@ -61,6 +62,9 @@ import {
 
 // These legacy Web-only overrides are no longer user settings. Navigation now
 // uses the stable grid algorithm and simulator detection automatically.
+// Muy temprano: el sello de versión guarda/restaura la copia de la
+// actualización antes de que AuthManager.bootstrap() restaure la sesión.
+runVersionStamp();
 LocalStore.remove("strictDpadGridNavigation");
 LocalStore.remove("rotatedDpadMapping");
 

@@ -1,6 +1,7 @@
 import { AuthState } from "./authState.js";
 import { clearAccountLocalData, hasAccountLocalData } from "./accountLocalDataReset.js";
 import { SessionStore } from "../storage/sessionStore.js";
+import { markExplicitSignOut, clearExplicitSignOut } from "../storage/versionStamp.js";
 import { fetchSupabaseAuth } from "./supabaseAuthFetch.js";
 import { PluginCodeStore } from "../../data/local/pluginCodeStore.js";
 import { HomeCatalogSnapshotStore } from "../../data/local/homeCatalogSnapshotStore.js";
@@ -133,6 +134,11 @@ class AuthManagerClass {
     if (newState === AuthState.AUTHENTICATED && this.sessionAbortController?.signal?.aborted) {
       this.sessionAbortController = createAbortController();
     }
+    if (newState === AuthState.AUTHENTICATED) {
+      // Con sesión viva la copia de actualización ya no necesita restaurarse;
+      // la bandera de cierre explícito queda obsoleta al volver a entrar.
+      clearExplicitSignOut();
+    }
     this.state = newState;
     this.listeners.forEach((l) => l(newState));
   }
@@ -186,7 +192,7 @@ class AuthManagerClass {
       if (this.wasLastSessionRefreshTransientFailure() && SessionStore.accessToken) {
         this.setState(AuthState.AUTHENTICATED);
       } else if (this.state !== AuthState.SIGNED_OUT) {
-        await this.signOut();
+        await this.signOut({ keepAccountData: true });
       }
       return;
     }
@@ -245,8 +251,11 @@ class AuthManagerClass {
     this.setState(AuthState.AUTHENTICATED);
   }
 
-  async signOut() {
-    return this._teardownAccountSession({ serverSwitch: false, verify: false });
+  // keepAccountData: solo los cierres pedidos por el usuario (o cambio de
+  // cuenta confirmado) borran datos locales; refresh fallido, expiración o 401
+  // apagan la sesión pero conservan perfiles, progreso y claves (Fase 11).
+  async signOut({ keepAccountData = false } = {}) {
+    return this._teardownAccountSession({ serverSwitch: false, verify: false, keepAccountData });
   }
 
   clearAnonymousSession() {
@@ -277,13 +286,17 @@ class AuthManagerClass {
     return this._teardownAccountSession({ serverSwitch: true, verify: true });
   }
 
-  async _teardownAccountSession({ serverSwitch = false, verify = false } = {}) {
+  async _teardownAccountSession({
+    serverSwitch = false,
+    verify = false,
+    keepAccountData = false
+  } = {}) {
     const wasSignedOut = this.state === AuthState.SIGNED_OUT;
     const hadAccountSession =
       !SessionStore.isAnonymousSession &&
       (this.state === AuthState.AUTHENTICATED ||
         Boolean(SessionStore.accessToken || SessionStore.refreshToken));
-    const shouldClearAccountData = !serverSwitch || hadAccountSession;
+    const shouldClearAccountData = (!serverSwitch || hadAccountSession) && !keepAccountData;
     this.sessionGeneration += 1;
 
     if (this.sessionAbortController && !this.sessionAbortController.signal.aborted) {
@@ -327,6 +340,9 @@ class AuthManagerClass {
 
     let accountDataCleared = true;
     if (shouldClearAccountData) {
+      // Cierre explícito: suprime la restauración automática de la copia de
+      // actualización hasta que haya un login nuevo (Fase 11).
+      markExplicitSignOut();
       try {
         clearAccountLocalData();
       } catch (error) {
@@ -420,7 +436,7 @@ class AuthManagerClass {
           const responseBody = await res.text();
           if (isInvalidRefreshResponse(res.status, responseBody)) {
             this.lastRefreshFailureKind = "invalid";
-            await this.signOut();
+            await this.signOut({ keepAccountData: true });
             return false;
           }
 
@@ -643,7 +659,7 @@ class AuthManagerClass {
     if (!SessionStore.accessToken) {
       const refreshed = await this.refreshSessionIfNeeded();
       if (generation !== this.sessionGeneration || !refreshed || !SessionStore.accessToken) {
-        await this.signOut();
+        await this.signOut({ keepAccountData: true });
         throw new Error("Missing valid session token");
       }
     }
@@ -685,7 +701,7 @@ class AuthManagerClass {
         !this.wasLastSessionRefreshTransientFailure() &&
         this.state !== AuthState.SIGNED_OUT
       ) {
-        await this.signOut();
+        await this.signOut({ keepAccountData: true });
       }
       throw new Error(await res.text());
     }

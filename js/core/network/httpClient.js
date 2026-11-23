@@ -254,7 +254,10 @@ export async function httpRequest(url, options = {}) {
             (SessionStore.accessToken || SessionStore.refreshToken) &&
             !refreshFailedTransiently
           ) {
-            await AuthManager.signOut();
+            // 401 automático: apaga la sesión pero conserva los datos locales
+            // (perfiles, progreso, claves); solo un cierre pedido por el
+            // usuario borra cuenta (Fase 11).
+            await AuthManager.signOut({ keepAccountData: true });
           }
           const text = await response.text();
           const error = new Error(text);
