@@ -16,6 +16,7 @@ import { PlayerController } from "./core/player/playerController.js";
 import { AuthManager } from "./core/auth/authManager.js";
 import { AuthState } from "./core/auth/authState.js";
 import { DeviceSessionRegistration } from "./core/auth/deviceSessionRegistration.js";
+import { readMissingBackendConfig, resolveStartupAuthRoute } from "./core/auth/startupAuthRoute.js";
 import { ProfileManager } from "./core/profile/profileManager.js";
 import { MemberAccessRepository } from "./data/remote/supabase/memberAccessRepository.js";
 import { ProfileSyncService } from "./core/profile/profileSyncService.js";
@@ -124,7 +125,10 @@ const SIGNED_OUT_ALLOWED_ROUTES = new Set([
   "trakt",
   "authQrSignIn",
   "authSignIn",
-  "serverConnection"
+  "serverConnection",
+  // Fase 12: Ajustes debe seguir accesible sin sesión para llegar a
+  // "Claves y servicios" desde el estado "Configuración necesaria" del QR.
+  "settings"
 ]);
 let hasSelectedProfileThisSession = false;
 let appShellRendered = false;
@@ -879,7 +883,16 @@ async function bootstrapApp() {
       if (isSignedOutRouteAllowed()) {
         return;
       }
-      if (shouldBypassQr) {
+      // Fase 12: sin sesión el destino es siempre authQrSignIn; el atajo de
+      // invitado (skipAuthQrGate) solo se respeta con el backend completo -
+      // cuando faltan claves ningún salto puede omitir la pantalla QR/config.
+      const missingConfigKeys = readMissingBackendConfig();
+      const startupAuth = resolveStartupAuthRoute({
+        authenticated: false,
+        bypassQr: shouldBypassQr,
+        missingBackendConfig: missingConfigKeys
+      });
+      if (!startupAuth.showAuthQr) {
         // Honor "remember last profile" for guests too: skip the picker and go
         // straight in with the last profile (guests have no PIN).
         if (
@@ -914,7 +927,9 @@ async function bootstrapApp() {
       }
       const hasSeenQr = LocalStore.get("hasSeenAuthQrOnFirstLaunch");
       Router.navigate("authQrSignIn", {
-        onboardingMode: !hasSeenQr
+        onboardingMode: !hasSeenQr,
+        configNeeded: startupAuth.configNeeded,
+        missingConfigKeys
       });
     }
 

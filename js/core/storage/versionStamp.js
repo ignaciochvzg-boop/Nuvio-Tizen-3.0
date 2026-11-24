@@ -30,7 +30,9 @@ export const CRITICAL_BACKUP_KEYS = [
   "activeProfileId",
   "nuvioServerConfigurationV1",
   "themeSettings",
-  "fastHorizontalNavigationEnabled"
+  "fastHorizontalNavigationEnabled",
+  // Fase 12: claves del usuario (user-keys.js las aplica en cada arranque).
+  "nuvio.userKeys.v1"
 ];
 
 export function currentForkVersion() {

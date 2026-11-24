@@ -101,6 +101,31 @@ La app **no se auto-instala**: en Tizen 3.0 una app normal no puede instalar paq
 
 Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.4.4-t1`): el `config.xml` de Tizen solo admite versiones numéricas `x.y.z`, así que la revisión del fork vive aparte en `fork.json` (se inyecta al compilar como `FORK_REVISION`).
 
+<a id="claves"></a>
+## Claves y servicios
+
+**Las claves las pones tú**: este fork no incluye ni inventa claves de Supabase, TMDB, Trakt, Simkl ni Premiumize. Hay dos vías:
+
+**(a) En la compilación** (para el paquete `.wgt`):
+
+1. `cp local.example.properties local.properties`
+2. Rellena los valores: `TMDB_API_KEY`, `TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET`, `SIMKL_CLIENT_ID`, `PREMIUMIZE_CLIENT_ID`, `NUVIO_SUPABASE_URL`, `NUVIO_SUPABASE_ANON_KEY`.
+3. Compila con `npm run package:tizen`. Con `NUVIO_REQUIRE_LOCAL_PROPERTIES=1` el build **falla** si faltan.
+
+**(b) En la app** — Ajustes → **Claves y servicios**: edita cada clave (el valor se muestra enmascarado) y guarda. Al guardar, la app ofrece **Reiniciar ahora**: los bundles leen las claves al arrancar, así que el cambio aplica con un reinicio. Las claves se guardan en `localStorage`, así que **sobreviven a las actualizaciones** (y entran en la copia de seguridad automática, ver más abajo).
+
+### Dónde obtener cada clave
+
+- **TMDB**: cuenta gratuita en themoviedb.org → [Settings → API](https://www.themoviedb.org/settings/api) → *Request API Key* (versión v3). Desde la app puedes comprobarla con **Check TMDB key**.
+- **Trakt**: crea tu propia aplicación en [trakt.tv/oauth/applications](https://trakt.tv/oauth/applications) y copia el `client id` y el `client secret`.
+- **Simkl**: registra una aplicación en el [panel de desarrolladores de Simkl](https://simkl.com/settings/developer/) y copia el `client id`.
+- **Premiumize**: el application client id de tu cuenta de Premiumize (sección API).
+- **Supabase** (necesario para el inicio de sesión por QR y la sincronización): requiere un proyecto con el esquema y las funciones RPC que usa la app (`auth/v1`, `rest/v1/rpc/poll_tv_login_session`, `functions/v1/tv-logins-exchange`). **El fork no lo provee**: en este repositorio no hay SQL ni migraciones de Supabase, así que necesitas tu propio proyecto compatible con esos endpoints.
+
+### Actualizar conserva la sesión y las claves
+
+Instalar un `.wgt` nuevo **encima** (mismo package id y mismo certificado) conserva sesión, perfiles y claves. Además, en el primer arranque tras una actualización la app guarda una copia de las claves críticas y la restaura una sola vez si la sesión apareciera vacía (salvo que hayas cerrado sesión de forma explícita).
+
 ## Cambios respecto al proyecto original
 
 - Compilación a dos etapas (esbuild + Babel) con verificador de sintaxis para Chromium 47.

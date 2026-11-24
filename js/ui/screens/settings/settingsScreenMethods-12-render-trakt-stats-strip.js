@@ -1,5 +1,6 @@
 import { renderAmbientSection } from "./settingsAmbientSection.js";
 import { renderWatchPartySection } from "./settingsWatchPartySection.js";
+import { renderKeysSection } from "./settingsKeysSection.js";
 /* eslint-disable no-unused-vars */
 import * as internals from "./settingsScreenContext.js";
 
@@ -203,6 +204,7 @@ export function createSettingsScreenMethods12() {
       if (section.id === "playback") return this.renderPlaybackSection(model);
       if (section.id === "trakt") return this.renderTrackingSection();
       if (section.id === "advanced") return this.renderAdvancedSection(model);
+      if (section.id === "keys") return renderKeysSection.call(this, SECTION_META.find((item) => item.id === "keys"));
       return this.renderAboutSection(model);
     },
     async render({ refreshModel = true, skipUnchangedContent = false } = {}) {

@@ -44,6 +44,10 @@ export function createAuthQrSignInScreenMethods02() {
       this.container.querySelector("[data-action='terms']")?.addEventListener("click", () => {
         window.open?.("https://nuvio.tv/terms", "_blank");
       });
+      // Fase 12: botón "Configurar claves" del estado "Configuración necesaria".
+      this.container.querySelector("[data-action='configure-keys']")?.addEventListener("click", () => {
+        Router.navigate("settings", { section: "keys" });
+      });
 
       const emailInput = this.container.querySelector("#auth-email-input");
       const passwordInput = this.container.querySelector("#auth-password-input");

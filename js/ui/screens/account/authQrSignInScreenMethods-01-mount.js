@@ -16,12 +16,15 @@ export function createAuthQrSignInScreenMethods01() {
     savedLibraryRepository,
     supportsEmailPasswordAuth,
     supportsTvLogin,
+    readMissingBackendConfig,
+    FORK_README_KEYS_URL,
+    QrCodeGenerator,
     connectedAccountIdentity,
     escapeHtml
   } = internals;
 
   return {
-    async mount({ onboardingMode = false } = {}) {
+    async mount({ onboardingMode = false, configNeeded = false, missingConfigKeys = null } = {}) {
       this.container = document.getElementById("account");
       this.onboardingMode = Boolean(onboardingMode);
       this.hasBackDestination = Router.stack.length > 0;
@@ -60,14 +63,29 @@ export function createAuthQrSignInScreenMethods01() {
       this.serverConfiguration = ServerConfigurationStore.getActive();
       this.supportsEmailAuth = supportsEmailPasswordAuth(this.serverConfiguration);
       this.supportsQrAuth = supportsTvLogin(this.serverConfiguration);
-      // Preserve Android TV's email default for custom servers; expose QR
-      // explicitly when the server supports both authentication methods.
-      this.useEmailLogin = this.supportsEmailAuth;
-      this.useQrLogin = this.supportsQrAuth && !this.useEmailLogin;
+      // Fase 12: el QR es siempre el inicio de sesión por defecto cuando el
+      // backend lo soporta; el email queda como alternativa (menú) y solo es
+      // principal si el servidor no ofrece QR.
+      this.useQrLogin = this.supportsQrAuth;
+      this.useEmailLogin = this.supportsEmailAuth && !this.useQrLogin;
+      // Estado "Configuración necesaria" (Fase 12): faltan claves del backend
+      // o no hay ningún método de login disponible - nunca pantalla vacía ni
+      // error: la misma pantalla con QR a la guía del README y acceso a
+      // Ajustes → Claves y servicios.
+      this.missingConfigKeys = this.isSignedIn
+        ? []
+        : Array.isArray(missingConfigKeys)
+          ? missingConfigKeys
+          : readMissingBackendConfig();
+      this.configNeeded = this.isSignedIn
+        ? false
+        : Boolean(configNeeded) ||
+          this.missingConfigKeys.length > 0 ||
+          (!this.supportsQrAuth && !this.supportsEmailAuth);
       ScreenUtils.show(this.container);
       this.render();
 
-      if (this.useQrLogin && !this.isSignedIn) {
+      if (this.useQrLogin && !this.isSignedIn && !this.configNeeded) {
         void this.startQr().catch((error) => {
           if (!this.isMounted || this.isLeaving) {
             return;
@@ -102,6 +120,7 @@ export function createAuthQrSignInScreenMethods01() {
             { action: "connect-custom", label: I18n.t("server_options_change_custom") }
           ]
         : [...loginModeItem, { action: "connect-custom", label: I18n.t("server_options_connect_custom") }];
+      const configNeeded = this.configNeeded && !this.isSignedIn;
 
       this.container.innerHTML = `
           <div class="qr-layout">
@@ -122,7 +141,7 @@ export function createAuthQrSignInScreenMethods01() {
             <section class="qr-card-panel" aria-label="${escapeHtml(I18n.t("auth.qr.cardAriaLabel"))}">
               <div class="qr-card">
                 <header class="qr-card-header">
-                  <h2 class="qr-card-title">${I18n.t("auth.qr.cardTitle")}</h2>
+                  <h2 class="qr-card-title">${configNeeded ? escapeHtml(I18n.t("auth_qr_config_title")) : I18n.t("auth.qr.cardTitle")}</h2>
                   <p id="qr-card-subtitle" class="qr-card-subtitle">${this.getCardSubtitle()}</p>
                 </header>
 
@@ -130,13 +149,15 @@ export function createAuthQrSignInScreenMethods01() {
                   ${
                     this.isSignedIn
                       ? I18n.t("auth.qr.syncedData")
-                      : this.useEmailLogin
-                        ? I18n.t("auth.email.instruction")
-                        : I18n.t("auth.qr.scanInstruction")
+                      : configNeeded
+                        ? ""
+                        : this.useEmailLogin
+                          ? I18n.t("auth.email.instruction")
+                          : I18n.t("auth.qr.scanInstruction")
                   }
                 </p>
                 ${this.renderLoginContent()}
-                ${!this.isSignedIn ? this.renderTermsAcknowledgement() : ""}
+                ${!this.isSignedIn && !configNeeded ? this.renderTermsAcknowledgement() : ""}
                 <div class="qr-actions">${this.renderActions()}</div>
               </div>
             </section>
@@ -146,7 +167,17 @@ export function createAuthQrSignInScreenMethods01() {
           </div>
         `;
 
-      if (this.useQrLogin && !this.isSignedIn) {
+      if (configNeeded) {
+        // QR a la sección "Claves y servicios" del README (Fase 12).
+        const guideCanvas = this.container.querySelector("#qr-config-guide");
+        if (guideCanvas) {
+          try {
+            QrCodeGenerator.generate(guideCanvas, FORK_README_KEYS_URL, 220);
+          } catch (error) {
+            console.warn("Failed to render setup guide QR", error);
+          }
+        }
+      } else if (this.useQrLogin && !this.isSignedIn) {
         this.setStatus(this.qrStatusText);
         if (this.qrResult) this.renderQr(this.qrResult);
       }
@@ -156,7 +187,12 @@ export function createAuthQrSignInScreenMethods01() {
         ? ".server-dialog-cancel"
         : this.isServerMenuOpen
           ? ".qr-server-menu-item.focusable"
-          : this.focusAfterRender || (this.useEmailLogin && !this.isSignedIn ? "#auth-email-input" : "#qr-refresh-btn");
+          : this.focusAfterRender ||
+            (configNeeded
+              ? "#qr-config-keys-btn"
+              : this.useEmailLogin && !this.isSignedIn
+                ? "#auth-email-input"
+                : "#qr-refresh-btn");
       const focusContainer = this.showSignOutConfirmation ? this.container.querySelector(".auth-signout-confirm-dialog") : this.container;
       this.focusAfterRender = null;
       ScreenUtils.setInitialFocus(focusContainer, initialSelector);
@@ -164,6 +200,9 @@ export function createAuthQrSignInScreenMethods01() {
     renderLoginContent() {
       if (this.isSignedIn) {
         return this.renderConnectedStats();
+      }
+      if (this.configNeeded) {
+        return this.renderConfigNeeded();
       }
       if (this.useEmailLogin) {
         return `
@@ -195,6 +234,26 @@ export function createAuthQrSignInScreenMethods01() {
           <div id="qr-code-text" class="qr-code-text"></div>
           <div id="qr-expiry" class="qr-expiry"></div>
           <div id="qr-status" class="qr-status" role="status" aria-live="polite">${escapeHtml(I18n.t("auth.qr.waitingApproval"))}</div>
+        `;
+    },
+    // Fase 12: estado "Configuración necesaria" - lista de claves que faltan,
+    // QR al README (#claves) y botón hacia Ajustes → Claves y servicios.
+    renderConfigNeeded() {
+      const missingList = this.missingConfigKeys.length
+        ? `<p class="qr-config-missing-label">${escapeHtml(I18n.t("auth_qr_config_missing"))}</p>
+           <ul class="qr-config-missing">${this.missingConfigKeys
+             .map((key) => `<li>${escapeHtml(key)}</li>`)
+             .join("")}</ul>`
+        : "";
+      return `
+          <div class="qr-config-needed">
+            ${missingList}
+            <canvas id="qr-config-guide" class="qr-config-guide" aria-label="${escapeHtml(I18n.t("auth_qr_config_scan"))}"></canvas>
+            <p class="qr-config-scan">${escapeHtml(I18n.t("auth_qr_config_scan"))}</p>
+            <button type="button" id="qr-config-keys-btn" class="qr-action-btn qr-action-btn-primary focusable" data-action="configure-keys">
+              ${escapeHtml(I18n.t("auth_qr_config_open_settings"))}
+            </button>
+          </div>
         `;
     },
     renderConnectedAccountIdentity() {
@@ -284,11 +343,13 @@ export function createAuthQrSignInScreenMethods01() {
         ? `<button type="button" id="qr-refresh-btn" class="qr-action-btn qr-action-btn-secondary focusable" data-action="signout">
                ${escapeHtml(I18n.t("auth.account.signOut"))}
              </button>`
-        : this.useEmailLogin
+        : this.configNeeded
           ? ""
-          : `<button type="button" id="qr-refresh-btn" class="qr-action-btn qr-action-btn-primary focusable" data-action="refresh">
-                 ${escapeHtml(I18n.t("auth.qr.refresh"))}
-               </button>`;
+          : this.useEmailLogin
+            ? ""
+            : `<button type="button" id="qr-refresh-btn" class="qr-action-btn qr-action-btn-primary focusable" data-action="refresh">
+                  ${escapeHtml(I18n.t("auth.qr.refresh"))}
+                </button>`;
       const continueLabel = `<button type="button" id="qr-back-btn" class="qr-action-btn qr-action-btn-secondary focusable" data-action="back">
           ${escapeHtml(backLabel)}
         </button>`;

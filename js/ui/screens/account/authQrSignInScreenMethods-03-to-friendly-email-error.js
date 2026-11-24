@@ -158,11 +158,13 @@ export function createAuthQrSignInScreenMethods03() {
     },
     getLeftDescription() {
       if (this.isSignedIn) return I18n.t("auth.qr.leftDescriptionSignedIn");
+      if (this.configNeeded) return I18n.t("auth_qr_config_body");
       if (this.useEmailLogin) return I18n.t("auth.email.hint");
       return I18n.t("auth.qr.leftDescriptionSignedOut");
     },
     getCardSubtitle() {
       if (this.isSignedIn) return I18n.t("auth.qr.cardSubtitleSignedIn");
+      if (this.configNeeded) return I18n.t("auth_qr_config_body");
       if (this.useEmailLogin) return I18n.t("auth.email.instruction");
       return I18n.t("auth.qr.cardSubtitleSignedOut");
     },
@@ -217,6 +219,9 @@ export function createAuthQrSignInScreenMethods03() {
         this.toggleLoginMode(action === "login-email");
       } else if (action === "refresh") {
         this.handleRefreshAction();
+      } else if (action === "configure-keys") {
+        // Fase 12: acceso directo a Ajustes → Claves y servicios.
+        Router.navigate("settings", { section: "keys" });
       } else if (action === "signout") {
         this.openSignOutConfirmation();
       } else if (action === "back") {

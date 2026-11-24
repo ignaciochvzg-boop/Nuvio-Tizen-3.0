@@ -377,6 +377,7 @@ async function stagePackage({
     cp(path.join(distDir, "app.bundle.js"), path.join(stagingDir, "app.bundle.js")),
     cp(path.join(distDir, "core-js.bundle.js"), path.join(stagingDir, "core-js.bundle.js")),
     cp(path.join(distDir, "boot-guard.js"), path.join(stagingDir, "boot-guard.js")),
+    cp(path.join(distDir, "user-keys.js"), path.join(stagingDir, "user-keys.js")),
     cp(path.join(distDir, "youtube-proxy.html"), path.join(stagingDir, "youtube-proxy.html")),
     cp(path.join(rootDir, "assets", "images", "tizenIcon.png"), path.join(stagingDir, "icon.png")),
     writeFile(

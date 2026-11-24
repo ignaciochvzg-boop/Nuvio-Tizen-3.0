@@ -80,7 +80,7 @@ export function createSettingsScreenMethods01() {
           </div>
         `;
     },
-    async mount(_params = {}, navigationContext = {}) {
+    async mount(params = {}, navigationContext = {}) {
       this.container = document.getElementById("settings");
       ScreenUtils.show(this.container);
       this.settingsMountToken = (this.settingsMountToken || 0) + 1;
@@ -107,6 +107,13 @@ export function createSettingsScreenMethods01() {
           ? this.navIndex
           : SECTION_META.findIndex((section) => section.id === this.activeSection);
       this.contentFocusKey = persistedUiState.contentFocusKey || this.contentFocusKey || null;
+      // Fase 12: deep-link con sección (usado por el QR "Configuración
+      // necesaria" → Ajustes → Claves y servicios).
+      if (params?.section && SECTION_META.some((section) => section.id === params.section)) {
+        this.activeSection = params.section;
+        this.navIndex = Number.NaN; // render lo recalcula con las secciones visibles
+        this.contentFocusKey = null;
+      }
       this.appearanceThemeFocusKey = persistedUiState.appearanceThemeFocusKey || this.appearanceThemeFocusKey || null;
       this.pluginDraft = this.pluginDraft || "";
       this.integrationView = persistedUiState.integrationView || this.integrationView || "hub";

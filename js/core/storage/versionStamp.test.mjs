@@ -40,6 +40,7 @@ test("los nombres de clave del backup existen en el código (no inventados)", ()
   assert.ok(CRITICAL_BACKUP_KEYS.includes("profiles")); // profileScopedStore.js
   assert.ok(CRITICAL_BACKUP_KEYS.includes("nuvioServerConfigurationV1")); // serverConfigurationStore.js
   assert.ok(CRITICAL_BACKUP_KEYS.includes("themeSettings")); // themeStore.js
+  assert.ok(CRITICAL_BACKUP_KEYS.includes("nuvio.userKeys.v1")); // userKeysStore.js (Fase 12)
   assert.ok(BACKUP_MAX_BYTES <= 200 * 1024);
 });
 

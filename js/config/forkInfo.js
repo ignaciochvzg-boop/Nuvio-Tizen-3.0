@@ -6,3 +6,7 @@ export const FORK_REPO = "ignaciochvzg-boop/NuvioTVSmart";
 export const FORK_RELEASES_API_URL = "https://api.github.com/repos/" + FORK_REPO + "/releases/latest";
 export const FORK_RELEASES_PAGE_URL = "https://github.com/" + FORK_REPO + "/releases/latest";
 export const FORK_README_UPDATE_URL = "https://github.com/" + FORK_REPO + "#actualizar";
+// Ancla de la sección "Claves y servicios" del README (Fase 12): el QR de
+// "Configuración necesaria" apunta aquí para que el usuario sepa dónde
+// obtener las claves que aporta.
+export const FORK_README_KEYS_URL = "https://github.com/" + FORK_REPO + "#claves";

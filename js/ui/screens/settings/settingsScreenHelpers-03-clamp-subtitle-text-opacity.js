@@ -343,6 +343,12 @@ export const SECTION_META = [
     labelKey: "settings_advanced",
     subtitleKey: "settings_advanced_subtitle"
   },
+  // Fase 12: claves que aporta el usuario (Ajustes → Claves y servicios).
+  {
+    id: "keys",
+    labelKey: "settings_keys_section",
+    subtitleKey: "settings_keys_section_subtitle"
+  },
   {
     id: "about",
     labelKey: "settings.sections.about.label",
@@ -362,5 +368,6 @@ export const SECTION_ICONS = {
   streams: "style",
   advanced: "tune",
   trakt: "trakt",
+  keys: "vpn_key",
   about: "info"
 };

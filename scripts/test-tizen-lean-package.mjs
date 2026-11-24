@@ -66,6 +66,7 @@ test("paquete Tizen 3.0 lean", async (t) => {
       "index.html",
       "main.js",
       "boot-guard.js",
+      "user-keys.js",
       "core-js.bundle.js",
       "nuvio.env.js",
       "assets/libs/hls.min.js"

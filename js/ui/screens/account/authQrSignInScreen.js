@@ -19,6 +19,11 @@ import {
   supportsEmailPasswordAuth,
   supportsTvLogin
 } from "../../../core/server/serverConfiguration.js";
+import {
+  readMissingBackendConfig,
+  resolveStartupAuthRoute
+} from "../../../core/auth/startupAuthRoute.js";
+import { FORK_README_KEYS_URL } from "../../../config/forkInfo.js";
 
 import { createAuthQrSignInScreenMethods01 } from "./authQrSignInScreenMethods-01-mount.js";
 import { createAuthQrSignInScreenMethods02 } from "./authQrSignInScreenMethods-02-bind-controls.js";
@@ -43,6 +48,9 @@ export {
   savedLibraryRepository,
   supportsEmailPasswordAuth,
   supportsTvLogin,
+  readMissingBackendConfig,
+  resolveStartupAuthRoute,
+  FORK_README_KEYS_URL,
   GUEST_QR_BYPASS_KEY,
   decodeJwtPayload,
   connectedAccountIdentity,
