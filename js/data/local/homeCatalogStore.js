@@ -5,7 +5,8 @@ const KEY = "homeCatalogPrefs";
 const DEFAULTS = {
   order: [],
   disabled: [],
-  customTitles: {}
+  customTitles: {},
+  disabledUpdatedAt: {}
 };
 
 function unique(array) {
@@ -33,6 +34,23 @@ function normalizeCustomTitles(value = {}) {
   }, {});
 }
 
+// Marca por clave de cuándo cambió el estado de deshabilitado por decisión
+// local. applyPayload la compara con blob.updatedAt: si la marca local es más
+// reciente (o hay un push pendiente), lo local gana y el remoto no reactiva.
+function normalizeDisabledUpdatedAt(value = {}) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  return Object.entries(value).reduce((accumulator, [key, timestamp]) => {
+    const normalizedKey = String(key || "").trim();
+    const parsed = Number(timestamp);
+    if (normalizedKey && Number.isFinite(parsed) && parsed > 0) {
+      accumulator[normalizedKey] = parsed;
+    }
+    return accumulator;
+  }, {});
+}
+
 function sameObject(left = {}, right = {}) {
   const leftKeys = Object.keys(left || {}).sort();
   const rightKeys = Object.keys(right || {}).sort();
@@ -46,7 +64,8 @@ function normalizeHomeCatalogPrefs(value = {}) {
   return {
     order: unique(Array.isArray(value.order) ? value.order : []),
     disabled: unique(Array.isArray(value.disabled) ? value.disabled : []),
-    customTitles: normalizeCustomTitles(value.customTitles || value.custom_titles)
+    customTitles: normalizeCustomTitles(value.customTitles || value.custom_titles),
+    disabledUpdatedAt: normalizeDisabledUpdatedAt(value.disabledUpdatedAt)
   };
 }
 
@@ -87,7 +106,24 @@ export const HomeCatalogStore = {
     ) {
       return;
     }
-    store.replaceForProfile(profileId, next, options);
+    let toWrite = next;
+    // Cambio de usuario (no un pull silencioso): sellar por clave las claves
+    // cuyo estado cambió para que applyPayload pueda decidir quién gana.
+    if (!options.silentSync && !sameArray(current.disabled, next.disabled)) {
+      const stamp = Date.now();
+      const changedKeys = new Set([
+        ...current.disabled.filter((key) => !next.disabled.includes(key)),
+        ...next.disabled.filter((key) => !current.disabled.includes(key))
+      ]);
+      if (changedKeys.size > 0) {
+        const stamps = { ...(next.disabledUpdatedAt || {}) };
+        changedKeys.forEach((key) => {
+          stamps[key] = stamp;
+        });
+        toWrite = { ...next, disabledUpdatedAt: stamps };
+      }
+    }
+    store.replaceForProfile(profileId, toWrite, options);
     if (!options.silentSync) {
       queueHomeCatalogSettingsSync(profileId);
     }

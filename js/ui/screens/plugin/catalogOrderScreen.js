@@ -5,6 +5,7 @@ import { HomeCatalogStore } from "../../../data/local/homeCatalogStore.js";
 import { CollectionsStore } from "../../../data/local/collectionsStore.js";
 import {
   buildOrderedHomeCatalogItems,
+  catalogToggleKey,
   toDisplayTypeLabel
 } from "../../../core/addons/homeCatalogs.js";
 import { Platform } from "../../../platform/index.js";
@@ -148,8 +149,28 @@ export const CatalogOrderScreen = {
     await this.render();
   },
 
-  async toggleItem(disableKey) {
-    HomeCatalogStore.toggleDisabled(disableKey);
+  async toggleItem(key) {
+    const normalizedKey = String(key || "").trim();
+    if (!normalizedKey) {
+      return;
+    }
+    const item = this.model.items.find(
+      (entry) => entry.key === normalizedKey || entry.disableKey === normalizedKey
+    );
+    const current = HomeCatalogStore.get();
+    // Se deshabilita con la clave canónica (la misma que deriva el sync) y, al
+    // activar, se retiran también las representaciones legadas (disableKey)
+    // para que no quede la lista local sin efecto.
+    const counterparts = new Set(
+      [normalizedKey, item?.key, item?.disableKey]
+        .map((value) => String(value || "").trim())
+        .filter(Boolean)
+    );
+    const anyDisabled = current.disabled.some((entry) => counterparts.has(entry));
+    const disabled = anyDisabled
+      ? current.disabled.filter((entry) => !counterparts.has(entry))
+      : [...current.disabled, catalogToggleKey(item || { key: normalizedKey })];
+    HomeCatalogStore.set({ disabled });
     await this.render();
   },
 
@@ -195,7 +216,7 @@ export const CatalogOrderScreen = {
                     data-row="${index}"
                     data-col="2"
                     data-action="toggle"
-                    data-disable-key="${escapeHtml(item.disableKey)}"
+                    data-catalog-key="${escapeHtml(catalogToggleKey(item))}"
                     tabindex="-1">${item.isDisabled ? "Enable" : "Disable"}</button>
           </div>
         </article>
@@ -240,7 +261,7 @@ export const CatalogOrderScreen = {
     } else if (action === "down") {
       await this.moveItem(String(current.dataset.key || ""), 1);
     } else if (action === "toggle") {
-      await this.toggleItem(String(current.dataset.disableKey || ""));
+      await this.toggleItem(String(current.dataset.catalogKey || ""));
     }
   },
 

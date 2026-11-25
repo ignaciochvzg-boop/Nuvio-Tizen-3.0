@@ -100,6 +100,79 @@ export function buildCatalogDisableKey(addonBaseUrl, type, catalogId, catalogNam
   return `${addonBaseUrl}_${type}_${catalogId}_${catalogName}`;
 }
 
+// La clave canónica con la que las pantallas deshabilitan un catálogo: tiene
+// que ser exactamente la que el sync deriva de los ítems (syncItemKey), o el
+// blob remoto y la lista local viven en espacios de claves distintos.
+export function catalogToggleKey(item = {}) {
+  return String(item?.key || item?.disableKey || "").trim();
+}
+
+// ¿Representa esta clave huérfana (id de catálogo antiguo) a la entrada dada?
+// Confianza por identidad: misma base + tipo + nombre, o — para claves de
+// orden, que no llevan nombre — el mismo addon + tipo con candidato único.
+export function matchEntryForOrphanKey(orphanKey, entries = []) {
+  const byName = (entries || []).filter((entry) => {
+    if (!entry || entry.isCollection) {
+      return false;
+    }
+    const baseUrl = String(entry.addonBaseUrl || "").trim();
+    const name = String(entry.originalCatalogName || "").trim();
+    if (!baseUrl || !name) {
+      return false;
+    }
+    const prefix = `${baseUrl}_${entry.type}_`;
+    const suffix = `_${name}`;
+    return (
+      orphanKey.startsWith(prefix) &&
+      orphanKey.endsWith(suffix) &&
+      orphanKey.length > prefix.length + suffix.length
+    );
+  });
+  if (byName.length === 1) {
+    return byName[0];
+  }
+  if (byName.length > 1) {
+    return null;
+  }
+  const byPrefix = (entries || []).filter((entry) => {
+    if (!entry || entry.isCollection) {
+      return false;
+    }
+    const addonId = String(entry.addonId || "").trim();
+    if (!addonId) {
+      return false;
+    }
+    return orphanKey.startsWith(`${addonId}_${entry.type}_`) && orphanKey !== entry.key;
+  });
+  return byPrefix.length === 1 ? byPrefix[0] : null;
+}
+
+// Herencia de deshabilitado: cuando el addon cambia los ids de sus catálogos
+// (o su baseUrl), la clave guardada queda huérfana y el catálogo nuevo nacería
+// habilitado. Si otra clave deshabilitada tiene la misma identidad
+// (addon + tipo + nombre normalizado), la entrada nueva nace deshabilitada.
+export function inheritDisabledKeys(entries = [], disabledKeys = []) {
+  const disabled = new Set(
+    (disabledKeys || []).map((key) => String(key || "").trim()).filter(Boolean)
+  );
+  if (!disabled.size) {
+    return disabled;
+  }
+  const covered = (entry) => disabled.has(entry.key) || disabled.has(entry.disableKey);
+  const orphans = [...disabled].filter(
+    (key) =>
+      !(entries || []).some((entry) => entry && (entry.key === key || entry.disableKey === key))
+  );
+  orphans.forEach((orphan) => {
+    const candidates = (entries || []).filter((entry) => entry && !covered(entry));
+    const match = matchEntryForOrphanKey(orphan, candidates);
+    if (match) {
+      disabled.add(match.key);
+    }
+  });
+  return disabled;
+}
+
 export function buildCollectionOrderKey(collectionId) {
   const id = String(collectionId || "").trim();
   return id ? `collection_${id}` : "";
@@ -135,7 +208,6 @@ export function buildOrderedHomeCatalogItems(
 ) {
   const defaultEntries = [];
   const seenKeys = new Set();
-  const disabledSet = new Set(disabledKeys || []);
 
   (addons || []).forEach((addon) => {
     (addon.catalogs || [])
@@ -190,6 +262,8 @@ export function buildOrderedHomeCatalogItems(
   });
 
   const entryByKey = new Map(defaultEntries.map((entry) => [entry.key, entry]));
+  // Efectivo = lista guardada + herencia por identidad para claves huérfanas.
+  const disabledSet = inheritDisabledKeys(defaultEntries, disabledKeys);
   const defaultOrderKeys = defaultEntries.map((entry) => entry.key);
   const savedValid = (savedOrderKeys || []).filter(
     (key, index, array) => array.indexOf(key) === index && entryByKey.has(key)

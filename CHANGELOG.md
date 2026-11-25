@@ -3,6 +3,7 @@
 ### Cambios del fork
 
 - Paquete lean para Tizen 3.0: sin EngineFS/Plugin service, sin QuickJS/WASM/plugin-worker (Chromium 47 no soporta WebAssembly); el `.wgt` baja de 8.05 MB a 5.34 MB
+- Los catálogos de Home que el usuario deshabilita (p. ej. los On Air de AnimES) ya no se reactivan solos al abrir la app: el pull fusiona `disabled` en lugar de reemplazarlo (gana lo local con push pendiente o marca `disabledUpdatedAt` más reciente, y una clave ausente del blob nunca se reactiva), los catálogos cuyo id cambia en el addon nacen deshabilitados por herencia de identidad (addon + tipo + nombre), y la pantalla de orden deshabilita con la misma clave canónica que deriva el sync; cubierto por `homeCatalogDisabledMerge.test.mjs` (A, ausencia, B, herencia y control)
 - Autor propio en `config.xml` y validación del package id; se conserva el package id (`NuvioTV001`) para que actualizar no borre sesión ni claves
 - Prueba automática del contenido del paquete (`npm run test:tizen-lean`), añadida al final de la cadena `npm test`
 - Workflow propio de CI para el fork (`tizen-ci.yml`) y release de webOS del upstream desactivado en el fork

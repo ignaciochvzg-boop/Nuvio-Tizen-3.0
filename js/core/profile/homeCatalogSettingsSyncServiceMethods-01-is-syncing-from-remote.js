@@ -68,8 +68,8 @@ export function createHomeCatalogSettingsSyncServiceMethods01() {
           return false;
         }
         const changed = payloadSignature(effectivePayload) !== payloadSignature(localPayload);
-        applyPayload(resolvedProfileId, remote.payload, effectivePayload);
-        if (!changed) {
+        const appliedChanged = await applyPayload(resolvedProfileId, remote.payload, effectivePayload, remote.updatedAt);
+        if (!changed && !appliedChanged) {
           if (pullToken) {
             this.completedInitialPullTokens.add(pullToken);
           }

@@ -7,7 +7,13 @@ import { HomeCatalogStore } from "../../data/local/homeCatalogStore.js";
 import { CollectionsStore, buildCollectionHomeKey } from "../../data/local/collectionsStore.js";
 import { LayoutPreferences } from "../../data/local/layoutPreferences.js";
 import { ProfileManager } from "./profileManager.js";
-import { buildCatalogDisableKey, buildCatalogOrderKey, catalogShouldShowOnHome } from "../addons/homeCatalogs.js";
+import {
+  buildCatalogDisableKey,
+  buildCatalogOrderKey,
+  catalogShouldShowOnHome,
+  inheritDisabledKeys,
+  matchEntryForOrphanKey
+} from "../addons/homeCatalogs.js";
 import { getSyncBackoffRemainingMs, isSyncBackoffActive } from "../sync/syncBackoffPolicy.js";
 import { registerSessionTeardownHandler } from "../auth/sessionLifecycle.js";
 
@@ -64,6 +70,9 @@ export {
   fetchRemoteBlob,
   fetchBestRemotePayload,
   applyPayload,
+  mergeDisabledWithLocal,
+  parseTimestamp,
+  inheritDisabledKeys,
   mergedSharedPayload
 };
 const PULL_RPC = "sync_pull_home_catalog_settings";
@@ -255,8 +264,10 @@ function buildCatalogEntries(addons = []) {
           key,
           disableKey: buildCatalogDisableKey(addon.baseUrl, catalog.apiType, catalog.id, catalog.name),
           addonId: addon.id,
+          addonBaseUrl: addon.baseUrl,
           type: catalog.apiType,
-          catalogId: catalog.id
+          catalogId: catalog.id,
+          originalCatalogName: catalog.name
         });
       });
   });
@@ -289,7 +300,9 @@ function buildLocalPayload(profileId = null, remotePayload = null) {
     );
     const savedSet = new Set(savedValid);
     const mergedOrder = [...savedValid, ...allKeys.filter((key) => !savedSet.has(key))];
-    const disabledSet = new Set(prefs.disabled || []);
+    // Herencia: una clave huérfana (id de catálogo cambiado) con la misma
+    // identidad mantiene deshabilitado al catálogo nuevo también en el push.
+    const disabledSet = inheritDisabledKeys([...catalogEntries, ...collectionEntries], prefs.disabled || []);
 
     const items = mergedOrder
       .map((key, index) => {
@@ -478,15 +491,141 @@ function payloadPreferences(payload = {}) {
   return { order, disabled, customTitles };
 }
 
-function applyPayload(profileId, payload = {}, effectivePayload = payload) {
+function parseTimestamp(value) {
+  const raw = normalizeString(value);
+  if (!raw) {
+    return 0;
+  }
+  if (/^\d+$/.test(raw)) {
+    return Number(raw);
+  }
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+// Fusión de `disabled` local con el estado que trae el blob remoto:
+// - una clave local AUSENTE del blob nunca se reactiva por eso (ausencia ≠
+//   habilitado);
+// - si el remoto dice "habilitado" y lo local "deshabilitado", gana lo local
+//   cuando hay push pendiente o la marca disabledUpdatedAt es más reciente que
+//   blob.updatedAt; si no, gana el remoto (así sí funciona reactivar desde
+//   otro dispositivo);
+// - si el remoto dice "deshabilitado" y la local no conoce la clave, se
+//   adopta salvo que exista una decisión local (re-habilitar) más reciente.
+function mergeDisabledWithLocal({
+  localDisabled = [],
+  remotePayload = {},
+  currentEntries = [],
+  disabledUpdatedAt = {},
+  remoteUpdatedAt = null,
+  pushPending = false
+}) {
+  const result = new Set((localDisabled || []).map((key) => normalizeString(key)).filter(Boolean));
+  const entryByKey = new Map(
+    (currentEntries || []).filter((entry) => entry && entry.key).map((entry) => [entry.key, entry])
+  );
+  const remoteAt = parseTimestamp(remoteUpdatedAt);
+  const remoteItems = (Array.isArray(remotePayload?.items) ? remotePayload.items : [])
+    .map((item, index) => normalizeSyncItem(item, index))
+    .filter(itemHasIdentity);
+
+  const localWinsOverRemote = (keys) =>
+    Boolean(pushPending) || keys.some((key) => Number(disabledUpdatedAt?.[key] || 0) > remoteAt);
+
+  remoteItems.forEach((item) => {
+    const remoteKey = syncItemKey(item);
+    if (!remoteKey) {
+      return;
+    }
+    const remoteDisabled = item.enabled === false;
+    // Claves locales que representan al mismo catálogo: exactas (orden o
+    // disable) y huérfanas conectadas por identidad vía la entrada actual.
+    const candidates = new Set();
+    if (result.has(remoteKey)) {
+      candidates.add(remoteKey);
+    }
+    const entry = entryByKey.get(remoteKey);
+    if (entry) {
+      if (result.has(entry.key)) {
+        candidates.add(entry.key);
+      }
+      if (result.has(entry.disableKey)) {
+        candidates.add(entry.disableKey);
+      }
+      result.forEach((key) => {
+        if (key !== entry.key && key !== entry.disableKey && matchEntryForOrphanKey(key, [entry])) {
+          candidates.add(key);
+        }
+      });
+    }
+    if (candidates.size === 0) {
+      // La local no conoce este catálogo: adoptar el deshabilitado remoto
+      // salvo que haya una decisión local más reciente.
+      if (remoteDisabled && !localWinsOverRemote([remoteKey])) {
+        result.add(remoteKey);
+      }
+      return;
+    }
+    if (remoteDisabled) {
+      // Ya está deshabilitado localmente: nada que hacer.
+      return;
+    }
+    // Conflicto: el remoto dice habilitado y lo local deshabilitado.
+    if (!localWinsOverRemote([...candidates])) {
+      candidates.forEach((key) => result.delete(key));
+    }
+  });
+
+  return result;
+}
+
+async function applyPayload(profileId, payload = {}, effectivePayload = payload, remoteUpdatedAt = null) {
   const prefs = payloadPreferences(payload);
   // Keep remote-only identities, then append installed rows in manifest order,
   // as Android does when rebuilding its effective Home catalog order.
   const savedKeys = new Set(prefs.order);
   prefs.order.push(...(effectivePayload.items || []).map(syncItemKey).filter((key) => !savedKeys.has(key)));
-  HomeCatalogSettingsSyncService.syncingFromRemoteProfiles.add(resolveProfileId(profileId));
+
+  const resolvedProfileId = resolveProfileId(profileId);
+  const local = HomeCatalogStore.getForProfile(resolvedProfileId) || {
+    order: [],
+    disabled: [],
+    customTitles: {},
+    disabledUpdatedAt: {}
+  };
+  const addons = await addonRepository.getInstalledAddons().catch(() => []);
+  const currentEntries = [
+    ...buildCatalogEntries(Array.isArray(addons) ? addons : []),
+    ...buildCollectionEntries(CollectionsStore.getForProfile(resolvedProfileId))
+  ];
+  const token = currentPullToken(resolvedProfileId);
+  const pushPending = token != null && pendingPushVersion(token) != null;
+
+  const merged = mergeDisabledWithLocal({
+    localDisabled: local.disabled || [],
+    remotePayload: payload,
+    currentEntries,
+    disabledUpdatedAt: local.disabledUpdatedAt || {},
+    remoteUpdatedAt,
+    pushPending
+  });
+  const inherited = inheritDisabledKeys(currentEntries, [...merged]);
+  const disabled = [...inherited];
+  // Las claves heredadas son una decisión local: sellarlas para que un blob
+  // remoto más viejo no las reactive en el siguiente pull.
+  const stamps = { ...(local.disabledUpdatedAt || {}) };
+  const stamp = Date.now();
+  disabled.forEach((key) => {
+    if (!merged.has(key) && !stamps[key]) {
+      stamps[key] = stamp;
+    }
+  });
+  prefs.disabled = disabled;
+  prefs.disabledUpdatedAt = stamps;
+
+  HomeCatalogSettingsSyncService.syncingFromRemoteProfiles.add(resolvedProfileId);
   try {
-    HomeCatalogStore.setForProfile(profileId, prefs, { silentSync: true });
+    HomeCatalogStore.setForProfile(resolvedProfileId, prefs, { silentSync: true });
     if (Object.prototype.hasOwnProperty.call(payload, HIDE_UNRELEASED_CONTENT_KEY)) {
       LayoutPreferences.setForProfile(
         profileId,
@@ -495,8 +634,22 @@ function applyPayload(profileId, payload = {}, effectivePayload = payload) {
       );
     }
   } finally {
-    HomeCatalogSettingsSyncService.syncingFromRemoteProfiles.delete(resolveProfileId(profileId));
+    HomeCatalogSettingsSyncService.syncingFromRemoteProfiles.delete(resolvedProfileId);
   }
+
+  const after = HomeCatalogStore.getForProfile(resolvedProfileId);
+  return (
+    JSON.stringify({
+      order: local.order || [],
+      disabled: local.disabled || [],
+      customTitles: local.customTitles || {}
+    }) !==
+    JSON.stringify({
+      order: after.order || [],
+      disabled: after.disabled || [],
+      customTitles: after.customTitles || {}
+    })
+  );
 }
 
 async function mergedSharedPayload(profileId, localPayload) {
