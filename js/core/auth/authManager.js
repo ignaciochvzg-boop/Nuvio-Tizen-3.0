@@ -87,6 +87,17 @@ function isJwtExpired(token, leewaySeconds = 30) {
   return exp <= nowSeconds + leewaySeconds;
 }
 
+// Fase 13: refresco proactivo del access token 5 minutos antes de que venza.
+const PROACTIVE_REFRESH_LEEWAY_MS = 5 * 60 * 1000;
+// Reintentos con espera creciente tras un refresh proactivo fallido.
+const PROACTIVE_REFRESH_RETRY_DELAYS_MS = [5000, 15000, 60000, 300000];
+
+function readJwtSub(token) {
+  const payload = decodeJwtPayload(token);
+  const sub = String(payload?.sub || "").trim();
+  return sub || null;
+}
+
 const INVALID_REFRESH_MARKERS = [
   "invalid refresh token",
   "refresh token is not valid",
@@ -117,6 +128,13 @@ class AuthManagerClass {
     this.cachedEffectiveUserSourceUserId = null;
     this.refreshPromise = null;
     this.lastRefreshFailureKind = null;
+    // Fase 13: refresco proactivo + reautenticación tras sesión caducada.
+    this.proactiveRefreshTimer = null;
+    this.proactiveRefreshAttempt = 0;
+    this.proactiveRefreshListenersInstalled = false;
+    this.sessionExpiredUserId = null;
+    this.reauthFromSessionExpired = false;
+    this.reauthSameAccount = false;
   }
 
   // ------------------------------------
@@ -131,13 +149,40 @@ class AuthManagerClass {
   }
 
   setState(newState) {
+    const previousState = this.state;
     if (newState === AuthState.AUTHENTICATED && this.sessionAbortController?.signal?.aborted) {
       this.sessionAbortController = createAbortController();
     }
     if (newState === AuthState.AUTHENTICATED) {
+      if (previousState === AuthState.SESSION_EXPIRED) {
+        // Fase 13: reautenticación tras sesión caducada - registrar si fue
+        // con la misma cuenta para conservar el contexto de la app.
+        const newSub = readJwtSub(SessionStore.accessToken);
+        this.reauthFromSessionExpired = true;
+        this.reauthSameAccount = Boolean(
+          this.sessionExpiredUserId && newSub && newSub === this.sessionExpiredUserId
+        );
+        this.sessionExpiredUserId = null;
+      } else {
+        this.reauthFromSessionExpired = false;
+        this.reauthSameAccount = false;
+      }
       // Con sesión viva la copia de actualización ya no necesita restaurarse;
       // la bandera de cierre explícito queda obsoleta al volver a entrar.
       clearExplicitSignOut();
+      this.startProactiveRefresh();
+    } else if (
+      newState === AuthState.SIGNED_OUT ||
+      newState === AuthState.SESSION_EXPIRED ||
+      newState === AuthState.LOADING
+    ) {
+      this.stopProactiveRefresh();
+      if (newState !== AuthState.SESSION_EXPIRED) {
+        // Solo la sesión caducada conserva la identidad pendiente de comparar.
+        this.sessionExpiredUserId = null;
+        this.reauthFromSessionExpired = false;
+        this.reauthSameAccount = false;
+      }
     }
     this.state = newState;
     this.listeners.forEach((l) => l(newState));
@@ -435,8 +480,12 @@ class AuthManagerClass {
         if (!res.ok) {
           const responseBody = await res.text();
           if (isInvalidRefreshResponse(res.status, responseBody)) {
+            // Fase 13: un refresh realmente inválido ya no cierra la sesión
+            // desde aquí (antes signOut perdía el contexto de lo que se
+            // estaba viendo). Se marca SESSION_EXPIRED y se conservan todos
+            // los datos locales; el arranque en frío lo resuelve bootstrap().
             this.lastRefreshFailureKind = "invalid";
-            await this.signOut({ keepAccountData: true });
+            this.markSessionExpired();
             return false;
           }
 
@@ -460,18 +509,187 @@ class AuthManagerClass {
         return true;
       } catch (error) {
         console.warn("Session refresh failed", error);
-        if (accessToken) {
-          this.lastRefreshFailureKind = "transient";
-          return true;
-        }
-        this.lastRefreshFailureKind = "failed";
-        return false;
+        // Fase 13: un error de red es transitorio aunque no haya access
+        // token en memoria (p. ej. TV sin red); jamás equivale a invalidar
+        // la sesión.
+        this.lastRefreshFailureKind = "transient";
+        return Boolean(accessToken);
       } finally {
         this.refreshPromise = null;
       }
     })();
 
     return this.refreshPromise;
+  }
+
+  // ------------------------------------
+  // SESIÓN CADUCADA + REFRESCO PROACTIVO (Fase 13)
+  // ------------------------------------
+
+  // Marca la sesión como caducada sin tocar la sesión en sí: no se ejecuta
+  // accountLocalDataReset, no se detiene el reproductor y no se cambia de
+  // pantalla. Solo se registra el fallo inválido y, si había sesión viva, se
+  // emite el estado SESSION_EXPIRED para que la UI muestre el aviso con QR.
+  markSessionExpired() {
+    this.lastRefreshFailureKind = "invalid";
+    if (this.state === AuthState.AUTHENTICATED) {
+      if (!this.sessionExpiredUserId) {
+        this.sessionExpiredUserId = readJwtSub(SessionStore.accessToken);
+      }
+      this.setState(AuthState.SESSION_EXPIRED);
+    }
+  }
+
+  // Información del último retorno desde SESSION_EXPIRED a AUTHENTICATED;
+  // se consume una sola vez (la usa app.js para conservar el contexto si la
+  // misma cuenta volvió a entrar).
+  consumeSessionReauthInfo() {
+    const info = {
+      fromSessionExpired: this.reauthFromSessionExpired,
+      sameAccount: this.reauthSameAccount
+    };
+    this.reauthFromSessionExpired = false;
+    this.reauthSameAccount = false;
+    return info;
+  }
+
+  // Único punto donde un refresh fallido puede terminar en signOut, y solo
+  // cuando el fallo es realmente inválido. Con un fallo transitorio se lanza
+  // un error reintentable sin tocar la sesión (Fase 13, punto 1).
+  async failRefreshForCaller() {
+    if (this.lastRefreshFailureKind === "invalid") {
+      if (this.state !== AuthState.SESSION_EXPIRED && this.state !== AuthState.SIGNED_OUT) {
+        await this.signOut({ keepAccountData: true });
+      }
+      const error = new Error("Session expired");
+      error.code = "SESSION_EXPIRED";
+      error.sessionExpired = true;
+      throw error;
+    }
+    const error = new Error("Session refresh failed temporarily; retry later");
+    error.code = "SESSION_REFRESH_TRANSIENT";
+    error.retryable = true;
+    throw error;
+  }
+
+  getAccessTokenExpiresAtMs() {
+    const payload = decodeJwtPayload(SessionStore.accessToken);
+    const exp = Number(payload?.exp || 0);
+    return Number.isFinite(exp) && exp > 0 ? exp * 1000 : null;
+  }
+
+  startProactiveRefresh() {
+    this.stopProactiveRefresh();
+    this.installProactiveRefreshListeners();
+    this.scheduleProactiveRefresh();
+  }
+
+  stopProactiveRefresh() {
+    if (this.proactiveRefreshTimer !== null) {
+      clearTimeout(this.proactiveRefreshTimer);
+      this.proactiveRefreshTimer = null;
+    }
+    this.proactiveRefreshAttempt = 0;
+  }
+
+  scheduleProactiveRefresh() {
+    if (this.state !== AuthState.AUTHENTICATED) {
+      return;
+    }
+    if (!SessionStore.refreshToken) {
+      // Sin refresh token no hay nada que programar; lo reactivo cubre el resto.
+      return;
+    }
+    const expiresAtMs = this.getAccessTokenExpiresAtMs();
+    if (!expiresAtMs) {
+      // Sin exp legible no hay fecha objetivo; el refresh reactivo sigue activo.
+      return;
+    }
+    let delayMs = expiresAtMs - PROACTIVE_REFRESH_LEEWAY_MS - Date.now();
+    if (delayMs < 1000) {
+      delayMs = 1000;
+    }
+    this.proactiveRefreshTimer = setTimeout(() => {
+      void this.runProactiveRefresh();
+    }, delayMs);
+  }
+
+  async runProactiveRefresh() {
+    this.proactiveRefreshTimer = null;
+    if (this.state !== AuthState.AUTHENTICATED) {
+      return;
+    }
+    let refreshed = false;
+    try {
+      refreshed = await this.refreshSessionIfNeeded({ force: true });
+    } catch (error) {
+      console.warn("Proactive session refresh failed", error);
+    }
+    // El refresh pudo cambiar el estado (SESSION_EXPIRED / SIGNED_OUT).
+    if (this.state !== AuthState.AUTHENTICATED) {
+      return;
+    }
+    if (refreshed && !this.lastRefreshFailureKind) {
+      this.proactiveRefreshAttempt = 0;
+      this.scheduleProactiveRefresh();
+      return;
+    }
+    if (!SessionStore.refreshToken) {
+      return;
+    }
+    // Reintento con espera creciente: 5 s, 15 s, 60 s, 5 min.
+    const delayMs =
+      PROACTIVE_REFRESH_RETRY_DELAYS_MS[
+        Math.min(this.proactiveRefreshAttempt, PROACTIVE_REFRESH_RETRY_DELAYS_MS.length - 1)
+      ];
+    this.proactiveRefreshAttempt += 1;
+    this.proactiveRefreshTimer = setTimeout(() => {
+      void this.runProactiveRefresh();
+    }, delayMs);
+  }
+
+  installProactiveRefreshListeners() {
+    if (this.proactiveRefreshListenersInstalled) {
+      return;
+    }
+    if (typeof document === "undefined" || typeof window === "undefined") {
+      // Entorno sin DOM (tests): el ciclo proactivo no aplica.
+      return;
+    }
+    this.proactiveRefreshListenersInstalled = true;
+    const wake = () => this.wakeProactiveRefresh();
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        wake();
+      }
+    });
+    // Reanudar la app en Tizen/webOS (vuelve a primer plano) y recuperación
+    // de red: reprogramar o acelerar el refresh pendiente.
+    window.addEventListener("focus", wake);
+    window.addEventListener("online", wake);
+  }
+
+  wakeProactiveRefresh() {
+    if (this.state !== AuthState.AUTHENTICATED) {
+      return;
+    }
+    if (this.proactiveRefreshTimer !== null) {
+      clearTimeout(this.proactiveRefreshTimer);
+      this.proactiveRefreshTimer = null;
+    }
+    if (this.proactiveRefreshAttempt > 0) {
+      // Hay un fallo en espera: respetar la espera creciente vigente.
+      const delayMs =
+        PROACTIVE_REFRESH_RETRY_DELAYS_MS[
+          Math.min(this.proactiveRefreshAttempt - 1, PROACTIVE_REFRESH_RETRY_DELAYS_MS.length - 1)
+        ];
+      this.proactiveRefreshTimer = setTimeout(() => {
+        void this.runProactiveRefresh();
+      }, delayMs);
+      return;
+    }
+    // Reprogramar contra exp - 5 min (si ya venció, se dispara en ~1 s).
+    this.scheduleProactiveRefresh();
   }
 
   // ------------------------------------
@@ -658,9 +876,14 @@ class AuthManagerClass {
 
     if (!SessionStore.accessToken) {
       const refreshed = await this.refreshSessionIfNeeded();
-      if (generation !== this.sessionGeneration || !refreshed || !SessionStore.accessToken) {
-        await this.signOut({ keepAccountData: true });
-        throw new Error("Missing valid session token");
+      if (generation !== this.sessionGeneration) {
+        throw new Error("Session changed while resolving sync owner");
+      }
+      if (!refreshed || !SessionStore.accessToken) {
+        // Fase 13: signOut solo si el refresh es realmente inválido; con un
+        // fallo transitorio se lanza un error reintentable sin tocar la
+        // sesión (antes una TV sin red al arrancar perdía la sesión aquí).
+        await this.failRefreshForCaller();
       }
     }
 
@@ -698,7 +921,10 @@ class AuthManagerClass {
     if (!res.ok) {
       if (
         res.status === 401 &&
-        !this.wasLastSessionRefreshTransientFailure() &&
+        // Fase 13: cerrar sesión por un 401 tras el refresh solo cuando el
+        // refresh fue realmente inválido (y nadie ya la marcó caducada).
+        this.lastRefreshFailureKind === "invalid" &&
+        this.state !== AuthState.SESSION_EXPIRED &&
         this.state !== AuthState.SIGNED_OUT
       ) {
         await this.signOut({ keepAccountData: true });

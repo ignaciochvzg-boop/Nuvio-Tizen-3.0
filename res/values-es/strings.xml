@@ -3449,4 +3449,13 @@ Utilizas esta función bajo tu entera responsabilidad. P2P se puede desactivar e
     <string name="playback_exo_chapters_sub">Lee los capítulos de los archivos MKV para marcarlos en la barra de progreso y saltar entre ellos.</string>
     <string name="sub_languages_label">Idiomas</string>
     <string name="sub_style_label">Estilo</string>
+    <string name="session_expired_title">Sesión caducada</string>
+    <string name="session_expired_subtitle">Escanea el código QR con tu teléfono para continuar</string>
+    <string name="session_expired_close">Cerrar</string>
+    <string name="session_expired_qr_error">No se pudo cargar el código QR.</string>
+    <string name="session_expired_retry">Reintentar</string>
+    <string name="continue_where_left_title">Continuar donde lo dejaste</string>
+    <string name="continue_where_left_message">¿Continuar viendo %1$s donde lo dejaste?</string>
+    <string name="continue_where_left_resume">Continuar</string>
+    <string name="continue_where_left_dismiss">Ahora no</string>
 </resources>

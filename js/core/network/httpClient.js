@@ -1,5 +1,6 @@
 import { SessionStore } from "../storage/sessionStore.js";
 import { AuthManager } from "../auth/authManager.js";
+import { AuthState } from "../auth/authState.js";
 import { fetchViaWebOsSupabaseProxy } from "../../platform/webos/webosSupabaseProxy.js";
 import { withRequestTimeout } from "./requestTimeout.js";
 
@@ -252,7 +253,11 @@ export async function httpRequest(url, options = {}) {
             response.status === 401 &&
             includeSessionAuth &&
             (SessionStore.accessToken || SessionStore.refreshToken) &&
-            !refreshFailedTransiently
+            !refreshFailedTransiently &&
+            // Fase 13: con la sesión caducada (SESSION_EXPIRED) el 401 no
+            // cierra la sesión: no se cambia de pantalla ni se pierde el
+            // contexto; el aviso con QR gestiona la reautenticación.
+            AuthManager.getAuthState?.() !== AuthState.SESSION_EXPIRED
           ) {
             // 401 automático: apaga la sesión pero conserva los datos locales
             // (perfiles, progreso, claves); solo un cierre pedido por el

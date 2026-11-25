@@ -3510,4 +3510,13 @@
     <string name="addon_tracking_consent_checkbox">I agree to share my watch activity and library with this addon</string>
     <string name="addon_tracking_consent_cancel">Cancel</string>
     <string name="addon_tracking_consent_install">Install</string>
+    <string name="session_expired_title">Session expired</string>
+    <string name="session_expired_subtitle">Scan the QR code with your phone to continue</string>
+    <string name="session_expired_close">Close</string>
+    <string name="session_expired_qr_error">Could not load the QR code.</string>
+    <string name="session_expired_retry">Retry</string>
+    <string name="continue_where_left_title">Continue where you left off</string>
+    <string name="continue_where_left_message">Continue watching %1$s where you left off?</string>
+    <string name="continue_where_left_resume">Resume</string>
+    <string name="continue_where_left_dismiss">Not now</string>
 </resources>

@@ -34,6 +34,7 @@ import { markBootTiming } from "../../core/diagnostics/bootTiming.js";
 import { RouteStateStore } from "./routeStateStore.js";
 import { Router } from "./routerState.js";
 import { LocalStore } from "../../core/storage/localStore.js";
+import { LastLocationTracker } from "../../data/local/lastLocationStore.js";
 
 import { createRouterMethods01 } from "./routerMethods-01-get-route-state-key.js";
 import { createRouterMethods02 } from "./routerMethods-02-complete-route-return-back-guard.js";
@@ -74,6 +75,7 @@ export {
   TizenCapabilities,
   RouteStateStore,
   LocalStore,
+  LastLocationTracker,
   ROUTER_PERF_DEBUG,
   routerPerfNow,
   logRouterPerf,

@@ -2,7 +2,7 @@
 import * as internals from "./playerController.js";
 
 export function createPlayerControllerMethods16() {
-  const { Platform, loadStreamingLibs, WATCH_PROGRESS_SAVE_INTERVAL_MS } = internals;
+  const { Platform, loadStreamingLibs, WATCH_PROGRESS_SAVE_INTERVAL_MS, LastLocationTracker } = internals;
 
   return {
     setWebOsEmbeddedSubtitleTrack(trackIndex, selectedTrackIndex = trackIndex) {
@@ -286,11 +286,32 @@ export function createPlayerControllerMethods16() {
       this.progressSaveTimer = setInterval(() => {
         this.saveProgressIfNeeded();
       }, WATCH_PROGRESS_SAVE_INTERVAL_MS);
+      // Fase 13: muestra de última ubicación cada ~15 s durante la
+      // reproducción (posición, contenido, temporada/episodio).
+      this.lastLocationTimer = setInterval(() => {
+        try {
+          if (!this.playbackSessionActive || !this.isPlaying) {
+            return;
+          }
+          const positionMs = Math.floor(this.getCurrentTimeSeconds() * 1000);
+          if (!Number.isFinite(positionMs) || positionMs <= 0) {
+            return;
+          }
+          const durationMs = Math.floor(this.getDurationSeconds() * 1000);
+          LastLocationTracker.recordPlayback(this.createProgressContext(), positionMs, durationMs);
+        } catch (error) {
+          console.warn("Last location playback sample failed", error);
+        }
+      }, 15000);
     },
     stopProgressSaving() {
       if (this.progressSaveTimer !== null) {
         clearInterval(this.progressSaveTimer);
         this.progressSaveTimer = null;
+      }
+      if (this.lastLocationTimer) {
+        clearInterval(this.lastLocationTimer);
+        this.lastLocationTimer = null;
       }
     }
   };

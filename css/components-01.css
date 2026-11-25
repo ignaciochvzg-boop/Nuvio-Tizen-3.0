@@ -491,3 +491,82 @@ button:focus-visible {
   line-height: 1.3;
   text-align: center;
 }
+
+/* Fase 13: aviso no bloqueante de sesión caducada (banner con QR). */
+.session-expired-notice {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 950;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  max-width: 470px;
+  padding: 14px 16px;
+  background: rgba(16, 18, 24, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: #fff;
+}
+
+.session-expired-notice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.session-expired-notice-title {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.session-expired-notice-subtitle {
+  font-size: 15px;
+  color: rgba(255, 255, 255, 0.82);
+  line-height: 1.3;
+}
+
+.session-expired-notice-status {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.66);
+  line-height: 1.3;
+  min-height: 1em;
+}
+
+.session-expired-notice-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.session-expired-notice-close,
+.session-expired-notice-retry {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 14px;
+  padding: 7px 16px;
+  cursor: pointer;
+}
+
+.session-expired-notice-close.focused,
+.session-expired-notice-retry.focused {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+.session-expired-notice-qr {
+  width: 132px;
+  height: 132px;
+  box-sizing: content-box;
+  background: #fff;
+  border-radius: 10px;
+  padding: 6px;
+  flex: 0 0 auto;
+}

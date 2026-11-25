@@ -50,6 +50,9 @@ import {
 } from "./core/update/updateNotifier.js";
 import { showAppUpdatePrompt } from "./ui/components/appUpdatePrompt.js";
 import { showPlaybackCrashNoticeIfNeeded } from "./ui/components/playbackCrashNotice.js";
+import { showSessionExpiredNoticeIfNeeded } from "./ui/components/sessionExpiredNotice.js";
+import { NuvioDialog } from "./ui/components/nuvioDialog.js";
+import { readLastLocation } from "./data/local/lastLocationStore.js";
 import { clearPlaybackProbe } from "./core/player/playbackProbe.js";
 import { resolveExperienceRoute } from "./core/profile/experienceModeRouting.js";
 import { PluginRuntime } from "./core/player/pluginRuntime.js";
@@ -510,6 +513,83 @@ async function enterWithLastProfile({ restoreWebOsRoute = false } = {}) {
       ...(StartupSyncService.started ? { forceReload: true } : {})
     });
   }
+
+  // Fase 13: ofrecer "Continuar donde lo dejaste" tras el login en frío si la
+  // última ubicación registrada es reciente y traía una posición real.
+  runAfterFirstHomePaint(() => {
+    offerContinueWhereLeftOff();
+  });
+}
+
+// Oferta única por arranque (flag) para retomar la última reproducción
+// conocida tras entrar en frío (Fase 13, punto 4).
+let continueWhereLeftOffOffered = false;
+function offerContinueWhereLeftOff() {
+  try {
+    if (continueWhereLeftOffOffered) {
+      return;
+    }
+    if (!AuthManager.isAuthenticated) {
+      return;
+    }
+    const entry = readLastLocation();
+    if (!entry || !(entry.positionMs > 0)) {
+      return;
+    }
+    // Rutas de arranque/autenticación: reanudar hacia ellas no tiene sentido.
+    if (NON_BACKSTACK_ROUTES.has(entry.route)) {
+      return;
+    }
+    const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+    const updatedAt = Number(entry.updatedAt || 0);
+    if (!Number.isFinite(updatedAt) || updatedAt <= 0 || Date.now() - updatedAt > MAX_AGE_MS) {
+      return;
+    }
+    if (!Router.getCurrent()) {
+      return;
+    }
+    continueWhereLeftOffOffered = true;
+    const label = entry.title || entry.contentId || "";
+    const message = I18n.t(
+      "continue_where_left_message",
+      { title: label },
+      "Continue watching %1$s where you left off?"
+    );
+    const dialog = new NuvioDialog({
+      title: I18n.t("continue_where_left_title", {}, "Continue where you left off"),
+      widthVw: 56,
+      content: (() => {
+        const node = document.createElement("div");
+        node.className = "continue-where-left-off-content";
+        node.textContent = message;
+        return node;
+      })(),
+      buttons: [
+        {
+          key: "resume",
+          label: I18n.t("continue_where_left_resume", {}, "Resume"),
+          onAction: () => {
+            const route = String(entry.route || "");
+            if (!route || route === "home") {
+              return;
+            }
+            void Router.navigate(route, entry.params || {}).catch((error) => {
+              console.warn("Continue where you left off navigation failed", error);
+            });
+          }
+        },
+        {
+          key: "dismiss",
+          label: I18n.t("continue_where_left_dismiss", {}, "Not now"),
+          onAction: () => {}
+        }
+      ],
+      onDismiss: () => {}
+    });
+    dialog.mount(document.body);
+  } catch (error) {
+    console.warn("Continue where you left off offer failed", error);
+  }
 }
 
 async function routeAfterAuthentication() {
@@ -933,6 +1013,25 @@ async function bootstrapApp() {
       });
     }
 
+    if (state === AuthState.SESSION_EXPIRED) {
+      // Fase 13: la sesión caducó a mitad de sesión. No se toca Router, no
+      // se cambia de pantalla, no se detiene el reproductor ni se borran
+      // datos: se detiene solo la sincronización (no puede avanzar sin
+      // sesión) y se muestra el aviso no bloqueante con QR.
+      loginTrace("session expired; keeping current context");
+      StartupSyncService.stop();
+      ProviderCredentialSyncService.cancelForegroundPull();
+      void MediaServerSyncService.stop();
+      if (Router.getCurrent()) {
+        try {
+          showSessionExpiredNoticeIfNeeded();
+        } catch (error) {
+          console.warn("Session expired notice failed", error);
+        }
+      }
+      return;
+    }
+
     if (state === AuthState.AUTHENTICATED) {
       loginTrace("authenticated subscriber begin", { currentRoute: Router.getCurrent() || "" });
       markBootStage("Loading profiles");
@@ -943,6 +1042,21 @@ async function bootstrapApp() {
         LocalStore.set("hasSeenAuthQrOnFirstLaunch", true);
       }
       LocalStore.remove(GUEST_QR_BYPASS_KEY);
+      // Fase 13: reautenticación tras sesión caducada. Misma cuenta → se
+      // conserva todo tal como estaba (sin cambiar de pantalla) y se vacían
+      // las subidas pendientes; otra cuenta → flujo normal de confirmación.
+      const reauthInfo = AuthManager.consumeSessionReauthInfo?.() || {
+        fromSessionExpired: false,
+        sameAccount: false
+      };
+      if (reauthInfo.fromSessionExpired && reauthInfo.sameAccount) {
+        loginTrace("session expired reauth keeps context (same account)");
+        StartupSyncService.start({ runInitialPull: false });
+        void StartupSyncService.requestSyncNow({ pushAfterPull: true }).catch((error) => {
+          console.warn("Pending uploads flush after reauth failed", error);
+        });
+        return;
+      }
       StartupSyncService.start({ runInitialPull: false });
       loginTrace("authenticated subscriber sync scheduled");
       routeAfterAuthentication().catch((error) => {

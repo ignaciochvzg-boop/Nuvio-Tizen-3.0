@@ -7,6 +7,7 @@ export function createRouterMethods02() {
     TizenCapabilities,
     LocalStore,
     RouteStateStore,
+    LastLocationTracker,
     ROUTER_PERF_DEBUG,
     routerPerfNow,
     logRouterPerf,
@@ -171,6 +172,13 @@ export function createRouterMethods02() {
 
       this.current = routeName;
       this.currentParams = targetParams;
+      // Fase 13: registrar cada cambio de ruta para poder ofrecer
+      // "Continuar donde lo dejaste" en el próximo arranque en frío.
+      try {
+        LastLocationTracker.recordRouteChange(routeName, targetParams);
+      } catch (error) {
+        console.warn("Last location route tracking failed", error);
+      }
       const navigationContext = this.resolveNavigationContext(routeName, this.currentParams, {
         ...options,
         previousRoute

@@ -3,6 +3,7 @@ import { createWebOsExactSeekMethods } from "../../platform/webos/webosExactSeek
 import { watchProgressRepository } from "../../data/repository/watchProgressRepository.js";
 import { watchedItemsRepository } from "../../data/repository/watchedItemsRepository.js";
 import { watchedSeriesReconciliationService } from "../../data/repository/watchedSeriesReconciliationService.js";
+import { LastLocationTracker } from "../../data/local/lastLocationStore.js";
 import {
   CloudLibraryPlaybackProgressStore,
   CloudLibraryPlaybackSessionStore,
@@ -73,6 +74,7 @@ export {
   watchProgressRepository,
   watchedItemsRepository,
   watchedSeriesReconciliationService,
+  LastLocationTracker,
   CloudLibraryPlaybackProgressStore,
   CloudLibraryPlaybackSessionStore,
   cloudPlaybackFileForSession,
