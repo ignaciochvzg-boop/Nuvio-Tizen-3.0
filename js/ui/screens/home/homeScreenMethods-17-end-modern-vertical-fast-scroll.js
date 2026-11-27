@@ -1,4 +1,5 @@
 import * as internals from "./homeScreenContext.js";
+import { getRowScrollGeneration, isCurrentRowScrollGeneration } from "./homeRowScrollMath.js";
 
 export function createHomeScreenMethods17() {
   const { MODERN_HOME_CONSTANTS } = internals;
@@ -236,6 +237,8 @@ export function createHomeScreenMethods17() {
         }
         const _target = target;
         const _adj = layoutAdjustment;
+        const _track = typeof this.resolveHomeTrackForNode === "function" ? this.resolveHomeTrackForNode(_target) : null;
+        const _generation = getRowScrollGeneration(_track);
         this._trackHorizRaf = requestAnimationFrame(() => {
           this._trackHorizRaf = null;
           if (!_target.isConnected) {
@@ -245,12 +248,26 @@ export function createHomeScreenMethods17() {
           if (!next?.container) {
             return;
           }
-          if (Math.abs(Number(next.container.scrollLeft || 0) - Number(next.value || 0)) <= 1) {
+          // A settle applied while this frame was queued already re-anchored the
+          // row; starting a tween now would drag it straight back (Fase 15).
+          if (_track && !isCurrentRowScrollGeneration(_track, _generation)) {
             return;
           }
           if (this.shouldUseImmediateHorizontalScrollForNode(_target)) {
             this.cancelScrollAnimation(next.container, "x");
             next.container.scrollLeft = Math.round(Number(next.value || 0));
+            return;
+          }
+          if (Math.abs(Number(next.container.scrollLeft || 0) - Number(next.value || 0)) <= 1) {
+            // Nothing to animate, but a tween started for an earlier focus move
+            // may still be flying towards its own destination: leaving it running
+            // is what let the row drift back to the right and never settle when
+            // the user reversed direction mid-flight (Fase 15, hipótesis 3).
+            this.cancelScrollAnimation(next.container, "x");
+            const snapped = Math.round(Number(next.value || 0));
+            if (Number(next.container.scrollLeft || 0) !== snapped) {
+              next.container.scrollLeft = snapped;
+            }
             return;
           }
           this.modernCameraFollowLastHorizontalContainer = next.container;

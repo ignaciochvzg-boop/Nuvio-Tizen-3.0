@@ -179,6 +179,10 @@ export function createHomeScreenMethods15() {
     },
     openSidebar({ openedByBack = false } = {}) {
       this.sidebarOpenedByBack = Boolean(openedByBack);
+      // The row has to be settled before the menu opens, not after: from the
+      // first card the aligned offset is 0, and a tween still in flight would
+      // otherwise leave the row parked to the right behind the menu (Fase 15).
+      this.settleRowScroll?.(this.lastMainFocus);
       if (this.layoutPrefs?.modernSidebar) {
         this.cancelModernSidebarPillAutoCollapse();
         if (this.sidebarExpanded) {

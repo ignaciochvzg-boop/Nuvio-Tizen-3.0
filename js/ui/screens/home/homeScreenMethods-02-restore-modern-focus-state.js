@@ -1,4 +1,5 @@
 import * as internals from "./homeScreenContext.js";
+import { getRowScrollGeneration, isCurrentRowScrollGeneration } from "./homeRowScrollMath.js";
 import { isModernTvProfile } from "../../../platform/tvPerformancePolicy.js";
 import { getTvRuntimePerformanceProfile } from "../../../platform/tvRuntimePerformance.js";
 
@@ -175,6 +176,11 @@ export function createHomeScreenMethods02() {
       }
       const startValue = Number(container[property] || 0);
       if (Math.abs(startValue - nextValue) <= 1) {
+        // Within a pixel of the destination there is nothing to tween — but a
+        // tween started for an earlier focus move may still be flying towards
+        // its own destination, and letting it finish is what let a row drift
+        // back to the right and never settle (Fase 15, hipótesis 3).
+        this.cancelScrollAnimation(container, axis);
         container[property] = nextValue;
         return;
       }
@@ -201,7 +207,15 @@ export function createHomeScreenMethods02() {
       }
 
       const startTime = performance.now();
+      const generation = getRowScrollGeneration(container);
       const tick = (now) => {
+        if (!isCurrentRowScrollGeneration(container, generation)) {
+          // A settle re-anchored this container while our frame was queued: an
+          // interrupted tween must never write its old destination back over the
+          // value the newer settle applied (Fase 15).
+          this.cancelScrollAnimation(container, axis);
+          return;
+        }
         const progress = Math.min(1, (now - startTime) / effectiveDuration);
         container[property] = Math.round(startValue + (nextValue - startValue) * easing(progress));
         if (progress < 1) {
@@ -278,7 +292,14 @@ export function createHomeScreenMethods02() {
         velocityEpsilon: Number(options?.velocityEpsilon ?? 0.5)
       };
 
+      const generation = getRowScrollGeneration(container);
       const tick = (now) => {
+        if (!isCurrentRowScrollGeneration(container, generation)) {
+          // Same contract as animateScroll: a settle applied while this frame
+          // was queued wins, and the interrupted spring stops writing (Fase 15).
+          this.cancelScrollAnimation(container, axis);
+          return;
+        }
         const deltaSeconds = Math.min(0.034, Math.max(0.001, (now - state.lastTime) / 1000));
         state.lastTime = now;
         const displacement = state.position - Number(state.target || 0);

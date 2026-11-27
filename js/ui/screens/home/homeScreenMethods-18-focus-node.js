@@ -65,6 +65,9 @@ export function createHomeScreenMethods18() {
         }
         this.scheduleModernTrackPaginationForFocus(target);
         this.ensureContinueWatchingRenderAhead(target);
+        // Once the row's own animation is done, re-derive its destination from
+        // the layout as it is and snap the last pixel if anything drifted (Fase 15).
+        this.scheduleRowScrollSettle?.(target);
         if (shouldDeferFocusEffects) {
           this.cancelPendingHeroFocus();
           this.cancelFocusedPosterFlow();
@@ -83,6 +86,13 @@ export function createHomeScreenMethods18() {
         this.cancelFocusedPosterFlow();
         this.clearFocusedPosterFlowState();
         this.collapseFocusedPoster();
+        if (this.isMainNode(current)) {
+          // Focus just left a row for the menu: land the row on the card that
+          // owns it before the sidebar takes over, so a tween aimed at an earlier
+          // move cannot keep dragging it right while the menu is open. When that
+          // card is the first one the aligned offset is 0 (Fase 15).
+          this.settleRowScroll?.(this.lastMainFocus);
+        }
       }
       logHomePerf("focusNode", {
         ms: Number((homePerfNow() - focusStart).toFixed(2)),

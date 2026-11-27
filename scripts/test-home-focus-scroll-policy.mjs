@@ -2,15 +2,30 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import test from "node:test";
+import { isModernTvProfile } from "../js/platform/tvPerformancePolicy.js";
+import {
+  getRowScrollGeneration,
+  isCurrentRowScrollGeneration
+} from "../js/ui/screens/home/homeRowScrollMath.js";
 
 function setup({ platform = "browser", constrained = false, legacyTizen = false } = {}) {
   const frames = new Map();
   let nextFrame = 0;
+  const getTvRuntimePerformanceProfile = () => ({
+    platform,
+    isPerformanceConstrained: constrained
+  });
   const context = vm.createContext({
     internals: {
-      getTvRuntimePerformanceProfile: () => ({ platform, isPerformanceConstrained: constrained }),
+      getTvRuntimePerformanceProfile,
       MODERN_HOME_CONSTANTS: { springScrollStiffness: 100, springScrollDampingRatio: 1 }
     },
+    // File 02/17 import these at module scope; the source is evaluated without
+    // its imports, so the real helpers are handed in as globals instead.
+    isModernTvProfile,
+    getTvRuntimePerformanceProfile,
+    getRowScrollGeneration,
+    isCurrentRowScrollGeneration,
     document: {
       body: { classList: { contains: (name) => name === "legacy-tizen" && legacyTizen } }
     },
@@ -28,7 +43,7 @@ function setup({ platform = "browser", constrained = false, legacyTizen = false 
     ["homeScreenMethods-17-end-modern-vertical-fast-scroll.js", "createHomeScreenMethods17"]
   ]) {
     const source = readFileSync(new URL(`../js/ui/screens/home/${file}`, import.meta.url), "utf8")
-      .replace(/^import .*;\r?\n/m, "")
+      .replace(/^import[\s\S]*?;\r?\n/gm, "")
       .replace("export function", "function");
     Object.assign(screen, vm.runInContext(`${source}\n${factory}()`, context));
   }
