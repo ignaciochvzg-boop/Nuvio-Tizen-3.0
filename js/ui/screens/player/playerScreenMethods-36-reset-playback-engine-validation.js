@@ -43,6 +43,9 @@ export function createPlayerScreenMethods36() {
       // window, so replaying the same seek would fail again.
       this.hasRetriedCurrentStreamAfter416 = true;
       this.pendingPlaybackRestore = null;
+      // The retry replays from position 0 on purpose: drop the timed resume
+      // check so it cannot yank playback back to the old saved position.
+      this.cancelResumePositionVerification?.();
       this.lastPlaybackErrorAt = 0;
       this.loadingVisible = true;
       this.paused = false;

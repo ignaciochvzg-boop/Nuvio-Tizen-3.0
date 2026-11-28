@@ -179,6 +179,7 @@ export function createPlayerScreenMethods73() {
           clearTimeout(this.aspectToastTimer);
           this.aspectToastTimer = null;
         }
+        this.cancelResumePositionVerification?.();
         clearTimeout(this.sourceStartupTimeoutTimer);
         this.sourceStartupTimeoutTimer = null;
         this.sourceFallbackInFlight = false;

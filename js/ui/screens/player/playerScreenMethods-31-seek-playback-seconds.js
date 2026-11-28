@@ -2,12 +2,45 @@ import { syncHtmlSubtitleClearance } from "./subtitleOverlayClearance.js";
 /* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 
+// A resume seek must be confirmed against the real clock a moment after it is
+// applied: sources without HTTP Range support let the native seek "succeed"
+// while playback restarts from 0, so trusting the first sample made the
+// player resume from the beginning with no explanation.
+const RESUME_VERIFY_DELAY_MS = 3000;
+// The restore target is clamped to duration - 3 s; anything this close to it
+// counts as reached.
+const RESUME_VERIFY_MIN_DISTANCE_SECONDS = 5;
+// Cap on deferred checks (native seek still in flight or position applied
+// while AVPlay was still IDLE) so a stuck seek cannot postpone the verdict
+// forever.
+const RESUME_VERIFY_MAX_DEFERRED_RUNS = 5;
+
+function resumePlaybackHost(url) {
+  // Host only, never the full URL: stream URLs can carry tokens.
+  const match = String(url || "").match(/^https?:\/\/([^/?#]+)/i);
+  return match ? match[1] : "";
+}
+
 export function createPlayerScreenMethods31() {
-  const { PlayerController, PlayerSettingsStore, t, escapeHtml, formatNextEpisodeAirDate, TrackingScrobbleService } = internals;
+  const {
+    PlayerController,
+    PlayerSettingsStore,
+    t,
+    escapeHtml,
+    formatNextEpisodeAirDate,
+    TrackingScrobbleService,
+    buildStreamResumeIdentity
+  } = internals;
 
   return {
     seekPlaybackSeconds(seconds, { preserveSkipIntroSuppression = false } = {}) {
       if (this.isLivePlayback()) return false;
+      // A seek that did not come from the resume flow supersedes the timed
+      // resume check: never yank playback back to the saved position after
+      // the user (or Party sync) moved somewhere else.
+      if (!this.resumeRestoreSeekActive) {
+        this.cancelResumePositionVerification();
+      }
       const currentSeconds = Number(this.getPlaybackCurrentSeconds());
       const targetSeconds = Number(seconds);
       if (Number.isFinite(targetSeconds) && targetSeconds <= 1) {
@@ -63,6 +96,7 @@ export function createPlayerScreenMethods31() {
       }
       this.pendingPlaybackRestore = null;
       const currentSeconds = this.getPlaybackCurrentSeconds();
+      this.logResumeDebug("restore finalized", { currentSeconds });
       this.startupPlaybackBaselineSeconds = Number.isFinite(currentSeconds) ? currentSeconds : null;
       this.startupPlaybackHasAdvanced = false;
       if (restore.paused) {
@@ -75,6 +109,19 @@ export function createPlayerScreenMethods31() {
     attemptPendingPlaybackRestore({ force = false } = {}) {
       const restore = this.pendingPlaybackRestore;
       if (!restore) {
+        return;
+      }
+      // While a native (AVPlay) or HTML5 seek is in flight the position clock
+      // is optimistic: seekAvPlayTo() writes the requested target into
+      // avplayCurrentTimeMs and emits a synchronous "timeupdate", which
+      // re-enters this method. Judging the resume against that sample finalized
+      // the restore on the very first attempt, before the server had confirmed
+      // the jump, and playback then restarted from 0. The UI spinner
+      // (seekLoading) is deliberately NOT part of this guard:
+      // completeSeekLoadingIfReady() waits for this method to finalize the
+      // restore, so blocking on it would stall the spinner until the seek
+      // watchdog gives up.
+      if (PlayerController.avplaySeekInFlight || PlayerController.video?.seeking) {
         return;
       }
 
@@ -122,10 +169,117 @@ export function createPlayerScreenMethods31() {
       restore.lastAttemptAt = now;
       restore.attempts = Number(restore.attempts || 0) + 1;
 
-      const didSeek = this.seekPlaybackSeconds(targetSeconds);
+      this.resumeRestoreSeekActive = true;
+      let didSeek = false;
+      try {
+        didSeek = this.seekPlaybackSeconds(targetSeconds);
+      } finally {
+        this.resumeRestoreSeekActive = false;
+      }
+      // Keep a timed check on the applied position: a source that ignores the
+      // jump (typically no HTTP Range support) never reaches the target, and
+      // the first position sample alone cannot tell that apart from success.
+      this.startResumePositionVerification(targetSeconds);
+      this.logResumeDebug("restore seek issued", {
+        savedSeconds: requestedSeconds,
+        appliedSeconds: targetSeconds,
+        attempts: restore.attempts,
+        didSeek: Boolean(didSeek)
+      });
       if (!didSeek && restore.attempts >= 8) {
         this.finalizePendingPlaybackRestore(restore);
       }
+    },
+    startResumePositionVerification(targetSeconds) {
+      if (!Number.isFinite(targetSeconds) || targetSeconds <= 0 || this.isLivePlayback?.()) {
+        return;
+      }
+      const existing = this.resumeSeekVerification;
+      if (existing) {
+        existing.targetSeconds = targetSeconds;
+        return;
+      }
+      const verification = { targetSeconds, retried: false, deferredRuns: 0, timer: null };
+      this.resumeSeekVerification = verification;
+      verification.timer = setTimeout(() => this.runResumePositionVerification(verification), RESUME_VERIFY_DELAY_MS);
+      this.logResumeDebug("restore verification scheduled", { appliedSeconds: targetSeconds });
+    },
+    cancelResumePositionVerification() {
+      const verification = this.resumeSeekVerification;
+      if (!verification) {
+        return;
+      }
+      if (verification.timer) {
+        clearTimeout(verification.timer);
+      }
+      verification.timer = null;
+      this.resumeSeekVerification = null;
+    },
+    runResumePositionVerification(verification) {
+      if (!verification || this.resumeSeekVerification !== verification) {
+        return;
+      }
+      verification.timer = null;
+      if (this.isLivePlayback?.()) {
+        this.cancelResumePositionVerification();
+        return;
+      }
+      const reschedule = () => {
+        verification.timer = setTimeout(() => this.runResumePositionVerification(verification), RESUME_VERIFY_DELAY_MS);
+      };
+      const seekStillPending = Boolean(PlayerController.avplaySeekInFlight || PlayerController.video?.seeking);
+      const positionDeferred = Number(PlayerController.avplayDeferredSeekMs || 0) > 0;
+      if ((seekStillPending || positionDeferred) && verification.deferredRuns < RESUME_VERIFY_MAX_DEFERRED_RUNS) {
+        // The native jump (or the seek deferred until AVPlay is READY) has not
+        // landed yet: judging now would spend the single retry on a seek that
+        // is already on its way.
+        verification.deferredRuns += 1;
+        reschedule();
+        return;
+      }
+      const targetSeconds = Number(verification.targetSeconds || 0);
+      const currentSeconds = Number(this.getPlaybackCurrentSeconds() || 0);
+      if (Number.isFinite(currentSeconds) && currentSeconds >= targetSeconds - RESUME_VERIFY_MIN_DISTANCE_SECONDS) {
+        this.logResumeDebug("restore verified", { appliedSeconds: targetSeconds, currentSeconds });
+        this.cancelResumePositionVerification();
+        return;
+      }
+      if (!verification.retried) {
+        verification.retried = true;
+        this.logResumeDebug("restore position not reached; retrying once", { appliedSeconds: targetSeconds, currentSeconds });
+        this.resumeRestoreSeekActive = true;
+        try {
+          this.seekPlaybackSeconds(targetSeconds);
+        } finally {
+          this.resumeRestoreSeekActive = false;
+        }
+        reschedule();
+        return;
+      }
+      // Two checks below the target: this source cannot jump to the saved
+      // position. Tell the user, stop the retry loop and keep playing from
+      // where the source actually started.
+      this.logResumeDebug("restore failed; source cannot resume", { appliedSeconds: targetSeconds, currentSeconds });
+      this.cancelResumePositionVerification();
+      if (this.pendingPlaybackRestore) {
+        this.finalizePendingPlaybackRestore();
+      }
+      this.showAspectToast?.(t("player_resume_unsupported", {}, "This source can't resume playback"), 3200);
+    },
+    logResumeDebug(message, detail = {}) {
+      if (globalThis.__NUVIO_DEBUG_TIZEN_AVPLAY__ !== true && globalThis.__NUVIO_DEBUG_ENGINEFS__ !== true) {
+        return;
+      }
+      let key = "";
+      try {
+        key = buildStreamResumeIdentity(this.getCurrentStreamCandidate?.() || {});
+      } catch (_) {
+        key = "";
+      }
+      // URL-based sources embed the stream URL (and its tokens) inside the
+      // identity: keep only its shape, never the locator itself.
+      key = String(key).replace(/(?:https?|magnet):[^\s"',\]]+/gi, "[redacted-url]");
+      console.info(`[resume] ${message}`, { key, host: resumePlaybackHost(this.activePlaybackUrl), ...detail });
     },
     updateLoadingVisibility() {
       if (this.isBufferingForPauseOverlay()) this.dismissPauseOverlay();

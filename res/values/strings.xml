@@ -1442,6 +1442,7 @@
     <string name="player_engine_switching_message">Startup failed. Switching to %1$s…</string>
     <string name="player_engine_switching_manual_message">Switching to %1$s...</string>
     <string name="player_engine_switch_unavailable">No alternate player engine</string>
+    <string name="player_resume_unsupported">This source can\'t resume playback</string>
     <string name="player_external_launching_media_player">Opening Native Player</string>
     <string name="player_external_launch_failed">Could not open Native Player</string>
     <string name="player_external_launch_unavailable">This stream cannot be opened in Native Player</string>

@@ -1716,6 +1716,7 @@
     <string name="person_latest">Más reciente</string>
     <string name="person_upcoming">Próximamente</string>
     <string name="player_engine_switch_unavailable">No hay otro motor de reproducción alternativo</string>
+    <string name="player_resume_unsupported">Esta fuente no permite reanudar</string>
     <string name="player_external_launching_media_player">Abrir el reproductor nativo</string>
     <string name="player_external_launch_failed">No se ha podido abrir el reproductor nativo</string>
     <string name="player_external_launch_unavailable">Esta transmisión no se puede abrir en el reproductor nativo.</string>
