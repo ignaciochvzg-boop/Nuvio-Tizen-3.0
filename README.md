@@ -1,4 +1,6 @@
-# NuvioTV Smart — soporte Tizen 3.0 (TVs Samsung 2017)
+# Nuvio Tizen 3.0
+
+_Nuvio para Samsung Smart TV 2017 (Tizen 3.0 / Chromium 47)_
 
 Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) que añade soporte real para **Tizen 3.0 / Chromium 47**: el sistema de las TVs Samsung de 2017, que la versión oficial **no soporta** (su política de compatibilidad exige Tizen 4.0+ / Chromium 56+, es decir, TV 2018 en adelante).
 
@@ -96,12 +98,13 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
 La app **no se auto-instala**: en Tizen 3.0 una app normal no puede instalar paquetes, y el `.wgt` firmado solo se instala en las TV incluidas en el DUID del certificado con el que se firmó. Por eso la app **avisa cuando sale una versión nueva** y te explica cómo actualizar.
 
 1. Cuando haya una versión nueva (p. ej. `v1.4.5-t1`), la TV muestra un aviso con tres opciones: **Cómo actualizar** (abre esta guía en un QR para escanear con el teléfono), **Más tarde** (se vuelve a avisar en la próxima comprobación) y **No avisar de esta versión**.
-2. En el PC, descarga el `.wgt` de la [última release del fork](https://github.com/ignaciochvzg-boop/NuvioTVSmart/releases/latest).
+2. En el PC, descarga el `.wgt` de la [última release del fork](https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0/releases/latest).
 3. Firma e instala igual que en [Instalación](#instalación) (pasos 6 y 7): **mismo `package id` y mismo certificado de autor**, para que la actualización no borre sesión ni claves.
 
 Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.4.4-t1`): el `config.xml` de Tizen solo admite versiones numéricas `x.y.z`, así que la revisión del fork vive aparte en `fork.json` (se inyecta al compilar como `FORK_REVISION`).
 
 <a id="claves"></a>
+
 ## Claves y servicios
 
 **Las claves las pones tú**: este fork no incluye ni inventa claves de Supabase, TMDB, Trakt, Simkl ni Premiumize. Hay dos vías:
@@ -116,7 +119,7 @@ Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.4.4-t1`
 
 ### Dónde obtener cada clave
 
-- **TMDB**: cuenta gratuita en themoviedb.org → [Settings → API](https://www.themoviedb.org/settings/api) → *Request API Key* (versión v3). Desde la app puedes comprobarla con **Check TMDB key**.
+- **TMDB**: cuenta gratuita en themoviedb.org → [Settings → API](https://www.themoviedb.org/settings/api) → _Request API Key_ (versión v3). Desde la app puedes comprobarla con **Check TMDB key**.
 - **Trakt**: crea tu propia aplicación en [trakt.tv/oauth/applications](https://trakt.tv/oauth/applications) y copia el `client id` y el `client secret`.
 - **Simkl**: registra una aplicación en el [panel de desarrolladores de Simkl](https://simkl.com/settings/developer/) y copia el `client id`.
 - **Premiumize**: el application client id de tu cuenta de Premiumize (sección API).

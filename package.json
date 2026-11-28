@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "version": "1.4.4",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0.git"
+  },
+  "homepage": "https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0#readme",
+  "bugs": {
+    "url": "https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0/issues"
+  },
   "scripts": {
     "build": "node ./scripts/build.mjs",
     "test": "node --test scripts/test-dash-mime-hints.mjs scripts/test-profile-scoped-store-cache.mjs scripts/test-plugin-service-lifecycle.mjs js/core/debrid/torboxCacheAliases.test.mjs js/data/local/storeReadMemoization.test.mjs && node --test scripts/test-media-server-sync.mjs && npm run test:plugins && npm run test:perf && node --test scripts/test-tizen-lean-package.mjs && node --test js/core/update/appUpdateService.test.mjs js/core/update/updateNotifier.test.mjs && node --test scripts/test-no-storage-wipe.mjs js/core/storage/versionStamp.test.mjs js/core/auth/startupAuthRoute.test.mjs js/core/auth/authManagerRefresh.test.mjs js/core/profile/homeCatalogDisabledMerge.test.mjs && node --test scripts/test-home-row-scroll-settle.mjs scripts/test-home-focus-scroll-policy.mjs && node scripts/test-tizen-resume-restore.mjs",

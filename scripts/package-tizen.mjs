@@ -118,7 +118,7 @@ function buildConfigXml({
 <widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets" id="${defaultWidgetUri}" version="${version}" viewmodes="maximized">
   <access origin="*" subdomains="true"/>
   <tizen:application id="${appId}" package="${packageId}" required_version="${compatibilityPolicy.tizenInstallMinimumVersion}"/>
-  <author href="https://github.com/ignaciochvzg-boop/NuvioTVSmart" email="282104966+ignaciochvzg-boop@users.noreply.github.com">Ignacio Chávez</author>
+  <author href="https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0" email="282104966+ignaciochvzg-boop@users.noreply.github.com">Ignacio Chávez</author>
   <content src="index.html"/>
   <feature name="http://tizen.org/feature/screen.size.all"/>
 ${serviceFeature}  <icon src="icon.png"/>
