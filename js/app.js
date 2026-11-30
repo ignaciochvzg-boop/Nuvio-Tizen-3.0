@@ -536,7 +536,9 @@ function offerContinueWhereLeftOff() {
     if (!consumePendingResumeOffer()) {
       return;
     }
-    if (!AuthManager.isAuthenticated) {
+    // Revisión R3: con la sesión caducada también hay sesión local: la oferta
+    // se hace igual (fue ella la que marcó la bandera al caducar).
+    if (!AuthManager.hasLocalSession) {
       return;
     }
     const entry = readLastLocation();

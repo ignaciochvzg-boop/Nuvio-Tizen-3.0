@@ -739,7 +739,7 @@ export class LibraryController {
       selectedSortKey,
       providerSortOrder: null,
       manageSelectedListKey,
-      isNuvioAccount: sourceMode === LibrarySourceMode.LOCAL && AuthManager.isAuthenticated,
+      isNuvioAccount: sourceMode === LibrarySourceMode.LOCAL && AuthManager.hasLocalSession,
       isTraktAuthenticated: sourceMode === LibrarySourceMode.TRAKT,
       isSimklAuthenticated: sourceMode === LibrarySourceMode.SIMKL,
       ...(sourceMode === LibrarySourceMode.MDBLIST

@@ -118,7 +118,10 @@ export function createHomeCatalogSettingsSyncServiceMethods01() {
       }
     },
     triggerPush(profileId = null, delayMs = PUSH_DEBOUNCE_MS) {
-      if (!AuthManager.isAuthenticated) {
+      // Revisión R3: marcar el pendiente es local; con la sesión caducada el
+      // cambio se encola para empujarlo tras reautenticar. El push en sí
+      // (más abajo, y pull/push) sigue pidiendo isAuthenticated: necesita red.
+      if (!AuthManager.hasLocalSession) {
         return;
       }
       const resolvedProfileId = resolveProfileId(profileId);

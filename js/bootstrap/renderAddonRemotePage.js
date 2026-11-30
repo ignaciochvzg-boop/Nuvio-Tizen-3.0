@@ -554,7 +554,8 @@ const AddonRemotePage = {
     }
 
     const infoBanner = this.authReady
-      ? AuthManager.isAuthenticated
+      ? // Revisión R3: con la sesión caducada sigue habiendo sesión local.
+        AuthManager.hasLocalSession
         ? I18n.t("addon_remote_signed_in")
         : I18n.t("addon_remote_signed_out")
       : I18n.t("addon_remote_checking_account");
@@ -611,7 +612,7 @@ const AddonRemotePage = {
       <header class="addon-remote-header">
         <h1>${I18n.t("addon_remote_heading")}</h1>
         <p>${I18n.t("addon_remote_subtitle")}</p>
-        <div class="addon-remote-banner${AuthManager.isAuthenticated ? "" : " is-warn"}">${escapeHtml(infoBanner)}</div>
+        <div class="addon-remote-banner${AuthManager.hasLocalSession ? "" : " is-warn"}">${escapeHtml(infoBanner)}</div>
       </header>
 
       <section class="addon-remote-section">

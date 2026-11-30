@@ -250,6 +250,15 @@ class AuthManagerClass {
     return this.state === AuthState.AUTHENTICATED;
   }
 
+  // Revisión R3: existe una sesión local (viva o caducada). Lo usan las
+  // guardas que deben "seguir como si hubiera sesión" (UI, colas y marcado de
+  // cambios pendientes de sincronización) mientras la cuenta sigue siendo la
+  // del usuario; lo que necesita red autenticada (pull/push/rpc) sigue usando
+  // isAuthenticated, que es solo AUTHENTICATED.
+  get hasLocalSession() {
+    return this.state === AuthState.AUTHENTICATED || this.state === AuthState.SESSION_EXPIRED;
+  }
+
   wasLastSessionRefreshTransientFailure() {
     return this.lastRefreshFailureKind === "transient";
   }

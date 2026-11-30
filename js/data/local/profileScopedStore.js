@@ -196,7 +196,9 @@ export function queueProfileSettingsCloudSync(
   // Like Android, edits made while signed out stay local: a pending mark would
   // make the first sign-in push them over the account's saved settings. Say so
   // once per session, so a missing setting after a reinstall is explainable.
-  if (!AuthManager.isAuthenticated) {
+  // Revisión R3: con la sesión caducada (SESSION_EXPIRED) sí hay sesión local
+  // y el cambio DEBE quedar marcado para empujarlo tras reautenticar.
+  if (!AuthManager.hasLocalSession) {
     if (!loggedSignedOutSettingsEdit) {
       loggedSignedOutSettingsEdit = true;
       console.info("[Nuvio] Settings changed while signed out stay on this TV");

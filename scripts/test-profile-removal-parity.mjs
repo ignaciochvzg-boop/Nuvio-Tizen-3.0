@@ -23,7 +23,11 @@ globalThis.__removalHttp = (url, options = {}) =>
     options.body ? JSON.parse(options.body) : {},
     options
   );
-globalThis.__removalAuth = { isAuthenticated: true, getEffectiveUserId: async () => "owner-a" };
+globalThis.__removalAuth = {
+  isAuthenticated: true,
+  hasLocalSession: true,
+  getEffectiveUserId: async () => "owner-a"
+};
 const bundle = await build({
   stdin: {
     contents: `

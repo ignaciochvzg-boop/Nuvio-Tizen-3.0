@@ -135,7 +135,11 @@ function decodeJwtPayload(token) {
 }
 
 function currentPullToken(profileId = null) {
-  if (!AuthManager.isAuthenticated) {
+  // Revisión R3: el token solo identifica el marcador de pendientes (local,
+  // decodificando el JWT en memoria); con sesión local — viva o caducada — se
+  // genera igual. Quien necesita red (pull/push) sigue comprobando
+  // AuthManager.isAuthenticated antes de usarlo.
+  if (!AuthManager.hasLocalSession) {
     return null;
   }
   const userId = normalizeString(decodeJwtPayload(SessionStore.accessToken)?.sub) || "authenticated";

@@ -65,7 +65,10 @@ export const PluginScreen = {
     const addonUrls = addonRepository.getInstalledAddonUrls();
     return {
       addonCount: addonUrls.length,
-      authenticated: AuthManager.isAuthenticated,
+      // Revisión R3: con la sesión caducada la pantalla sigue en modo cuenta
+      // (no ofrece "sign in to link addons"); el refresh inicial de arriba
+      // sí necesita red autenticada y no cambia.
+      authenticated: AuthManager.hasLocalSession,
       syncStatus: LibrarySyncService.getLastPullStatus(),
       phoneManagerUrl: await getPhoneManagerUrl(),
       isEssential: ExperienceModeStore.isEssential()
