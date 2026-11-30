@@ -80,6 +80,29 @@ assert.deepEqual(
   `Borrado de almacenamiento fuera de la lista blanca:\n${violations.join("\n")}`
 );
 
+// Revisión R1 (Fase 11): el sello de versión solo escribe nuvio.lastRunVersion.
+// Si versionStamp.js vuelve a copiar/restaurar claves críticas (nuvio.backup.*)
+// o a marcar el cierre explícito (nuvio.explicitSignOut), falla aquí.
+const versionStampSource = await readFile(path.join(jsDir, "core/storage/versionStamp.js"), "utf8");
+const versionStampForbidden = [
+  "nuvio.backup.lastUpgrade",
+  "nuvio.explicitSignOut",
+  "writeBackup",
+  "maybeRestoreBackup",
+  "CRITICAL_BACKUP_KEYS",
+  "markExplicitSignOut",
+  "clearExplicitSignOut"
+].filter((fragment) => versionStampSource.includes(fragment));
+assert.deepEqual(
+  versionStampForbidden,
+  [],
+  `versionStamp.js debe conservar solo el sello nuvio.lastRunVersion (R1); sobra: ${versionStampForbidden.join(", ")}`
+);
+assert.ok(
+  versionStampSource.includes('"nuvio.lastRunVersion"'),
+  "el sello nuvio.lastRunVersion desapareció de versionStamp.js"
+);
+
 console.log(
   `no-storage-wipe OK (${files.length} archivos revisados, ${FORBIDDEN_PATTERNS.length} patrones, solo js/core/storage/* y accountLocalDataReset)`
 );

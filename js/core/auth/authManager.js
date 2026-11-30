@@ -1,7 +1,6 @@
 import { AuthState } from "./authState.js";
 import { clearAccountLocalData, hasAccountLocalData } from "./accountLocalDataReset.js";
 import { SessionStore } from "../storage/sessionStore.js";
-import { markExplicitSignOut, clearExplicitSignOut } from "../storage/versionStamp.js";
 import { fetchSupabaseAuth } from "./supabaseAuthFetch.js";
 import { PluginCodeStore } from "../../data/local/pluginCodeStore.js";
 import { HomeCatalogSnapshotStore } from "../../data/local/homeCatalogSnapshotStore.js";
@@ -167,9 +166,6 @@ class AuthManagerClass {
         this.reauthFromSessionExpired = false;
         this.reauthSameAccount = false;
       }
-      // Con sesión viva la copia de actualización ya no necesita restaurarse;
-      // la bandera de cierre explícito queda obsoleta al volver a entrar.
-      clearExplicitSignOut();
       this.startProactiveRefresh();
     } else if (
       newState === AuthState.SIGNED_OUT ||
@@ -385,9 +381,6 @@ class AuthManagerClass {
 
     let accountDataCleared = true;
     if (shouldClearAccountData) {
-      // Cierre explícito: suprime la restauración automática de la copia de
-      // actualización hasta que haya un login nuevo (Fase 11).
-      markExplicitSignOut();
       try {
         clearAccountLocalData();
       } catch (error) {
