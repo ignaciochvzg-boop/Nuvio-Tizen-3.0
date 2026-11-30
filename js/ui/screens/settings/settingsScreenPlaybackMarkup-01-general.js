@@ -8,6 +8,7 @@ export function renderPlaybackGeneralBody(model) {
     STREAM_AUTOPLAY_MODE_OPTIONS,
     STREAM_AUTOPLAY_SOURCE_OPTIONS,
     STREAM_AUTOPLAY_TIMEOUT_OPTIONS,
+    HIDE_UNPLAYABLE_STREAM_OPTIONS,
     labelForOptionId,
     formatReuseCacheDuration,
     t,
@@ -275,6 +276,16 @@ export function renderPlaybackGeneralBody(model) {
             })}`
                 : ""
             }
+            ${this.renderActionRow({
+              focusKey: "playback:hideUnplayableStreams",
+              title: t("settings.playback.hideUnplayableStreams.title", {}, "Hide unplayable sources"),
+              subtitle: t(
+                "settings.playback.hideUnplayableStreams.subtitle",
+                {},
+                "Hide sources this TV cannot play. Full mode also verifies every link."
+              ),
+              value: labelForOptionId(HIDE_UNPLAYABLE_STREAM_OPTIONS, model.player.hideUnplayableStreamsMode, "Full (verify links)")
+            })}
           </div>
         `;
 }

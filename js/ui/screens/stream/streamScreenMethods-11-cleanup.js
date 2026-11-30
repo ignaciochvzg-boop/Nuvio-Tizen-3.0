@@ -33,6 +33,9 @@ export function createStreamScreenMethods11() {
       this.renderedStreamListStable = false;
       this.renderedStreamListStreams = null;
       this.renderedStreamListSourceChips = null;
+      this.streamProbeQueue = null;
+      this.hiddenUnplayableStreams = [];
+      this.showUnplayableStreams = false;
       this.boundStreamListNode = null;
       this.streamFocusDomCache = null;
       this.focusedElement = null;

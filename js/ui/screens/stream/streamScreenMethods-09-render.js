@@ -126,6 +126,15 @@ export function createStreamScreenMethods09() {
         body = `<div class="stream-route-empty"><p>${escapeHtml(t("sources_no_streams", {}, "No streams found"))}</p><p>${escapeHtml(t("stream_no_streams_hint"))}</p></div>`;
       }
 
+      // "N hidden sources — Show" (Fase 18). Eager lists only: the footer is a
+      // regular card row after the last card, so D-pad down reaches it through
+      // the existing row navigation. The virtualised window keeps its own item
+      // model, where an extra row would corrupt keys and offsets.
+      const hiddenUnplayableCount = this.getHiddenUnplayableCount?.() || 0;
+      if (!virtualizedStreamList && filtered.length && hiddenUnplayableCount > 0) {
+        body += this.renderHiddenStreamsFooter(hiddenUnplayableCount, filtered.length);
+      }
+
       const routeContent = this.autoResumeUiActive
         ? ""
         : `

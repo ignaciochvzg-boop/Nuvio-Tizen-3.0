@@ -84,6 +84,7 @@ import { createStreamScreenMethods08 } from "./streamScreenMethods-08-build-web-
 import { createStreamScreenMethods09 } from "./streamScreenMethods-09-render.js";
 import { createStreamScreenMethods10 } from "./streamScreenMethods-10-play-stream.js";
 import { createStreamScreenMethods11 } from "./streamScreenMethods-11-cleanup.js";
+import { createStreamScreenMethods12 } from "./streamScreenMethods-12-stream-playability.js";
 
 export {
   Router,
@@ -161,5 +162,6 @@ export const StreamScreen = {
   ...createStreamScreenMethods09(),
   ...createStreamScreenMethods10(),
   ...createStreamScreenMethods11(),
+  ...createStreamScreenMethods12(),
   ...createStreamScreenPartyMethods()
 };

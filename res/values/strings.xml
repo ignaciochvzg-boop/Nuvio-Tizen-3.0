@@ -2884,6 +2884,13 @@
     <string name="settings.integration.tmdb.apiKey.title">API Key</string>
     <string name="settings.playback.enableSubtitles.subtitle">Turn subtitles on by default.</string>
     <string name="settings.playback.enableSubtitles.title">Enable Subtitles</string>
+    <!-- Fase 18: ocultar fuentes no reproducibles -->
+    <string name="settings.playback.hideUnplayableStreams.title">Hide unplayable sources</string>
+    <string name="settings.playback.hideUnplayableStreams.subtitle">Hide sources this TV cannot play. Full mode also verifies every link.</string>
+    <string name="hide_unplayable_mode.disabled">Off</string>
+    <string name="hide_unplayable_mode.basic">Basic (rules only)</string>
+    <string name="hide_unplayable_mode.full">Full (verify links)</string>
+    <string name="streams_hidden_show">%1$s hidden sources — Show</string>
     <string name="settings.playback.preferredAudio.subtitle">Choose the default audio language.</string>
     <string name="settings.playback.preferredPlayer.subtitle">Select the playback engine priority.</string>
     <string name="settings.playback.renderMode.subtitle">Choose how subtitles are drawn.</string>

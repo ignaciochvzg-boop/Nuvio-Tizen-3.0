@@ -159,6 +159,10 @@ export function createStreamScreenMethods10() {
         this.refreshStreams();
         return true;
       }
+      if (action === "showHiddenStreams") {
+        this.showHiddenStreams();
+        return true;
+      }
       if (action === "setFilter") {
         const addon = String(actionTarget.dataset.addon || "all");
         const { chips } = this.getFocusLists();
@@ -320,6 +324,10 @@ export function createStreamScreenMethods10() {
       const action = String(current.dataset.action || "");
       if (action === "refreshStreams") {
         this.refreshStreams();
+        return;
+      }
+      if (action === "showHiddenStreams") {
+        this.showHiddenStreams();
         return;
       }
       if (action === "setFilter") {

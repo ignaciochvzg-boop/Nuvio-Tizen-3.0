@@ -86,6 +86,23 @@ export function createStreamScreenMethods06() {
         emptyState.hidden = !visible;
         emptyState.style.display = visible ? "" : "none";
       }
+      // The hidden-sources footer has no data-stream-key (it must not upset the
+      // rows.length === allStreams.length guard above), so keep its row index
+      // and visibility in sync with the filter here instead.
+      const hiddenFooter = list.querySelector("[data-stream-hidden-footer]");
+      if (hiddenFooter) {
+        const footerVisible = Boolean(visibleStreams.length);
+        const footerRow = footerVisible ? String(visibleStreams.length) : "-1";
+        hiddenFooter.hidden = !footerVisible;
+        hiddenFooter.style.display = footerVisible ? "" : "none";
+        hiddenFooter.dataset.streamRow = footerRow;
+        const footerButton = hiddenFooter.querySelector("[data-card-action]");
+        if (footerButton) {
+          footerButton.hidden = !footerVisible;
+          footerButton.style.display = footerVisible ? "" : "none";
+          footerButton.dataset.streamRow = footerRow;
+        }
+      }
       return true;
     },
     applyAddonFilterInPlace({ filterChanged = true } = {}) {

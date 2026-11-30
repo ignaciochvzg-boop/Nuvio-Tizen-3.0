@@ -1052,6 +1052,13 @@
     <string name="settings.integration.tmdb.apiKey.title">Clave API</string>
     <string name="settings.playback.enableSubtitles.subtitle">Activar los subtítulos de forma predeterminada.</string>
     <string name="settings.playback.enableSubtitles.title">Activar subtítulos</string>
+    <!-- Fase 18: ocultar fuentes no reproducibles -->
+    <string name="settings.playback.hideUnplayableStreams.title">Ocultar fuentes no reproducibles</string>
+    <string name="settings.playback.hideUnplayableStreams.subtitle">Oculta las fuentes que este TV no puede reproducir. Completo también verifica cada enlace.</string>
+    <string name="hide_unplayable_mode.disabled">Desactivado</string>
+    <string name="hide_unplayable_mode.basic">Básico (solo reglas)</string>
+    <string name="hide_unplayable_mode.full">Completo (verificar enlaces)</string>
+    <string name="streams_hidden_show">%1$s fuentes ocultas — Mostrar</string>
     <string name="settings.playback.preferredAudio.subtitle">Selecciona el idioma predeterminado del audio.</string>
     <string name="settings.playback.preferredPlayer.subtitle">Selecciona la prioridad del motor de reproducción.</string>
     <string name="settings.playback.renderMode.subtitle">Elige cómo se muestran los subtítulos.</string>

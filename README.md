@@ -141,6 +141,7 @@ Instalar un `.wgt` nuevo **encima** (mismo package id y mismo certificado) conse
 - Paquete lean para Tizen 3.0: sin EngineFS/Plugin service, sin QuickJS/WASM/plugin-worker (Chromium 47 no soporta WebAssembly).
 - Autor propio en `config.xml`; se conserva el package id (`NuvioTV001`) para que actualizar no borre sesión ni claves.
 - Prueba automática del contenido del paquete (`npm run test:tizen-lean`).
+- Ocultación de fuentes no reproducibles (Ajustes → Reproducción → «Ocultar fuentes no reproducibles»): _Básico_ aplica reglas sin red (contenedores `iso/rar/zip/…`, AV1, 4K en paneles sin UHD, sin enlace utilizable) y _Completo_ (por defecto) además verifica cada enlace visible con una petición ligera `Range: bytes=0-1` a la que se aborta la respuesta en cuanto llegan las cabeceras. **Nota:** algunos servicios de debrid contabilizan esa petición como un acceso; usa _Básico_ si tu proveedor la penaliza. Al final de la lista aparece «N fuentes ocultas — Mostrar» para revertir los falsos positivos.
 
 ## Limitaciones conocidas
 

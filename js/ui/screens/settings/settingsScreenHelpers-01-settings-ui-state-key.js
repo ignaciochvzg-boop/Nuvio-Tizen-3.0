@@ -153,8 +153,7 @@ export const CURRENT_APP_VERSION = typeof __NUVIO_APP_VERSION__ !== "undefined" 
 export const SETTINGS_VERSION_LABEL = formatSettingsVersionLabel(CURRENT_APP_VERSION);
 
 // Versión + revisión del fork (fork.json): los releases del fork son vX.Y.Z-tN.
-export const SETTINGS_FORK_VERSION_LABEL =
-  FORK_REVISION > 0 ? `${SETTINGS_VERSION_LABEL}-t${FORK_REVISION}` : SETTINGS_VERSION_LABEL;
+export const SETTINGS_FORK_VERSION_LABEL = FORK_REVISION > 0 ? `${SETTINGS_VERSION_LABEL}-t${FORK_REVISION}` : SETTINGS_VERSION_LABEL;
 
 export const PRIVACY_URL = "https://nuvio.tv/privacy-policy";
 
@@ -183,6 +182,14 @@ export const STILL_WATCHING_THRESHOLD_OPTIONS = [2, 3, 4, 5, 6].map((value) => (
   id: value,
   label: String(value)
 }));
+
+// "Hide unplayable sources": DISABLED keeps the legacy list, BASIC applies the
+// offline rules only, FULL also verifies each visible link with a Range probe.
+export const HIDE_UNPLAYABLE_STREAM_OPTIONS = [
+  { id: "DISABLED", label: "Off", labelKey: "hide_unplayable_mode.disabled" },
+  { id: "BASIC", label: "Basic (rules only)", labelKey: "hide_unplayable_mode.basic" },
+  { id: "FULL", label: "Full (verify links)", labelKey: "hide_unplayable_mode.full" }
+];
 
 export const THEME_OPTIONS = [
   {

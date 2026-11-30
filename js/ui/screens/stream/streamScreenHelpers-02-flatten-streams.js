@@ -25,6 +25,8 @@ import { orderSourceNames, orderStreamsByAddonOrder } from "../../../core/stream
 
 import { buildStreamResumeIdentity } from "../../../core/streams/streamResumeIdentity.js";
 
+import { classifyStream, getStreamPlayabilityCaps, normalizeStreamPlayabilityMode } from "../../../core/streams/streamPlayability.js";
+
 import { DirectDebridResolver } from "../../../core/debrid/directDebridResolver.js";
 
 import { DirectDebridStreamPreparer, directDebridPreparationKey } from "../../../core/debrid/directDebridStreamPreparer.js";
@@ -88,10 +90,19 @@ import { isStreamEmptyStateVisible } from "./streamEmptyState.js";
 
 import { streamMergeKey, mergeStreamItem, STREAM_BADGE_LIMIT, detectQuality } from "./streamScreenHelpers-01-stream-badge-limit.js";
 
-export function flattenStreams(streamResult) {
+// playability: { mode, hidden } where mode follows STREAM_PLAYABILITY_MODES
+// and hidden (optional array) collects the entries the offline rules discard,
+// so the screen can offer a "show them again" footer. Omitting playability
+// reads the user's setting from PlayerSettingsStore (default: FULL).
+export function flattenStreams(streamResult, playability = null) {
   if (!streamResult || streamResult.status !== "success") {
     return [];
   }
+  const mode = playability
+    ? normalizeStreamPlayabilityMode(playability.mode)
+    : normalizeStreamPlayabilityMode(PlayerSettingsStore.get().hideUnplayableStreamsMode);
+  const hiddenCollector = playability && Array.isArray(playability.hidden) ? playability.hidden : null;
+  const caps = mode === "DISABLED" ? null : getStreamPlayabilityCaps();
   const flattened = [];
   (streamResult.data || []).forEach((group) => {
     const groupName = group.addonName || "Addon";
@@ -159,6 +170,15 @@ export function flattenStreams(streamResult) {
         WebOsEngineFsResolver.canResolveStream(entry) ||
         TizenStreamingServerResolver.canResolveStream(entry)
       ) {
+        if (caps) {
+          const classification = classifyStream(entry, caps, { resolvable: true });
+          if (classification.verdict === "no") {
+            if (hiddenCollector) {
+              hiddenCollector.push(entry);
+            }
+            return;
+          }
+        }
         flattened.push(entry);
       }
     });

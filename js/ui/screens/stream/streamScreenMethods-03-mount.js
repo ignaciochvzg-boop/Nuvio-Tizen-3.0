@@ -42,6 +42,9 @@ export function createStreamScreenMethods03() {
       this.loading = true;
       this.streamSearchCompleted = false;
       this.streams = [];
+      this.hiddenUnplayableStreams = [];
+      this.showUnplayableStreams = false;
+      this.streamProbeQueue = null;
       this.sourceChips = [];
       this.addonLogoLookup = {};
       this.addonFilter = "all";

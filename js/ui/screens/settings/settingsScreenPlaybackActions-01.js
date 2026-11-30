@@ -17,6 +17,7 @@ export function registerPlaybackActionsPart01(model) {
     NEXT_EPISODE_THRESHOLD_PERCENT_OPTIONS,
     NEXT_EPISODE_THRESHOLD_MINUTE_OPTIONS,
     STILL_WATCHING_THRESHOLD_OPTIONS,
+    HIDE_UNPLAYABLE_STREAM_OPTIONS,
     STREAM_AUTOPLAY_MODE_OPTIONS,
     STREAM_AUTOPLAY_SOURCE_OPTIONS,
     STREAM_AUTOPLAY_TIMEOUT_OPTIONS,
@@ -139,6 +140,17 @@ export function registerPlaybackActionsPart01(model) {
       returnFocusKey: "playback:nextEpisodeThresholdMode",
       onSelect: (option) => {
         PlayerSettingsStore.set({ nextEpisodeThresholdMode: String(option.id) });
+      }
+    });
+  });
+  this.actionMap.set("playback:hideUnplayableStreams", () => {
+    this.openOptionDialog({
+      title: t("settings.playback.hideUnplayableStreams.title", {}, "Hide unplayable sources"),
+      options: HIDE_UNPLAYABLE_STREAM_OPTIONS,
+      selectedId: PlayerSettingsStore.get().hideUnplayableStreamsMode,
+      returnFocusKey: "playback:hideUnplayableStreams",
+      onSelect: (option) => {
+        PlayerSettingsStore.set({ hideUnplayableStreamsMode: String(option.id) });
       }
     });
   });

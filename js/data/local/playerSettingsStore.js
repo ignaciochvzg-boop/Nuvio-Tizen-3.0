@@ -23,6 +23,7 @@ import {
   normalizeSubtitleAppearance
 } from "../../core/player/subtitleAppearance.js";
 import { AUTO_SYNC_TOLERANCE_OPTIONS_MS } from "../../core/player/subtitleAutoSyncEngine.js";
+import { normalizeStreamPlayabilityMode } from "../../core/streams/streamPlayability.js";
 import {
   HDR_BRIGHTNESS_DEFAULT,
   normalizeHdrBrightness,
@@ -102,6 +103,9 @@ const DEFAULTS = {
   streamAutoPlayReuseBingeGroup: false,
   streamReuseLastLinkEnabled: false,
   streamReuseLastLinkCacheHours: 24,
+  // Hide sources this TV cannot play: DISABLED = legacy list, BASIC = offline
+  // rules only, FULL = rules plus a Range probe per visible link.
+  hideUnplayableStreamsMode: "FULL",
   streamAutoPlayTimeoutSeconds: 3,
   // Android "Fallback to next matching source on failure" (device-local, not synced).
   streamAutoPlayFallbackOnFailure: false,
@@ -208,6 +212,10 @@ function normalizeNextEpisodeThresholdMode(value) {
   return NEXT_EPISODE_THRESHOLD_MODES.includes(normalized)
     ? normalized
     : DEFAULTS.nextEpisodeThresholdMode;
+}
+
+function normalizeHideUnplayableStreamsMode(value) {
+  return normalizeStreamPlayabilityMode(value);
 }
 
 function normalizeHalfStep(value, min, max, fallback) {
@@ -381,6 +389,9 @@ export function normalizePlayerSettings(settings = {}) {
     ),
     streamReuseLastLinkCacheHours: normalizeReuseLastLinkCacheHours(
       persistentSettings.streamReuseLastLinkCacheHours
+    ),
+    hideUnplayableStreamsMode: normalizeHideUnplayableStreamsMode(
+      persistentSettings.hideUnplayableStreamsMode ?? DEFAULTS.hideUnplayableStreamsMode
     ),
     streamAutoPlayFallbackOnFailure: persistentSettings.streamAutoPlayFallbackOnFailure === true,
     streamAutoPlayFallbackMaxSources: normalizeIntInRange(

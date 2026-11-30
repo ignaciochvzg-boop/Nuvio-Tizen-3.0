@@ -44,6 +44,8 @@ export function createStreamScreenMethods04() {
       }
       if (!preserveExistingResults) {
         this.streams = [];
+        this.hiddenUnplayableStreams = [];
+        this.showUnplayableStreams = false;
         this.addonFilter = "all";
         this.focusState = { zone: "filter", index: 1 };
         this.streamUserMovedFocus = false;
@@ -159,7 +161,12 @@ export function createStreamScreenMethods04() {
         if (token !== this.loadToken) {
           return;
         }
-        const chunkStreams = mergeStreamItems([], this.applyAddonLogos(flattenStreams({ status: "success", data: groups })));
+        const playabilityState = this.getStreamPlayabilityState();
+        const chunkStreams = mergeStreamItems(
+          [],
+          this.applyAddonLogos(flattenStreams({ status: "success", data: groups }, playabilityState))
+        );
+        this.rememberHiddenStreams(playabilityState.hidden);
         if (!chunkStreams.length) {
           return;
         }
@@ -194,6 +201,7 @@ export function createStreamScreenMethods04() {
           this.loading = false;
         }
         this.requestRender({ delayMs: firstVisibleChunk ? 0 : 120 });
+        this.kickStreamPlayabilityProbes();
         this.maybeAutoResumeStream();
         // Keep Android's timeout semantics: instant/bounded auto-play may select
         // from the streams available when its wait window expires. The list
@@ -240,7 +248,9 @@ export function createStreamScreenMethods04() {
         if (token !== this.loadToken) {
           return;
         }
-        const loadedStreams = mergeStreamItems([], this.applyAddonLogos(flattenStreams(streamResult)));
+        const playabilityState = this.getStreamPlayabilityState();
+        const loadedStreams = mergeStreamItems([], this.applyAddonLogos(flattenStreams(streamResult, playabilityState)));
+        this.rememberHiddenStreams(playabilityState.hidden);
         await Promise.allSettled(Array.from(pendingChunkTasks));
         if (token !== this.loadToken) {
           return;
@@ -296,6 +306,7 @@ export function createStreamScreenMethods04() {
           this.focusState = { zone: "filter", index: 1 };
         }
         this.requestRender();
+        this.kickStreamPlayabilityProbes();
         this.scheduleErrorChipCleanup();
         this.maybeAutoResumeStream({ allLoaded: true });
         this.maybeAutoPlayStream({ allLoaded: true });

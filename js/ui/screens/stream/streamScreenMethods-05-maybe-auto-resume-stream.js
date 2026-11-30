@@ -332,6 +332,9 @@ export function createStreamScreenMethods05() {
       if (preferredZone === "card" && filtered.length) {
         this.streamVirtualPreferredIndex = filterChanged ? 0 : clamp(preferredIndex, 0, filtered.length - 1);
       }
+      // Newly visible sources may not have been probed yet; queue them in the
+      // order the new filter shows them (the queue dedupes by url).
+      this.kickStreamPlayabilityProbes?.();
       if (this.applyAddonFilterInPlace({ filterChanged })) {
         return;
       }
