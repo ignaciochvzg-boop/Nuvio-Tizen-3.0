@@ -39,7 +39,10 @@ const ACCOUNT_LOCAL_STORAGE_KEYS = new Set([
   "pluginsEnabled",
   "pluginState:migrationComplete",
   "nuvioSyncBackoffState",
-  "webos_last_resume_route"
+  "webos_last_resume_route",
+  // Revisión R2: la última ubicación es de cuenta; un cierre explícito debe
+  // dejarla limpia para que no se ofrezca "Continuar donde lo dejaste".
+  "nuvio.lastLocation.v1"
 ]);
 
 const ACCOUNT_LOCAL_STORAGE_PREFIXES = [

@@ -52,7 +52,7 @@ import { showAppUpdatePrompt } from "./ui/components/appUpdatePrompt.js";
 import { showPlaybackCrashNoticeIfNeeded } from "./ui/components/playbackCrashNotice.js";
 import { showSessionExpiredNoticeIfNeeded } from "./ui/components/sessionExpiredNotice.js";
 import { NuvioDialog } from "./ui/components/nuvioDialog.js";
-import { readLastLocation } from "./data/local/lastLocationStore.js";
+import { readLastLocation, consumePendingResumeOffer } from "./data/local/lastLocationStore.js";
 import { clearPlaybackProbe } from "./core/player/playbackProbe.js";
 import { resolveExperienceRoute } from "./core/profile/experienceModeRouting.js";
 import { PluginRuntime } from "./core/player/pluginRuntime.js";
@@ -529,6 +529,13 @@ function offerContinueWhereLeftOff() {
     if (continueWhereLeftOffOffered) {
       return;
     }
+    // Revisión R2: solo se ofrece si la sesión caducó o se cerró sin acción
+    // del usuario (nuvio.pendingResumeOffer, marcado en markSessionExpired y
+    // en signOut({keepAccountData:true})). La marca autoriza UN intento: se
+    // consume aquí, pase lo que pase después.
+    if (!consumePendingResumeOffer()) {
+      return;
+    }
     if (!AuthManager.isAuthenticated) {
       return;
     }
@@ -569,11 +576,18 @@ function offerContinueWhereLeftOff() {
           key: "resume",
           label: I18n.t("continue_where_left_resume", {}, "Resume"),
           onAction: () => {
-            const route = String(entry.route || "");
-            if (!route || route === "home") {
+            // Revisión R2: Reanudar abre la ficha del contenido
+            // (contentId/mediaType); nunca se reutilizan los params del
+            // reproductor guardados en la ruta.
+            const contentId = String(entry.contentId || "");
+            if (!contentId) {
               return;
             }
-            void Router.navigate(route, entry.params || {}).catch((error) => {
+            void Router.navigate("detail", {
+              itemId: contentId,
+              itemType: String(entry.mediaType || "movie"),
+              fallbackTitle: entry.title || ""
+            }).catch((error) => {
               console.warn("Continue where you left off navigation failed", error);
             });
           }

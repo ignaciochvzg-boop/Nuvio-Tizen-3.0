@@ -1,6 +1,7 @@
 import { AuthState } from "./authState.js";
 import { clearAccountLocalData, hasAccountLocalData } from "./accountLocalDataReset.js";
 import { SessionStore } from "../storage/sessionStore.js";
+import { markPendingResumeOffer } from "../../data/local/lastLocationStore.js";
 import { fetchSupabaseAuth } from "./supabaseAuthFetch.js";
 import { PluginCodeStore } from "../../data/local/pluginCodeStore.js";
 import { HomeCatalogSnapshotStore } from "../../data/local/homeCatalogSnapshotStore.js";
@@ -296,6 +297,12 @@ class AuthManagerClass {
   // cuenta confirmado) borran datos locales; refresh fallido, expiración o 401
   // apagan la sesión pero conservan perfiles, progreso y claves (Fase 11).
   async signOut({ keepAccountData = false } = {}) {
+    if (keepAccountData) {
+      // Revisión R2: este cierre no lo pidió el usuario (refresh fallido,
+      // expiración o 401): en el próximo arranque en frío se puede ofrecer
+      // "Continuar donde lo dejaste". Un cierre explícito no llega aquí.
+      markPendingResumeOffer();
+    }
     return this._teardownAccountSession({ serverSwitch: false, verify: false, keepAccountData });
   }
 
@@ -529,6 +536,9 @@ class AuthManagerClass {
       if (!this.sessionExpiredUserId) {
         this.sessionExpiredUserId = readJwtSub(SessionStore.accessToken);
       }
+      // Revisión R2: la sesión caducó sin acción del usuario → autoriza la
+      // oferta "Continuar donde lo dejaste" en el próximo arranque en frío.
+      markPendingResumeOffer();
       this.setState(AuthState.SESSION_EXPIRED);
     }
   }

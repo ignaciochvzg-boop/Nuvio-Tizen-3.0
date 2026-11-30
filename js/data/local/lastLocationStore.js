@@ -2,8 +2,8 @@ import { LocalStore } from "../../core/storage/localStore.js";
 
 // Fase 13: última ubicación conocida (ruta + contenido + posición) para
 // ofrecer "Continuar donde lo dejaste" en un arranque en frío. Se graba en
-// cada cambio de ruta y, durante la reproducción, cada ~15 s. No es datos de
-// cuenta: es transitorio y no entra en el backup de la Fase 11.
+// cada cambio de ruta y, durante la reproducción, cada ~15 s. Es datos de
+// cuenta (R2): se limpia con el cierre de sesión explícito.
 export const LAST_LOCATION_STORAGE_KEY = "nuvio.lastLocation.v1";
 
 // Reproducción: una muestra cada ~15 s (el timer del reproductor también
@@ -11,7 +11,38 @@ export const LAST_LOCATION_STORAGE_KEY = "nuvio.lastLocation.v1";
 export const LAST_LOCATION_PLAYBACK_SAMPLE_MS = 15000;
 
 // Límite de los params de navegación guardados (localStorage es escaso).
-const MAX_PARAMS_JSON_BYTES = 64 * 1024;
+// Revisión R2: 8 KB (antes 64 KB); los params del reproductor ni se guardan.
+const MAX_PARAMS_JSON_BYTES = 8 * 1024;
+
+// Revisión R2: marca que la sesión caducó o se cerró sin acción del usuario
+// (markSessionExpired / signOut con keepAccountData). Autoriza UN intento de
+// oferta "Continuar donde lo dejaste" en el próximo arranque en frío y se
+// consume al ofrecerse. Un cierre pedido por el usuario no la pone.
+export const PENDING_RESUME_OFFER_STORAGE_KEY = "nuvio.pendingResumeOffer";
+
+export function markPendingResumeOffer(storage = globalThis.localStorage) {
+  try {
+    storage?.setItem(PENDING_RESUME_OFFER_STORAGE_KEY, "1");
+  } catch (_) {
+    // Sin storage no hay nada que marcar.
+  }
+}
+
+export function consumePendingResumeOffer(storage = globalThis.localStorage) {
+  try {
+    if (!storage) {
+      return false;
+    }
+    const pending = storage.getItem(PENDING_RESUME_OFFER_STORAGE_KEY);
+    if (!pending) {
+      return false;
+    }
+    storage.removeItem(PENDING_RESUME_OFFER_STORAGE_KEY);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
 let lastPlaybackSampleAt = 0;
 
@@ -83,6 +114,9 @@ export function clearLastLocation() {
 export const LastLocationTracker = {
   // Llamado por el Router en cada cambio de ruta: conserva el contenido y la
   // posición conocidos y actualiza la ruta/params a la pantalla actual.
+  // Revisión R2: solo escribe si la ruta cambió y nunca guarda los params del
+  // reproductor (pueden traer URLs de stream enormes); "Continuar donde lo
+  // dejaste" reanuda por contentId/mediaType, no por esos params.
   recordRouteChange(route, params) {
     try {
       const routeName = String(route || "").trim();
@@ -90,7 +124,11 @@ export const LastLocationTracker = {
         return false;
       }
       const previous = readLastLocation() || {};
-      const sanitized = sanitizeParams(params);
+      if (previous.route === routeName) {
+        return false;
+      }
+      const sanitized =
+        routeName === "player" ? { value: {}, omitted: false } : sanitizeParams(params);
       saveLastLocation({
         ...previous,
         route: routeName,
