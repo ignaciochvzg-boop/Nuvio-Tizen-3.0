@@ -328,3 +328,25 @@ test("R4: applyPayload resuelve con la caché y no espera la red", async () => {
   assert.equal(calls.length, 1, "applyPayload consulta los addons una sola vez");
   assert.equal(calls[0].cacheOnly, true, "solo caché: el pull no espera manifiestos de red");
 });
+
+test("R6a: toggleDisabled alterna la clave canónica dentro de disabled", () => {
+  const addons = makeOnAirAddons();
+  const entries = buildOrderedHomeCatalogItems(addons, [], [], [], {});
+  const entry = entries[0];
+  assert.deepEqual(HomeCatalogStore.get().disabled, [], "precondición: nada deshabilitado");
+
+  HomeCatalogStore.toggleDisabled(entry.key, { silentSync: true });
+  assert.deepEqual(
+    HomeCatalogStore.get().disabled,
+    [entry.key],
+    "la primera llamada deshabilita con la clave canónica"
+  );
+
+  // La pantalla reenvía la clave con espacios: se canóniza y se reactiva.
+  HomeCatalogStore.toggleDisabled(`  ${entry.key}  `, { silentSync: true });
+  assert.deepEqual(
+    HomeCatalogStore.get().disabled,
+    [],
+    "la segunda llamada alterna la misma clave (sin duplicados ni claves sucias)"
+  );
+});

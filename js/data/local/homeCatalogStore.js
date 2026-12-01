@@ -1,4 +1,5 @@
 import { createProfileScopedStore } from "./profileScopedStore.js";
+import { catalogToggleKey } from "../../core/addons/homeCatalogs.js";
 
 const KEY = "homeCatalogPrefs";
 
@@ -135,6 +136,22 @@ export const HomeCatalogStore = {
 
   isDisabled(key) {
     return this.get().disabled.includes(key);
+  },
+
+  // API del upstream; mantener por compatibilidad con merges. Alterna la clave
+  // canónica (catalogToggleKey): la pantalla puede traer el key con espacios o
+  // con el formato legado, y la escritura tiene que caer en el mismo espacio
+  // de claves que el sync (syncItemKey) o el blob remoto no la reconoce.
+  toggleDisabled(key, options = {}) {
+    const toggleKey = catalogToggleKey({ key });
+    if (!toggleKey) {
+      return;
+    }
+    const current = this.get();
+    const disabled = current.disabled.includes(toggleKey)
+      ? current.disabled.filter((item) => item !== toggleKey)
+      : [...current.disabled, toggleKey];
+    this.set({ disabled }, options);
   },
 
   setOrder(order, options = {}) {
