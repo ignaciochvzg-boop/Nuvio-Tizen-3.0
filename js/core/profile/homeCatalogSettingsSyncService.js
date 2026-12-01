@@ -597,7 +597,9 @@ async function applyPayload(profileId, payload = {}, effectivePayload = payload,
     customTitles: {},
     disabledUpdatedAt: {}
   };
-  const addons = await addonRepository.getInstalledAddons().catch(() => []);
+  // Dentro de un pull no se espera la red: los addons salen de la caché de
+  // manifiestos ya cargada (si está vacía se adopta el estado remoto tal cual).
+  const addons = await addonRepository.getInstalledAddons({ cacheOnly: true }).catch(() => []);
   const currentEntries = [
     ...buildCatalogEntries(Array.isArray(addons) ? addons : []),
     ...buildCollectionEntries(CollectionsStore.getForProfile(resolvedProfileId))

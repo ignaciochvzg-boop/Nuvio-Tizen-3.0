@@ -160,16 +160,24 @@ export const CatalogOrderScreen = {
     const current = HomeCatalogStore.get();
     // Se deshabilita con la clave canónica (la misma que deriva el sync) y, al
     // activar, se retiran también las representaciones legadas (disableKey)
-    // para que no quede la lista local sin efecto.
+    // para que no quede la lista local sin efecto. Al escribir, cualquier
+    // legado que sobreviva se reescribe con catalogToggleKey; las claves
+    // huérfanas (sin entrada) se conservan tal cual para no perder su sello.
     const counterparts = new Set(
       [normalizedKey, item?.key, item?.disableKey]
         .map((value) => String(value || "").trim())
         .filter(Boolean)
     );
+    const canonical = (value) => {
+      const found = this.model.items.find(
+        (entry) => entry.key === value || entry.disableKey === value
+      );
+      return found ? catalogToggleKey(found) : value;
+    };
     const anyDisabled = current.disabled.some((entry) => counterparts.has(entry));
     const disabled = anyDisabled
-      ? current.disabled.filter((entry) => !counterparts.has(entry))
-      : [...current.disabled, catalogToggleKey(item || { key: normalizedKey })];
+      ? current.disabled.filter((entry) => !counterparts.has(entry)).map(canonical)
+      : [...current.disabled.map(canonical), catalogToggleKey(item || { key: normalizedKey })];
     HomeCatalogStore.set({ disabled });
     await this.render();
   },

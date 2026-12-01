@@ -108,8 +108,9 @@ export function catalogToggleKey(item = {}) {
 }
 
 // ¿Representa esta clave huérfana (id de catálogo antiguo) a la entrada dada?
-// Confianza por identidad: misma base + tipo + nombre, o — para claves de
-// orden, que no llevan nombre — el mismo addon + tipo con candidato único.
+// Confianza por identidad: misma base + tipo + nombre, y solo eso. Sin
+// empatar por prefijo (mismo addon + tipo con candidato único): cualquier
+// clave huérfana del addon apagaría el catálogo equivocado.
 export function matchEntryForOrphanKey(orphanKey, entries = []) {
   const byName = (entries || []).filter((entry) => {
     if (!entry || entry.isCollection) {
@@ -128,23 +129,7 @@ export function matchEntryForOrphanKey(orphanKey, entries = []) {
       orphanKey.length > prefix.length + suffix.length
     );
   });
-  if (byName.length === 1) {
-    return byName[0];
-  }
-  if (byName.length > 1) {
-    return null;
-  }
-  const byPrefix = (entries || []).filter((entry) => {
-    if (!entry || entry.isCollection) {
-      return false;
-    }
-    const addonId = String(entry.addonId || "").trim();
-    if (!addonId) {
-      return false;
-    }
-    return orphanKey.startsWith(`${addonId}_${entry.type}_`) && orphanKey !== entry.key;
-  });
-  return byPrefix.length === 1 ? byPrefix[0] : null;
+  return byName.length === 1 ? byName[0] : null;
 }
 
 // Herencia de deshabilitado: cuando el addon cambia los ids de sus catálogos

@@ -37,7 +37,7 @@ const { AuthState } = await import("../auth/authState.js");
 const { SessionStore } = await import("../storage/sessionStore.js");
 const { addonRepository } = await import("../../data/repository/addonRepository.js");
 const { HomeCatalogStore } = await import("../../data/local/homeCatalogStore.js");
-const { buildOrderedHomeCatalogItems, catalogToggleKey } =
+const { buildOrderedHomeCatalogItems, catalogToggleKey, matchEntryForOrphanKey } =
   await import("../addons/homeCatalogs.js");
 
 const PROFILE = 1;
@@ -283,4 +283,48 @@ test("control: sin push pendiente ni marca local, el remoto más reciente sí re
     [],
     "la sincronización entre dispositivos sigue pudiendo reactivar cuando gana el remoto"
   );
+});
+
+test("R4: la herencia de deshabilitado exige base + tipo + nombre (sin rama por prefijo)", () => {
+  // Un solo catálogo de película: antes, cualquier clave huérfana del mismo
+  // addon + tipo empataba por prefijo con el único candidato y lo apagaba.
+  const addons = [
+    {
+      id: ADDON_ID,
+      baseUrl: BASE_URL,
+      displayName: "AnimES",
+      catalogs: [{ id: "onair-v2", apiType: "movie", name: "On Air", showInHome: true }]
+    }
+  ];
+  const entries = buildOrderedHomeCatalogItems(addons, [], [], [], {});
+  assert.equal(entries.length, 1, "precondición: un único candidato");
+
+  // Clave de orden huérfana (id antiguo, sin nombre): no hay identidad.
+  const orphanOrderKey = `${ADDON_ID}_movie_onair-v1`;
+  assert.equal(matchEntryForOrphanKey(orphanOrderKey, entries), null);
+  const rebuilt = buildOrderedHomeCatalogItems(addons, [], [], [orphanOrderKey], {});
+  assert.equal(rebuilt[0].isDisabled, false, "sin nombre no hay nada que heredar");
+
+  // La clave deshabilitado (base + tipo + nombre) sigue heredando.
+  const legacyKey = `${BASE_URL}_movie_onair-v1_On Air`;
+  assert.equal(matchEntryForOrphanKey(legacyKey, entries), entries[0]);
+  const inherited = buildOrderedHomeCatalogItems(addons, [], [], [legacyKey], {});
+  assert.equal(inherited[0].isDisabled, true, "base + tipo + nombre sigue heredando");
+});
+
+test("R4: applyPayload resuelve con la caché y no espera la red", async () => {
+  authenticate();
+  const addons = makeOnAirAddons();
+  const entries = seedLocal(addons);
+  const remote = remotePayloadFor(entries);
+  const calls = [];
+  addonRepository.getInstalledAddons = async (options = {}) => {
+    calls.push(options);
+    return addons;
+  };
+
+  await service.applyPayload(PROFILE, remote, remote, new Date().toISOString());
+
+  assert.equal(calls.length, 1, "applyPayload consulta los addons una sola vez");
+  assert.equal(calls[0].cacheOnly, true, "solo caché: el pull no espera manifiestos de red");
 });

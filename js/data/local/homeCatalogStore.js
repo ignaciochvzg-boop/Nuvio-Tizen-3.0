@@ -137,14 +137,6 @@ export const HomeCatalogStore = {
     return this.get().disabled.includes(key);
   },
 
-  toggleDisabled(key, options = {}) {
-    const current = this.get();
-    const disabled = current.disabled.includes(key)
-      ? current.disabled.filter((item) => item !== key)
-      : [...current.disabled, key];
-    this.set({ disabled }, options);
-  },
-
   setOrder(order, options = {}) {
     this.set({ order: unique(order || []) }, options);
   },

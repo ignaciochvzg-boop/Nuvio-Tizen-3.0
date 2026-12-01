@@ -2,7 +2,11 @@ import { AuthManager } from "../core/auth/authManager.js";
 import { addonRepository } from "../data/repository/addonRepository.js";
 import { HomeCatalogStore } from "../data/local/homeCatalogStore.js";
 import { CollectionsStore } from "../data/local/collectionsStore.js";
-import { buildOrderedHomeCatalogItems, toDisplayTypeLabel } from "../core/addons/homeCatalogs.js";
+import {
+  buildOrderedHomeCatalogItems,
+  catalogToggleKey,
+  toDisplayTypeLabel
+} from "../core/addons/homeCatalogs.js";
 import { LibrarySyncService } from "../core/profile/librarySyncService.js";
 import { ProfileSettingsSyncService } from "../core/profile/profileSettingsSyncService.js";
 import { HomeCatalogSettingsSyncService } from "../core/profile/homeCatalogSettingsSyncService.js";
@@ -281,7 +285,9 @@ const AddonRemotePage = {
     return {
       urls: this.draftAddons.map((addon) => addon.baseUrl),
       order: this.catalogItems.map((item) => item.key),
-      disabled: this.catalogItems.filter((item) => item.isDisabled).map((item) => item.disableKey)
+      disabled: this.catalogItems
+        .filter((item) => item.isDisabled)
+        .map((item) => catalogToggleKey(item))
     };
   },
 
@@ -300,7 +306,7 @@ const AddonRemotePage = {
     this.catalogItems = nextItems;
     this.catalogPrefs = {
       order: nextItems.map((item) => item.key),
-      disabled: nextItems.filter((item) => item.isDisabled).map((item) => item.disableKey),
+      disabled: nextItems.filter((item) => item.isDisabled).map((item) => catalogToggleKey(item)),
       customTitles: this.catalogPrefs.customTitles || {}
     };
   },
@@ -417,12 +423,18 @@ const AddonRemotePage = {
     this.render();
   },
 
-  toggleCatalog(disableKey) {
+  toggleCatalog(rawKey) {
+    // Toda escritura a `disabled` pasa por catalogToggleKey: la clave que
+    // viaja en data-catalog-toggle es la canónica (la que deriva el sync).
+    const key = catalogToggleKey({ key: rawKey });
+    if (!key) {
+      return;
+    }
     const disabled = new Set(this.catalogPrefs.disabled);
-    if (disabled.has(disableKey)) {
-      disabled.delete(disableKey);
+    if (disabled.has(key)) {
+      disabled.delete(key);
     } else {
-      disabled.add(disableKey);
+      disabled.add(key);
     }
     this.catalogPrefs.disabled = [...disabled];
     this.rebuildCatalogItems();
@@ -598,7 +610,7 @@ const AddonRemotePage = {
             </div>
             <div class="addon-remote-actions">
               <button class="addon-remote-btn addon-remote-btn-toggle${item.isDisabled ? " is-disabled" : ""}"
-                      data-catalog-toggle="${escapeHtml(item.disableKey)}">
+                      data-catalog-toggle="${escapeHtml(catalogToggleKey(item))}">
                 ${item.isDisabled ? I18n.t("addon_remote_enable") : I18n.t("addon_remote_disable")}
               </button>
             </div>
