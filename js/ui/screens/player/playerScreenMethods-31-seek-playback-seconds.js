@@ -279,7 +279,12 @@ export function createPlayerScreenMethods31() {
       // URL-based sources embed the stream URL (and its tokens) inside the
       // identity: keep only its shape, never the locator itself.
       key = String(key).replace(/(?:https?|magnet):[^\s"',\]]+/gi, "[redacted-url]");
-      console.info(`[resume] ${message}`, { key, host: resumePlaybackHost(this.activePlaybackUrl), ...detail });
+      console.info(`[resume] ${message}`, {
+        key,
+        host: resumePlaybackHost(this.activePlaybackUrl),
+        usingAvPlay: PlayerController.isUsingAvPlay?.() === true,
+        ...detail
+      });
     },
     updateLoadingVisibility() {
       if (this.isBufferingForPauseOverlay()) this.dismissPauseOverlay();
