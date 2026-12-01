@@ -57,6 +57,37 @@ test("R1: el sello no copia ni restaura datos (solo nuvio.lastRunVersion)", () =
   );
 });
 
+// Revisión R6d: una sola pasada de borrado de las claves heredadas. Los
+// literales viven en versionStampLegacyKeys.js: la guarda de
+// scripts/test-no-storage-wipe.mjs sigue leyendo versionStamp.js como texto
+// (R1) y solo allí están prohibidos.
+test("R6d: runVersionStamp borra una sola vez las claves heredadas", () => {
+  const storage = createStorage({
+    "nuvio.backup.lastUpgrade": "1.4.3",
+    "nuvio.explicitSignOut": "1",
+    access_token: "tok-abc"
+  });
+  const removals = [];
+  const originalRemoveItem = storage.removeItem;
+  storage.removeItem = (key) => {
+    removals.push(key);
+    originalRemoveItem.call(storage, key);
+  };
+
+  const result = runVersionStamp({ storage, currentVersion: "1.4.4-t1" });
+
+  assert.deepEqual(result, { stamped: true });
+  assert.deepEqual(
+    removals,
+    ["nuvio.backup.lastUpgrade", "nuvio.explicitSignOut"],
+    "una eliminación por clave heredada, en una sola pasada"
+  );
+  assert.equal(storage.getItem("nuvio.backup.lastUpgrade"), null);
+  assert.equal(storage.getItem("nuvio.explicitSignOut"), null);
+  assert.equal(storage.getItem("access_token"), "tok-abc", "los datos de cuenta no se tocan");
+  assert.equal(storage.getItem(LAST_RUN_VERSION_KEY), "1.4.4-t1");
+});
+
 test("actualización normal: el sello se actualiza y no toca otros datos", () => {
   const storage = createStorage({
     [LAST_RUN_VERSION_KEY]: "1.4.3",
