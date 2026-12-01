@@ -114,21 +114,30 @@ export function clearLastLocation() {
 export const LastLocationTracker = {
   // Llamado por el Router en cada cambio de ruta: conserva el contenido y la
   // posición conocidos y actualiza la ruta/params a la pantalla actual.
-  // Revisión R2: solo escribe si la ruta cambió y nunca guarda los params del
-  // reproductor (pueden traer URLs de stream enormes); "Continuar donde lo
-  // dejaste" reanuda por contentId/mediaType, no por esos params.
+  // Revisión R2: nunca guarda los params del reproductor (pueden traer URLs de
+  // stream enormes); "Continuar donde lo dejaste" reanuda por contentId/mediaType.
+  // Revisión R6c: además de la ruta se comparan los params serializados (con el
+  // tope de 8 KB ya aplicado), para que un detail→detail con otro contenido se
+  // guarde; si no cambió nada, no hay escritura.
   recordRouteChange(route, params) {
     try {
       const routeName = String(route || "").trim();
       if (!routeName) {
         return false;
       }
-      const previous = readLastLocation() || {};
-      if (previous.route === routeName) {
-        return false;
-      }
       const sanitized =
         routeName === "player" ? { value: {}, omitted: false } : sanitizeParams(params);
+      const previous = readLastLocation() || {};
+      const previousParams = JSON.stringify(previous.params || {});
+      const nextParams = JSON.stringify(sanitized.value);
+      const paramsIncomplete = Boolean(previous.paramsIncomplete);
+      if (
+        previous.route === routeName &&
+        previousParams === nextParams &&
+        paramsIncomplete === sanitized.omitted
+      ) {
+        return false;
+      }
       saveLastLocation({
         ...previous,
         route: routeName,

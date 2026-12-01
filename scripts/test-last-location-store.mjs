@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 // Revisión R2 (Fase 13): "Continuar donde lo dejaste" solo se ofrece si la
 // sesión caducó o se cerró sin acción del usuario (nuvio.pendingResumeOffer),
 // el botón Reanudar abre la ficha del contenido y lastLocationStore no guarda
-// los params del reproductor (tope 8 KB, escritura solo al cambiar la ruta).
+// los params del reproductor (tope 8 KB).
+// Revisión R6c: la escritura ocurre si cambia la ruta O los params serializados
+// (detail→detail con otro contenido también se guarda).
 
 function createLocalStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -64,21 +66,28 @@ test("los params del reproductor no se guardan", () => {
   assert.equal(entry.paramsIncomplete, false, "no es una omisión por tamaño: es deliberada");
 });
 
-test("solo se escribe cuando cambia la ruta", () => {
+test("R6c: se escribe si cambia la ruta o los params (detail→detail)", () => {
   resetStorage();
 
   assert.equal(LastLocationTracker.recordRouteChange("detail", { itemId: "1" }), true);
   const first = globalThis.localStorage.getItem(LAST_LOCATION_STORAGE_KEY);
 
+  // Mismo detail con otro contenido: hay que guardarlo (R6c).
+  assert.equal(LastLocationTracker.recordRouteChange("detail", { itemId: "2" }), true);
+  const second = globalThis.localStorage.getItem(LAST_LOCATION_STORAGE_KEY);
+  assert.notEqual(second, first, "detail→detail reescribe con los params nuevos");
+  assert.equal(readLastLocation().params.itemId, "2");
+
+  // Mismos params en la misma ruta: no reescribe.
   assert.equal(LastLocationTracker.recordRouteChange("detail", { itemId: "2" }), false);
   assert.equal(
     globalThis.localStorage.getItem(LAST_LOCATION_STORAGE_KEY),
-    first,
-    "misma ruta no reescribe"
+    second,
+    "misma ruta y mismos params no reescriben"
   );
 
   assert.equal(LastLocationTracker.recordRouteChange("home", {}), true);
-  assert.notEqual(globalThis.localStorage.getItem(LAST_LOCATION_STORAGE_KEY), first);
+  assert.notEqual(globalThis.localStorage.getItem(LAST_LOCATION_STORAGE_KEY), second);
 });
 
 test("tope de 8 KB para los params", () => {
