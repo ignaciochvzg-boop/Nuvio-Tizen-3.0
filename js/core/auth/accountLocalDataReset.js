@@ -42,7 +42,10 @@ const ACCOUNT_LOCAL_STORAGE_KEYS = new Set([
   "webos_last_resume_route",
   // Revisión R2: la última ubicación es de cuenta; un cierre explícito debe
   // dejarla limpia para que no se ofrezca "Continuar donde lo dejaste".
-  "nuvio.lastLocation.v1"
+  "nuvio.lastLocation.v1",
+  // Revisión R6b: la marca de oferta pendiente también es de cuenta; un cierre
+  // explícito no debe dejar autorizada una oferta en el próximo arranque.
+  "nuvio.pendingResumeOffer"
 ]);
 
 const ACCOUNT_LOCAL_STORAGE_PREFIXES = [

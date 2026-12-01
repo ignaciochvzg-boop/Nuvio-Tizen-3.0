@@ -128,6 +128,7 @@ test("un storage roto no lanza al marcar ni al consumir", () => {
 test("el cierre de sesión explícito limpia la última ubicación", () => {
   resetStorage({
     [LAST_LOCATION_STORAGE_KEY]: JSON.stringify({ route: "player", positionMs: 1000 }),
+    [PENDING_RESUME_OFFER_STORAGE_KEY]: "1",
     profiles: "[]",
     access_token: "tok-device-level"
   });
@@ -138,6 +139,11 @@ test("el cierre de sesión explícito limpia la última ubicación", () => {
     globalThis.localStorage.getItem(LAST_LOCATION_STORAGE_KEY),
     null,
     "nuvio.lastLocation.v1 debe estar en ACCOUNT_LOCAL_STORAGE_KEYS"
+  );
+  assert.equal(
+    globalThis.localStorage.getItem(PENDING_RESUME_OFFER_STORAGE_KEY),
+    null,
+    "R6b: nuvio.pendingResumeOffer también es de cuenta (sin oferta tras cerrar a mano)"
   );
   assert.equal(globalThis.localStorage.getItem("profiles"), null);
   assert.equal(
