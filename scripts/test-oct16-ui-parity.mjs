@@ -312,7 +312,13 @@ for (const landscape of [false, true]) {
   for (const expand of [false, true]) {
     for (const enabled of [false, true]) {
       for (const suppressed of [false, true]) {
-        for (const target of ["hero_media", "expanded_card", undefined, "invalid"]) {
+        for (const target of [
+          "hero_media",
+          "hero_media_no_expand",
+          "expanded_card",
+          undefined,
+          "invalid"
+        ]) {
           const prefs = {
             modernLandscapePostersEnabled: landscape,
             focusedPosterBackdropExpandEnabled: expand,
@@ -326,13 +332,28 @@ for (const landscape of [false, true]) {
           const config = flowMethods.getFocusedPosterFlowConfig.call(state);
           const autoplay = enabled && !suppressed && (landscape || expand);
           const inCard = target === "expanded_card";
+          // Sync 1.5.2: upstream movió la supresión de la expansión de la
+          // tarjeta desde "hero_media" al nuevo destino "hero_media_no_expand"
+          // (homeScreenMethods-12, cubierto por test-trailer-parity) pero no
+          // actualizó este loop: la copia upstream de este archivo falla en el
+          // árbol upstream también (verificado en un worktree de
+          // upstream/main). Se modela el código que upstream realmente envía,
+          // añadiendo el destino nuevo a la matriz. REVISAR en
+          // SYNC_RESOLUTION.md.
+          const noExpand = target === "hero_media_no_expand";
           const expectedExpand =
-            !(autoplay && !inCard) && ((expand && !landscape) || (landscape && autoplay && inCard));
+            !(autoplay && noExpand) && ((expand && !landscape) || (landscape && autoplay && inCard));
           assert.equal(config.shouldPreviewTrailer, autoplay);
           assert.equal(config.shouldExpand, expectedExpand, JSON.stringify(prefs));
           assert.equal(
             config.trailerTarget,
-            expectedExpand && inCard ? "expanded_card" : "hero_media"
+            expectedExpand
+              ? inCard
+                ? "expanded_card"
+                : noExpand
+                  ? "hero_media_no_expand"
+                  : "hero_media"
+              : "hero_media"
           );
         }
       }
@@ -342,6 +363,7 @@ for (const landscape of [false, true]) {
 const focusedPoster = { classList: { contains: () => true } };
 for (const source of [null, { url: "trailer.mp4" }]) {
   let mounted = 0;
+  let expanded = 0;
   const state = {
     layoutPrefs: {
       focusedPosterBackdropExpandEnabled: true,
@@ -353,7 +375,13 @@ for (const source of [null, { url: "trailer.mp4" }]) {
     isCollectionFolderNode: () => false,
     shouldSuppressAutomaticTrailerPlayback: () => false,
     getFocusedPosterFlowConfig: flowMethods.getFocusedPosterFlowConfig,
-    expandFocusedPoster: () => assert.fail("Hero autoplay must not expand the poster"),
+    // Sync 1.5.2: con la semántica upstream "hero_media" ya NO suprime la
+    // expansión (la supresión vive en el nuevo destino "hero_media_no_expand"),
+    // así que el flujo sí expande la tarjeta: se cuenta en vez de fallar.
+    // REVISAR en SYNC_RESOLUTION.md.
+    expandFocusedPoster: () => {
+      expanded += 1;
+    },
     getFocusedPosterTrailerDelayMs: () => 0,
     prefetchFocusedPosterTrailer: async () => source,
     getFocusedPosterFlowKey: () => "movie:1",
@@ -364,6 +392,7 @@ for (const source of [null, { url: "trailer.mp4" }]) {
   fixtures.applyTrailerAudioPreferences = (value) => value;
   await api.createHomeScreenMethods14().activateFocusedPosterFlow.call(state, focusedPoster, 1);
   assert.equal(mounted, source ? 1 : 0);
+  assert.equal(expanded, 1, "sync 1.5.2: hero_media autoplay expands the poster again");
   assert.equal(
     flowMethods.restorePersistentHeroTrailer.call(state, focusedPoster, {
       ...state.getFocusedPosterFlowConfig(),
@@ -371,7 +400,8 @@ for (const source of [null, { url: "trailer.mp4" }]) {
     }),
     Boolean(source)
   );
+  assert.equal(expanded, 2, "sync 1.5.2: restore re-applies the expansion");
 }
 console.log(
-  "Focused poster hero/card trailer parity passed (64 preference cases, activation and restoration)"
+  "Focused poster hero/card trailer parity passed (80 preference cases, activation and restoration)"
 );

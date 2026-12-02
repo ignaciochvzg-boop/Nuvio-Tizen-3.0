@@ -386,12 +386,22 @@ function pendingRestore() {
 
   advance(100); // native seek reports success; the clock never moves
   assert.equal(nativeSeconds, 0);
+  // Sync 1.5.2: upstream libera el restore en cuanto el seek nativo asienta
+  // (su test "a settled resume seek releases the restart even when the clock
+  // stays at 0" lo exige); la verificación de 3 s sigue armada y es la que
+  // reintenta y avisa si la fuente ignoró el salto. El finalize prematuro por
+  // el timeupdate optimista —el bug real de la Fase 16— sigue bloqueado arriba.
+  // REVISAR en SYNC_RESOLUTION.md.
   assert.equal(
-    screen.pendingPlaybackRestore?.attempts,
-    1,
-    "the restore stays pending after the native settle"
+    screen.pendingPlaybackRestore,
+    null,
+    "sync 1.5.2: upstream releases the restore on the native settle"
   );
-  realInfo("OK: sin finalize prematuro; verificación de reanudación programada a 3 s");
+  assert.ok(
+    screen.resumeSeekVerification,
+    "the 3 s verification keeps watching after the settle"
+  );
+  realInfo("OK: sin finalize prematuro por el timeupdate optimista; el settle nativo libera el restore y la verificación de 3 s sigue armada");
   screen.cancelResumePositionVerification();
   screen.stopSeekLoadingWatchdog();
 }

@@ -6,7 +6,7 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 
 **Dispositivo de pruebas:** Samsung **UN58MU6120F** (2017, Tizen 3.0, Chromium 47, SoC de un solo núcleo).
 
-**Versión base:** 1.4.4 del proyecto original, integrada vía merge (`d12c2869`) y verificada: cadena `test:android-parity` completa en verde, build OK (Chrome 47) e instalada en el TV. Release `1.4.4` publicado con el `.wgt` firmado.
+**Versión base:** 1.5.2 del proyecto original, integrada vía merge en `sync/1.5.2` (sync desde la base anterior 1.4.4) y verificada: cadena `test:android-parity` completa en verde y build OK (Chrome 47). Release `1.4.4` publicado con el `.wgt` firmado.
 
 ## Estado: qué funciona y qué no
 
@@ -29,7 +29,7 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 
 ## Rendimiento medido (UN58MU6120F)
 
-> Cifras **medidas en 1.4.4** (versión base; no se han re-medido en fases posteriores del fork).
+> Cifras **medidas en 1.4.4** (versión base anterior; no se han re-medido tras el sync a 1.5.2).
 
 | Métrica                                               | Resultado                                                     |
 | ----------------------------------------------------- | ------------------------------------------------------------- |
@@ -75,12 +75,12 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
    npm run package:tizen
    ```
 
-   genera el paquete `NuvioTV001_1.4.4.wgt` (la versión sale de `package.json`).
+   genera el paquete `NuvioTV001_<versión>.wgt` (la versión sale de `package.json`).
 
 6. **Firmar** (reemplaza `<alias>` por el de tu certificado):
 
    ```bash
-   tizen package -t wgt -s <alias> -o salida -- NuvioTV001_1.4.4.wgt
+   tizen package -t wgt -s <alias> -o salida -- NuvioTV001_<versión>.wgt
    ```
 
 7. **Instalar** en la TV:
@@ -89,7 +89,7 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
    python scripts/sdb_install.py <IP-DE-LA-TV>
    ```
 
-   (o `sdb install salida/NuvioTV001_1.4.4.wgt`).
+   (o `sdb install salida/NuvioTV001_<versión>.wgt`).
 
 8. Abre la app en la TV y **inicia sesión escaneando el QR** con tu teléfono (con sesión en Nuvio).
 

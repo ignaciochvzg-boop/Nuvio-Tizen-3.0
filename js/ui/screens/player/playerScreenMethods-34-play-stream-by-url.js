@@ -86,297 +86,325 @@ export function createPlayerScreenMethods34() {
         };
       }
 
-      const selectedIndex = this.streamCandidates.findIndex((entry) => entry.url === normalizedStreamUrl);
-      if (selectedIndex >= 0) {
-        this.currentStreamIndex = selectedIndex;
-      }
-      const sourceContext = this.getPlaybackSourceContext(sourceCandidate);
-      if (sourceContext) {
-        this.activePlaybackSourceContext = sourceContext;
-      }
-      const nextEngineFsState = this.getEngineFsStateForStream(sourceCandidate);
-      const prioritizeWebOsRemoteMkvPlayback =
-        Environment.isWebOS() && !nextEngineFsState && this.isCurrentSourceLikelyMkv(streamUrl, sourceCandidate);
-      const allowNativePlaybackDuringStartupAudioGate = shouldAllowNativePlaybackDuringStartupAudioGate({
-        isHlsPlayback: this.isCurrentSourceLikelyHls(streamUrl, sourceCandidate),
-        isPrioritizedWebOsRemoteMkvPlayback: prioritizeWebOsRemoteMkvPlayback
-      });
-      const sameEngineFsState = this.isSameEngineFsState(this.currentEngineFsStream, nextEngineFsState);
-      if (this.currentEngineFsStream && !this.isSameEngineFsState(this.currentEngineFsStream, nextEngineFsState)) {
-        const removePreviousTorrent =
-          !nextEngineFsState ||
-          String(this.currentEngineFsStream.infoHash || "").toLowerCase() !== String(nextEngineFsState.infoHash || "").toLowerCase();
-        await this.releaseCurrentEngineFsStream("source-change", {
-          removeTorrent: removePreviousTorrent
+      const awaitingStreamStartToken = Number(this.hdrAwaitingStreamStartToken || 0) + 1;
+      this.hdrAwaitingStreamStartToken = awaitingStreamStartToken;
+      this.hdrAwaitingStreamStart = "pending-bootstrap";
+      let streamStartHandedOff = false;
+      const clearAwaitingStreamStart = () => {
+        if (this.hdrAwaitingStreamStartToken === awaitingStreamStartToken) {
+          this.hdrAwaitingStreamStart = false;
+        }
+      };
+      try {
+        const selectedIndex = this.streamCandidates.findIndex((entry) => entry.url === normalizedStreamUrl);
+        if (selectedIndex >= 0) {
+          this.currentStreamIndex = selectedIndex;
+        }
+        const sourceContext = this.getPlaybackSourceContext(sourceCandidate);
+        if (sourceContext) {
+          this.activePlaybackSourceContext = sourceContext;
+        }
+        const nextEngineFsState = this.getEngineFsStateForStream(sourceCandidate);
+        const prioritizeWebOsRemoteMkvPlayback =
+          Environment.isWebOS() && !nextEngineFsState && this.isCurrentSourceLikelyMkv(streamUrl, sourceCandidate);
+        const allowNativePlaybackDuringStartupAudioGate = shouldAllowNativePlaybackDuringStartupAudioGate({
+          isHlsPlayback: this.isCurrentSourceLikelyHls(streamUrl, sourceCandidate),
+          isPrioritizedWebOsRemoteMkvPlayback: prioritizeWebOsRemoteMkvPlayback
         });
-        if (!this.isActiveMountToken(mountToken)) {
-          return;
+        const sameEngineFsState = this.isSameEngineFsState(this.currentEngineFsStream, nextEngineFsState);
+        if (this.currentEngineFsStream && !this.isSameEngineFsState(this.currentEngineFsStream, nextEngineFsState)) {
+          const removePreviousTorrent =
+            !nextEngineFsState ||
+            String(this.currentEngineFsStream.infoHash || "").toLowerCase() !== String(nextEngineFsState.infoHash || "").toLowerCase();
+          await this.releaseCurrentEngineFsStream("source-change", {
+            removeTorrent: removePreviousTorrent
+          });
+          if (!this.isActiveMountToken(mountToken)) {
+            return;
+          }
         }
-      }
-      if (!sameEngineFsState) {
-        if (this.engineFsStartupRetryTimer) {
-          clearTimeout(this.engineFsStartupRetryTimer);
-          this.engineFsStartupRetryTimer = null;
+        if (!sameEngineFsState) {
+          if (this.engineFsStartupRetryTimer) {
+            clearTimeout(this.engineFsStartupRetryTimer);
+            this.engineFsStartupRetryTimer = null;
+          }
+          this.engineFsStartupErrorRetries = 0;
+          this.lastEngineFsStartupErrorStats = null;
         }
-        this.engineFsStartupErrorRetries = 0;
-        this.lastEngineFsStartupErrorStats = null;
-      }
 
-      const preservePresentedPlaybackFrame = Boolean(preservePlaybackRecoveryState && this.hasPresentedPlaybackFrame);
-      if (!preservePresentedPlaybackFrame) {
-        this.resetPlaybackEngineValidation();
-      }
-      if (!preservePlaybackRecoveryState) {
-        this.playbackRecoveryActive = false;
-        this.playbackRecoveryAttempts = 0;
-      }
-      this.playbackRecoveryActive = preservePresentedPlaybackFrame;
-      this.hasPresentedPlaybackFrame = preservePresentedPlaybackFrame;
-      this.webOsNativeStartupLoadingExtended = false;
-      if (!preserveStartupRecoveryState) {
-        this.webOsNativeReadyStartupRetries = 0;
-      }
-      this.startupPlaybackBaselineSeconds = null;
-      this.startupPlaybackHasAdvanced = false;
-      this.bufferingActive = false;
-      this.bufferingSpinnerBaselineSeconds = null;
-      this.clearStartupError();
-      this.loadingVisible = true;
-      this.updateLoadingVisibility();
-      this.clearBufferingSpinnerTimer();
-      if (nextEngineFsState) {
-        this.releaseStartupAudioGate({ resume: false });
-      } else {
-        this.enableStartupAudioGate({
-          allowNativePlayback: allowNativePlaybackDuringStartupAudioGate,
-          maxWaitMs: prioritizeWebOsRemoteMkvPlayback ? WEBOS_REMOTE_MKV_AUDIO_GATE_MAX_WAIT_MS : 0
-        });
-      }
-      this.cancelSeekPreview({ commit: false });
-      if (preservePlaybackState) {
-        const liveSeconds = this.getPlaybackCurrentSeconds();
-        const hasLivePosition = Number.isFinite(liveSeconds) && liveSeconds > 1;
-        // An engine error or teardown zeroes the live read even though the
-        // title was minutes in, and seeding the retry with that 0 restarted
-        // the video from the beginning. Fall back to the last known-good
-        // position (kept by updateUiTick while playback advanced) so a retry
-        // always resumes where it left off.
-        const stableSeconds = Number(this.lastStablePlaybackSeconds || 0);
-        const restoreTimeSeconds = hasLivePosition
-          ? liveSeconds
-          : Number.isFinite(stableSeconds) && stableSeconds > 1
-            ? stableSeconds
-            : liveSeconds;
-        const video = PlayerController.video;
-        const usingAvPlay = typeof PlayerController.isUsingAvPlay === "function" ? PlayerController.isUsingAvPlay() : false;
-        const pausedRequested = Boolean(this.paused || (!usingAvPlay && video?.paused));
-        const hasExistingResumeRestore = Boolean(
-          this.pendingPlaybackRestore &&
-          (Number(this.pendingPlaybackRestore.timeSeconds || 0) > 1 || Number(this.pendingPlaybackRestore.progressPercent || 0) > 0)
-        );
-        if (hasExistingResumeRestore && !hasLivePosition) {
-          // The resume position captured before the engine went away is more
-          // trustworthy than a live read that already reports 0.
-        } else if (restoreTimeSeconds > 1 || pausedRequested) {
-          this.pendingPlaybackRestore = {
-            timeSeconds: Number.isFinite(restoreTimeSeconds) ? restoreTimeSeconds : 0,
-            paused: pausedRequested,
-            attempts: 0,
-            lastAttemptAt: 0
-          };
+        const preservePresentedPlaybackFrame = Boolean(preservePlaybackRecoveryState && this.hasPresentedPlaybackFrame);
+        if (!preservePresentedPlaybackFrame) {
+          this.resetPlaybackEngineValidation();
+        }
+        if (!preservePlaybackRecoveryState) {
+          this.playbackRecoveryActive = false;
+          this.playbackRecoveryAttempts = 0;
+        }
+        this.playbackRecoveryActive = preservePresentedPlaybackFrame;
+        this.hasPresentedPlaybackFrame = preservePresentedPlaybackFrame;
+        this.webOsNativeStartupLoadingExtended = false;
+        if (!preserveStartupRecoveryState) {
+          this.webOsNativeReadyStartupRetries = 0;
+        }
+        this.startupPlaybackBaselineSeconds = null;
+        this.startupPlaybackHasAdvanced = false;
+        this.bufferingActive = false;
+        this.bufferingSpinnerBaselineSeconds = null;
+        this.clearStartupError();
+        this.loadingVisible = true;
+        this.updateLoadingVisibility();
+        this.clearBufferingSpinnerTimer();
+        if (nextEngineFsState) {
+          this.releaseStartupAudioGate({ resume: false });
         } else {
-          // Nothing to restore: arming a 0-second restore would stall the
-          // startup presentation through eight fruitless seek attempts.
+          this.enableStartupAudioGate({
+            allowNativePlayback: allowNativePlaybackDuringStartupAudioGate,
+            maxWaitMs: prioritizeWebOsRemoteMkvPlayback ? WEBOS_REMOTE_MKV_AUDIO_GATE_MAX_WAIT_MS : 0
+          });
+        }
+        this.cancelSeekPreview({ commit: false });
+        if (preservePlaybackState) {
+          const liveSeconds = this.getPlaybackCurrentSeconds();
+          const hasLivePosition = Number.isFinite(liveSeconds) && liveSeconds > 1;
+          // An engine error or teardown zeroes the live read even though the
+          // title was minutes in, and seeding the retry with that 0 restarted
+          // the video from the beginning. Fall back to the last known-good
+          // position (kept by updateUiTick while playback advanced) so a retry
+          // always resumes where it left off.
+          const stableSeconds = Number(this.lastStablePlaybackSeconds || 0);
+          const restoreTimeSeconds = hasLivePosition
+            ? liveSeconds
+            : Number.isFinite(stableSeconds) && stableSeconds > 1
+              ? stableSeconds
+              : liveSeconds;
+          const video = PlayerController.video;
+          const usingAvPlay = typeof PlayerController.isUsingAvPlay === "function" ? PlayerController.isUsingAvPlay() : false;
+          const pausedRequested = Boolean(this.paused || (!usingAvPlay && video?.paused));
+          const hasExistingResumeRestore = Boolean(
+            this.pendingPlaybackRestore &&
+            (Number(this.pendingPlaybackRestore.timeSeconds || 0) > 1 || Number(this.pendingPlaybackRestore.progressPercent || 0) > 0)
+          );
+          if (hasExistingResumeRestore && !hasLivePosition) {
+            // The resume position captured before the engine went away is more
+            // trustworthy than a live read that already reports 0.
+          } else if (restoreTimeSeconds > 1 || pausedRequested) {
+            this.pendingPlaybackRestore = {
+              timeSeconds: Number.isFinite(restoreTimeSeconds) ? restoreTimeSeconds : 0,
+              paused: pausedRequested,
+              attempts: 0,
+              lastAttemptAt: 0
+            };
+          } else {
+            // Nothing to restore: arming a 0-second restore would stall the
+            // startup presentation through eight fruitless seek attempts.
+            this.pendingPlaybackRestore = null;
+          }
+        } else if (!(preservePendingRestore && this.pendingPlaybackRestore)) {
           this.pendingPlaybackRestore = null;
         }
-      } else if (!(preservePendingRestore && this.pendingPlaybackRestore)) {
-        this.pendingPlaybackRestore = null;
-      }
-      this.markPlaybackProgress();
-      this.clearPlaybackStallGuard();
-      this.clearSubtitleCueStyleBindings();
-      this.clearEmbeddedSubtitleCueRefreshTimers();
-      if (resetSilentAudioState) {
-        this.silentAudioFallbackAttempts.clear();
-        this.silentAudioFallbackCount = 0;
-      }
-
-      if (!preservePanel) {
-        this.closeSourcesPanel();
-      }
-
-      this.clearSubtitleDelayOverlayTimer();
-      this.subtitleDialogVisible = false;
-      this.subtitleDelayOverlayVisible = false;
-      this.subtitleTimingDialogVisible = false;
-      this.resetSubtitleAutoSyncState();
-      this.resetAutomaticSubtitleSyncState({ resetStartupKey: true });
-      this.audioDialogVisible = false;
-      this.speedDialogVisible = false;
-      if (!preserveWebOsTrackSelections) {
-        this.selectedAddonSubtitleId = null;
-        this.selectedSubtitleTrackIndex = -1;
-        this.selectedEmbeddedSubtitleTrackIndex = -1;
-        this.selectedManifestSubtitleTrackId = null;
-        this.startupSubtitlePreferenceApplied = false;
-        this.startupSubtitlePreferenceApplying = false;
-        this.startupAudioPreferenceApplied = false;
-        this.startupAudioPreferenceApplying = false;
-        this.startupAudioFallbackApplied = false;
-        this.userAudioTrackSelected = false;
-        this.tizenLateAudioPreferenceAttempted = false;
-        this.startupAudioTrackSetSignature = "";
-        this.builtInSubtitleCount = 0;
-        this.embeddedSubtitleTracks = [];
-        this.embeddedAudioTracks = [];
-        this.selectedEmbeddedAudioTrackIndex = -1;
-        PlayerController.clearWebOsTrackSelections?.();
-      }
-      this.clearStartupAudioPreferenceRetry();
-      if (!preserveWebOsTrackSelections && typeof PlayerController.cancelWebOsAudioTrackSelection === "function") {
-        PlayerController.cancelWebOsAudioTrackSelection();
-      }
-      this.pendingWebOsAudioSelection = null;
-      this.failedAutomaticAudioFallbackEntryId = "";
-      this.startupTrackPreferenceReady = false;
-      this.clearBitmapSubtitleOverlay({ dispose: true });
-      this.destroyAssSubtitleRenderer();
-      this.clearSubtitleCueStyleBindings();
-      this.clearMountedExternalSubtitleTracks();
-      this.trackDiscoveryInProgress = true;
-      this.clearTrackDiscoveryTimer();
-      this.trackDiscoveryStartedAt = 0;
-      this.trackDiscoveryDeadline = 0;
-      const previousPlaybackUrl = this.activePlaybackUrl;
-      this.activePlaybackUrl = streamUrl;
-      if (!preservePresentedPlaybackFrame) {
-        this.scheduleSourceStartupTimeout?.();
-      }
-      if (previousPlaybackUrl !== streamUrl) {
-        this.hasRetriedCurrentStreamAfter416 = false;
-        this.resetLivePlaybackState?.();
-        this.skipIntervals = [];
-        this.activeSkipInterval = null;
-        this.skipIntervalDismissed = false;
-        this.skipIntroAutoHidden = false;
-        this.skipIntroCountdownProgress = 0;
-        this.skipIntroSuppressedKey = "";
-        this.skipIntroSuppressedUntil = 0;
-        this.stopSkipIntroCountdownAnimation?.();
-        this.chapterSkipIntervalsLoaded = false;
-        this.chapterSkipIntervalsRetryAt = 0;
-        this.playerChapters = [];
-        this.closeChaptersPanel?.({ restoreFocus: false });
-        this.chaptersRequestToken = Number(this.chaptersRequestToken || 0) + 1;
-        this.skipIntroApiIntervals = [];
-        this.skipIntroChapterIntervals = [];
-        void this.fetchSkipIntervals();
-      }
-      this.currentEngineFsStream = nextEngineFsState || null;
-      if (this.currentEngineFsStream) {
-        this.engineFsPlaybackToken = claimEngineFsPlayback(this.currentEngineFsStream);
-        this.startEngineFsKeepAlive(this.currentEngineFsStream);
-      } else {
-        this.engineFsPlaybackToken = "";
-        this.stopEngineFsKeepAlive();
-        this.prefetchTizenEmbeddedAudioTracks(streamUrl, sourceCandidate);
-      }
-      this.embeddedTrackRequestPromise = null;
-      this.embeddedTrackRequestUrl = "";
-      if (!preserveWebOsTrackSelections) {
-        this.lastEmbeddedTrackProbeUrl = "";
-      }
-      this.lastEmbeddedTrackRetryAt = 0;
-      this.lastTrackWarmupAt = Date.now();
-      const playbackContext = {
-        ...this.buildPlaybackContext(sourceCandidate),
-        forceEngine,
-        preserveTrackSelections: preserveWebOsTrackSelections,
-        forceLocalProxy: this.tizenLocalProxyRequiredUrl === normalizedStreamUrl
-      };
-      LastPlaybackStore.remember({
-        url: /^https?:\/\//i.test(normalizedStreamUrl) ? normalizedStreamUrl : String(nextEngineFsState?.playbackUrl || ""),
-        headers: playbackContext.requestHeaders
-      });
-      const startPlayback = (url, context, options) => {
-        const playbackPromise = this.startPlayerControllerPlayback(url, context, options);
-        const pendingRestore = this.pendingWebOsAddonSubtitleRestore;
-        const controllerPlayRequestToken = Number(PlayerController.playRequestToken || 0);
-        if (
-          pendingRestore?.requestId === webOsAddonSubtitleRestoreRequestId &&
-          controllerPlayRequestToken > pendingRestore.previousControllerPlayRequestToken
-        ) {
-          pendingRestore.expectedControllerPlayRequestToken = controllerPlayRequestToken;
+        this.markPlaybackProgress();
+        this.clearPlaybackStallGuard();
+        this.clearSubtitleCueStyleBindings();
+        this.clearEmbeddedSubtitleCueRefreshTimers();
+        if (resetSilentAudioState) {
+          this.silentAudioFallbackAttempts.clear();
+          this.silentAudioFallbackCount = 0;
         }
-        return playbackPromise;
-      };
-      if (prioritizeWebOsRemoteMkvPlayback) {
-        // Claim the remote media request before the companion service probes the
-        // same URL. Some providers rate-limit simultaneous Range requests.
-        await startPlayback(this.activePlaybackUrl, playbackContext, {
-          mountToken,
-          sourceCandidate
+
+        if (!preservePanel) {
+          this.closeSourcesPanel();
+        }
+
+        this.clearSubtitleDelayOverlayTimer();
+        this.subtitleDialogVisible = false;
+        this.subtitleDelayOverlayVisible = false;
+        this.subtitleTimingDialogVisible = false;
+        this.resetSubtitleAutoSyncState();
+        this.resetAutomaticSubtitleSyncState({ resetStartupKey: true });
+        this.audioDialogVisible = false;
+        this.speedDialogVisible = false;
+        if (!preserveWebOsTrackSelections) {
+          this.selectedAddonSubtitleId = null;
+          this.selectedSubtitleTrackIndex = -1;
+          this.selectedEmbeddedSubtitleTrackIndex = -1;
+          this.selectedManifestSubtitleTrackId = null;
+          this.startupSubtitlePreferenceApplied = false;
+          this.startupSubtitlePreferenceApplying = false;
+          this.startupAudioPreferenceApplied = false;
+          this.startupAudioPreferenceApplying = false;
+          this.startupAudioFallbackApplied = false;
+          this.userAudioTrackSelected = false;
+          this.tizenLateAudioPreferenceAttempted = false;
+          this.startupAudioTrackSetSignature = "";
+          this.builtInSubtitleCount = 0;
+          this.embeddedSubtitleTracks = [];
+          this.embeddedAudioTracks = [];
+          this.selectedEmbeddedAudioTrackIndex = -1;
+          PlayerController.clearWebOsTrackSelections?.();
+        }
+        this.clearStartupAudioPreferenceRetry();
+        if (!preserveWebOsTrackSelections && typeof PlayerController.cancelWebOsAudioTrackSelection === "function") {
+          PlayerController.cancelWebOsAudioTrackSelection();
+        }
+        this.pendingWebOsAudioSelection = null;
+        this.failedAutomaticAudioFallbackEntryId = "";
+        this.startupTrackPreferenceReady = false;
+        this.clearBitmapSubtitleOverlay({ dispose: true });
+        this.destroyAssSubtitleRenderer();
+        this.clearSubtitleCueStyleBindings();
+        this.clearMountedExternalSubtitleTracks();
+        this.trackDiscoveryInProgress = true;
+        this.clearTrackDiscoveryTimer();
+        this.trackDiscoveryStartedAt = 0;
+        this.trackDiscoveryDeadline = 0;
+        const previousPlaybackUrl = this.activePlaybackUrl;
+        this.activePlaybackUrl = streamUrl;
+        this.syncHdrPresentation?.();
+        if (!preservePresentedPlaybackFrame) {
+          this.scheduleSourceStartupTimeout?.();
+        }
+        if (previousPlaybackUrl !== streamUrl) {
+          this.hasRetriedCurrentStreamAfter416 = false;
+          this.resetLivePlaybackState?.();
+          this.skipIntervals = [];
+          this.activeSkipInterval = null;
+          this.skipIntervalDismissed = false;
+          this.skipIntroAutoHidden = false;
+          this.skipIntroCountdownProgress = 0;
+          this.skipIntroSuppressedKey = "";
+          this.skipIntroSuppressedUntil = 0;
+          this.stopSkipIntroCountdownAnimation?.();
+          this.chapterSkipIntervalsLoaded = false;
+          this.chapterSkipIntervalsRetryAt = 0;
+          this.chapterProbeTimeouts = 0;
+          this.playerChapters = [];
+          this.closeChaptersPanel?.({ restoreFocus: false });
+          this.chaptersRequestToken = Number(this.chaptersRequestToken || 0) + 1;
+          this.skipIntroApiIntervals = [];
+          this.skipIntroChapterIntervals = [];
+          void this.fetchSkipIntervals();
+        }
+        this.currentEngineFsStream = nextEngineFsState || null;
+        if (this.currentEngineFsStream) {
+          this.engineFsPlaybackToken = claimEngineFsPlayback(this.currentEngineFsStream);
+          this.startEngineFsKeepAlive(this.currentEngineFsStream);
+        } else {
+          this.engineFsPlaybackToken = "";
+          this.stopEngineFsKeepAlive();
+          this.prefetchTizenEmbeddedAudioTracks(streamUrl, sourceCandidate);
+        }
+        this.embeddedTrackRequestPromise = null;
+        this.embeddedTrackRequestUrl = "";
+        if (!preserveWebOsTrackSelections) {
+          this.lastEmbeddedTrackProbeUrl = "";
+        }
+        this.lastEmbeddedTrackRetryAt = 0;
+        this.lastTrackWarmupAt = Date.now();
+        const playbackContext = {
+          ...this.buildPlaybackContext(sourceCandidate),
+          forceEngine,
+          preserveTrackSelections: preserveWebOsTrackSelections,
+          forceLocalProxy: this.tizenLocalProxyRequiredUrl === normalizedStreamUrl
+        };
+        LastPlaybackStore.remember({
+          url: /^https?:\/\//i.test(normalizedStreamUrl) ? normalizedStreamUrl : String(nextEngineFsState?.playbackUrl || ""),
+          headers: playbackContext.requestHeaders
         });
-        if (!this.isActiveMountToken(mountToken)) {
-          return;
-        }
-      }
-      this.loadSubtitles();
-      this.startTrackDiscoveryWindow({
-        durationMs: prioritizeWebOsRemoteMkvPlayback ? WEBOS_REMOTE_MKV_AUDIO_GATE_MAX_WAIT_MS : 7000
-      });
-      if (this.currentEngineFsStream || prioritizeWebOsRemoteMkvPlayback) {
-        this.initialEmbeddedTrackBootstrapPromise = null;
-      } else {
-        const embeddedSubtitleWarmupPromise = this.loadEmbeddedSubtitleTracks();
-        this.initialEmbeddedTrackBootstrapPromise = embeddedSubtitleWarmupPromise;
-        embeddedSubtitleWarmupPromise.finally(() => {
-          if (this.initialEmbeddedTrackBootstrapPromise === embeddedSubtitleWarmupPromise) {
-            this.initialEmbeddedTrackBootstrapPromise = null;
+        const startPlayback = (url, context, options) => {
+          if (this.hdrAwaitingStreamStartToken === awaitingStreamStartToken) {
+            this.hdrAwaitingStreamStart = "starting";
           }
-        });
-        await this.waitForInitialEmbeddedTrackBootstrap();
-        if (!this.isActiveMountToken(mountToken)) {
-          return;
+          streamStartHandedOff = true;
+          let playbackPromise;
+          try {
+            playbackPromise = this.startPlayerControllerPlayback(url, context, options);
+          } catch (error) {
+            clearAwaitingStreamStart();
+            throw error;
+          }
+          const pendingRestore = this.pendingWebOsAddonSubtitleRestore;
+          const controllerPlayRequestToken = Number(PlayerController.playRequestToken || 0);
+          if (
+            pendingRestore?.requestId === webOsAddonSubtitleRestoreRequestId &&
+            controllerPlayRequestToken > pendingRestore.previousControllerPlayRequestToken
+          ) {
+            pendingRestore.expectedControllerPlayRequestToken = controllerPlayRequestToken;
+          }
+          Promise.resolve(playbackPromise).then(clearAwaitingStreamStart, clearAwaitingStreamStart);
+          return playbackPromise;
+        };
+        if (prioritizeWebOsRemoteMkvPlayback) {
+          // Claim the remote media request before the companion service probes the
+          // same URL. Some providers rate-limit simultaneous Range requests.
+          await startPlayback(this.activePlaybackUrl, playbackContext, {
+            mountToken,
+            sourceCandidate
+          });
+          if (!this.isActiveMountToken(mountToken)) {
+            return;
+          }
         }
-      }
-      this.updateModalBackdrop();
-      this.renderSubtitleDialog();
-      this.renderAudioDialog();
-      this.renderSpeedDialog();
-      const loadTrackDataAfterPlayback = (playbackUrl) => {
-        if (!this.isActiveMountToken(mountToken) || this.activePlaybackUrl !== playbackUrl) {
-          return;
-        }
-        this.loadManifestTrackDataForCurrentStream(playbackUrl);
-      };
-      if (!prioritizeWebOsRemoteMkvPlayback) {
-        // Let the player own the first manifest request. Some live providers
-        // allow a single connection and reject the extra probe at startup.
-        const playbackUrl = this.activePlaybackUrl;
-        const playbackPromise = startPlayback(playbackUrl, playbackContext, {
-          mountToken,
-          sourceCandidate
+        this.loadSubtitles();
+        this.startTrackDiscoveryWindow({
+          durationMs: prioritizeWebOsRemoteMkvPlayback ? WEBOS_REMOTE_MKV_AUDIO_GATE_MAX_WAIT_MS : 7000
         });
-        void playbackPromise.then(
-          () => {
-            // The startup watchdog was armed before the route was known; a
-            // direct AVPlay start that can still fall back gets the short one.
-            if (this.activePlaybackUrl === playbackUrl && this.loadingVisible && this.canRetryTizenAvPlayThroughLocalProxy?.()) {
-              this.schedulePlaybackStallGuard();
+        if (this.currentEngineFsStream || prioritizeWebOsRemoteMkvPlayback) {
+          this.initialEmbeddedTrackBootstrapPromise = null;
+        } else {
+          const embeddedSubtitleWarmupPromise = this.loadEmbeddedSubtitleTracks();
+          this.initialEmbeddedTrackBootstrapPromise = embeddedSubtitleWarmupPromise;
+          embeddedSubtitleWarmupPromise.finally(() => {
+            if (this.initialEmbeddedTrackBootstrapPromise === embeddedSubtitleWarmupPromise) {
+              this.initialEmbeddedTrackBootstrapPromise = null;
             }
-            loadTrackDataAfterPlayback(playbackUrl);
-          },
-          () => loadTrackDataAfterPlayback(playbackUrl)
-        );
-      } else {
-        loadTrackDataAfterPlayback(this.activePlaybackUrl);
+          });
+          await this.waitForInitialEmbeddedTrackBootstrap();
+          if (!this.isActiveMountToken(mountToken)) {
+            return;
+          }
+        }
+        this.updateModalBackdrop();
+        this.renderSubtitleDialog();
+        this.renderAudioDialog();
+        this.renderSpeedDialog();
+        const loadTrackDataAfterPlayback = (playbackUrl) => {
+          if (!this.isActiveMountToken(mountToken) || this.activePlaybackUrl !== playbackUrl) {
+            return;
+          }
+          this.loadManifestTrackDataForCurrentStream(playbackUrl);
+        };
+        if (!prioritizeWebOsRemoteMkvPlayback) {
+          // Let the player own the first manifest request. Some live providers
+          // allow a single connection and reject the extra probe at startup.
+          const playbackUrl = this.activePlaybackUrl;
+          const playbackPromise = startPlayback(playbackUrl, playbackContext, {
+            mountToken,
+            sourceCandidate
+          });
+          void playbackPromise.then(
+            () => {
+              // The startup watchdog was armed before the route was known; a
+              // direct AVPlay start that can still fall back gets the short one.
+              if (this.activePlaybackUrl === playbackUrl && this.loadingVisible && this.canRetryTizenAvPlayThroughLocalProxy?.()) {
+                this.schedulePlaybackStallGuard();
+              }
+              loadTrackDataAfterPlayback(playbackUrl);
+            },
+            () => loadTrackDataAfterPlayback(playbackUrl)
+          );
+        } else {
+          loadTrackDataAfterPlayback(this.activePlaybackUrl);
+        }
+        this.paused = false;
+        this.refreshTrackDialogs();
+        this.updateUiTick();
+        this.setControlsVisible(true, { focus: false });
+        this.schedulePlaybackStallGuard();
+      } finally {
+        if (!streamStartHandedOff) {
+          clearAwaitingStreamStart();
+        }
       }
-      this.paused = false;
-      this.refreshTrackDialogs();
-      this.updateUiTick();
-      this.setControlsVisible(true, { focus: false });
-      this.schedulePlaybackStallGuard();
     }
   };
 }

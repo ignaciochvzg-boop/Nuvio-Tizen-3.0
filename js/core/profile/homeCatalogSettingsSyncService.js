@@ -12,7 +12,8 @@ import {
   buildCatalogOrderKey,
   catalogShouldShowOnHome,
   inheritDisabledKeys,
-  matchEntryForOrphanKey
+  matchEntryForOrphanKey,
+  withLocalMediaServerPrefs
 } from "../addons/homeCatalogs.js";
 import { getSyncBackoffRemainingMs, isSyncBackoffActive } from "../sync/syncBackoffPolicy.js";
 import { registerSessionTeardownHandler } from "../auth/sessionLifecycle.js";
@@ -584,11 +585,11 @@ function mergeDisabledWithLocal({
 }
 
 async function applyPayload(profileId, payload = {}, effectivePayload = payload, remoteUpdatedAt = null) {
-  const prefs = payloadPreferences(payload);
+  const remotePrefs = payloadPreferences(payload);
   // Keep remote-only identities, then append installed rows in manifest order,
   // as Android does when rebuilding its effective Home catalog order.
-  const savedKeys = new Set(prefs.order);
-  prefs.order.push(...(effectivePayload.items || []).map(syncItemKey).filter((key) => !savedKeys.has(key)));
+  const savedKeys = new Set(remotePrefs.order);
+  remotePrefs.order.push(...(effectivePayload.items || []).map(syncItemKey).filter((key) => !savedKeys.has(key)));
 
   const resolvedProfileId = resolveProfileId(profileId);
   const local = HomeCatalogStore.getForProfile(resolvedProfileId) || {
@@ -597,6 +598,8 @@ async function applyPayload(profileId, payload = {}, effectivePayload = payload,
     customTitles: {},
     disabledUpdatedAt: {}
   };
+  // The account never holds media-server rows; keep this device's (upstream 1.5.2).
+  const prefs = withLocalMediaServerPrefs(remotePrefs, local);
   // Dentro de un pull no se espera la red: los addons salen de la caché de
   // manifiestos ya cargada (si está vacía se adopta el estado remoto tal cual).
   const addons = await addonRepository.getInstalledAddons({ cacheOnly: true }).catch(() => []);

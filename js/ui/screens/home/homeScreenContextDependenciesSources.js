@@ -89,7 +89,8 @@ export {
   buildCatalogOrderKey,
   catalogShouldShowOnHome,
   catalogSkipStep,
-  catalogSupportsExtra
+  catalogSupportsExtra,
+  selectHomeCatalogDescriptorsToLoad
 } from "../../../core/addons/homeCatalogs.js";
 
 export {
@@ -317,6 +318,7 @@ export {
   getCachedContinueWatchingEnrichment,
   applyCachedContinueWatchingEnrichment,
   saveContinueWatchingEnrichment,
+  saveContinueWatchingEnrichments,
   readContinueWatchingDisplaySnapshot,
   writeContinueWatchingDisplaySnapshot,
   buildContinueWatchingSignature,

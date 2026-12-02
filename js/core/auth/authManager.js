@@ -2,7 +2,9 @@ import { AuthState } from "./authState.js";
 import { clearAccountLocalData, hasAccountLocalData } from "./accountLocalDataReset.js";
 import { SessionStore } from "../storage/sessionStore.js";
 import { markPendingResumeOffer } from "../../data/local/lastLocationStore.js";
+import { SessionBackupStore } from "../storage/sessionBackupStore.js";
 import { fetchSupabaseAuth } from "./supabaseAuthFetch.js";
+import { resetSyncBackoff } from "../sync/syncBackoffPolicy.js";
 import { PluginCodeStore } from "../../data/local/pluginCodeStore.js";
 import { HomeCatalogSnapshotStore } from "../../data/local/homeCatalogSnapshotStore.js";
 import { ServerConfigurationStore } from "../../data/local/serverConfigurationStore.js";
@@ -98,6 +100,43 @@ function readJwtSub(token) {
   return sub || null;
 }
 
+function activeBackendUrl() {
+  return String(ServerConfigurationStore.getActive()?.backendUrl || "")
+    .trim()
+    .replace(/\/+$/, "")
+    .toLowerCase();
+}
+
+function decodeJwtClaims(token) {
+  if (!isJwtLike(token)) {
+    return null;
+  }
+  const payload = decodeJwtPayload(token);
+  if (!payload || typeof payload !== "object") {
+    return null;
+  }
+  const sub = String(payload.sub || "").trim();
+  const iat = Number(payload.iat || 0);
+  const exp = Number(payload.exp || 0);
+  return {
+    sub,
+    iat: Number.isFinite(iat) && iat > 0 ? iat : 0,
+    exp: Number.isFinite(exp) && exp > 0 ? exp : 0
+  };
+}
+
+function isBackupTokenStrictlyNewer(backupToken, localToken) {
+  const backupClaims = decodeJwtClaims(backupToken);
+  const localClaims = decodeJwtClaims(localToken);
+  if (!backupClaims?.sub || !localClaims?.sub || backupClaims.sub !== localClaims.sub) {
+    return false;
+  }
+  if (backupClaims.iat > 0 && localClaims.iat > 0) {
+    return backupClaims.iat > localClaims.iat;
+  }
+  return backupClaims.exp > 0 && localClaims.exp > 0 && backupClaims.exp > localClaims.exp;
+}
+
 const INVALID_REFRESH_MARKERS = [
   "invalid refresh token",
   "refresh token is not valid",
@@ -124,6 +163,7 @@ class AuthManagerClass {
     this.sessionTeardownListeners = new Set();
     this.sessionAbortController = createAbortController();
     this.sessionGeneration = 0;
+    this.serverSwitchGeneration = 0;
     this.cachedEffectiveUserId = null;
     this.cachedEffectiveUserSourceUserId = null;
     this.refreshPromise = null;
@@ -135,6 +175,9 @@ class AuthManagerClass {
     this.sessionExpiredUserId = null;
     this.reauthFromSessionExpired = false;
     this.reauthSameAccount = false;
+    this.teardownPromise = null;
+    this.teardownHadAccountSession = false;
+    this.teardownWillClearAccountData = false;
   }
 
   // ------------------------------------
@@ -182,7 +225,91 @@ class AuthManagerClass {
       }
     }
     this.state = newState;
-    this.listeners.forEach((l) => l(newState));
+    [...this.listeners].forEach((listener) => {
+      try {
+        listener(newState);
+      } catch (error) {
+        console.warn("Auth state listener failed", error);
+      }
+    });
+  }
+
+  async commitAuthenticatedSession({
+    accessToken,
+    refreshToken,
+    expectedGeneration = null,
+    expectedServerSwitchGeneration = null
+  } = {}) {
+    if (this.teardownPromise) {
+      await this.teardownPromise.catch(() => {});
+    }
+    if (
+      (expectedGeneration !== null && expectedGeneration !== this.sessionGeneration) ||
+      (expectedServerSwitchGeneration !== null &&
+        expectedServerSwitchGeneration !== this.serverSwitchGeneration)
+    ) {
+      throw new Error("Login was cancelled because the server changed");
+    }
+    if (!accessToken || !refreshToken) {
+      throw new Error("Login response did not include a valid session");
+    }
+
+    this.sessionGeneration += 1;
+    this.refreshPromise = null;
+    this.lastRefreshFailureKind = null;
+    this.cachedEffectiveUserId = null;
+    this.cachedEffectiveUserSourceUserId = null;
+    if (this.sessionAbortController?.signal?.aborted) {
+      this.sessionAbortController = createAbortController();
+    }
+
+    SessionStore.accessToken = accessToken;
+    SessionStore.refreshToken = refreshToken;
+    SessionStore.isAnonymousSession = false;
+    this._mirrorSessionToBackup();
+
+    this.setState(AuthState.AUTHENTICATED);
+  }
+
+  _mirrorSessionToBackup() {
+    if (!SessionStore.isAnonymousSession && SessionStore.accessToken && SessionStore.refreshToken) {
+      void SessionBackupStore.save({
+        accessToken: SessionStore.accessToken,
+        refreshToken: SessionStore.refreshToken,
+        backendUrl: activeBackendUrl()
+      });
+    }
+  }
+
+  async _reconcileSessionFromBackup(expectedGeneration) {
+    const backup = await SessionBackupStore.load();
+    if (
+      !backup ||
+      expectedGeneration !== this.sessionGeneration ||
+      SessionStore.isAnonymousSession
+    ) {
+      return false;
+    }
+    if (backup.backendUrl !== activeBackendUrl()) {
+      return false;
+    }
+    if (!SessionStore.accessToken && !SessionStore.refreshToken) {
+      SessionStore.accessToken = backup.accessToken;
+      SessionStore.refreshToken = backup.refreshToken;
+      SessionStore.isAnonymousSession = false;
+      console.info("[AuthManager] Restored session tokens from IndexedDB backup");
+      return true;
+    }
+    if (
+      SessionStore.accessToken &&
+      isBackupTokenStrictlyNewer(backup.accessToken, SessionStore.accessToken)
+    ) {
+      SessionStore.accessToken = backup.accessToken;
+      SessionStore.refreshToken = backup.refreshToken;
+      console.info("[AuthManager] Upgraded stale localStorage session from newer IndexedDB backup");
+      return true;
+    }
+    return false;
   }
 
   getSessionSignal() {
@@ -217,29 +344,53 @@ class AuthManagerClass {
   // BOOTSTRAP (equivalente observeSessionStatus)
   // ------------------------------------
   async bootstrap() {
-    const token = SessionStore.accessToken;
-
-    if (!token) {
-      this.setState(AuthState.SIGNED_OUT);
-      return;
+    if (this.teardownPromise) {
+      await this.teardownPromise.catch(() => {});
     }
 
-    if (SessionStore.isAnonymousSession) {
-      this.setState(AuthState.SIGNED_OUT);
+    const generation = this.sessionGeneration;
+    if (!SessionStore.isAnonymousSession) {
+      await this._reconcileSessionFromBackup(generation);
+      if (generation !== this.sessionGeneration) {
+        if (this.teardownPromise) {
+          await this.teardownPromise.catch(() => {});
+        }
+        return;
+      }
+    }
+
+    const token = SessionStore.accessToken;
+
+    if (!token || SessionStore.isAnonymousSession) {
+      if (generation === this.sessionGeneration && !this.teardownPromise) {
+        this.setState(AuthState.SIGNED_OUT);
+      }
       return;
     }
 
     const refreshed = await this.refreshSessionIfNeeded();
+    if (generation !== this.sessionGeneration) {
+      if (this.teardownPromise) {
+        await this.teardownPromise.catch(() => {});
+      }
+      return;
+    }
     if (!refreshed) {
       if (this.wasLastSessionRefreshTransientFailure() && SessionStore.accessToken) {
         this.setState(AuthState.AUTHENTICATED);
-      } else if (this.state !== AuthState.SIGNED_OUT) {
+        this._mirrorSessionToBackup();
+      } else if (this.teardownPromise || this.state !== AuthState.SIGNED_OUT) {
+        // Fase 11/13: un refresh fallido en el arranque apaga la sesión pero
+        // conserva los datos locales (keepAccountData).
         await this.signOut({ keepAccountData: true });
       }
       return;
     }
 
-    this.setState(AuthState.AUTHENTICATED);
+    if (SessionStore.accessToken) {
+      this.setState(AuthState.AUTHENTICATED);
+      this._mirrorSessionToBackup();
+    }
   }
 
   getAuthState() {
@@ -272,6 +423,7 @@ class AuthManagerClass {
   // ------------------------------------
   async signInWithEmail(email, password) {
     const generation = this.sessionGeneration;
+    const serverSwitchGeneration = this.serverSwitchGeneration;
     const key = publishableKey();
     const res = await fetchSupabaseAuth("/auth/v1/token?grant_type=password", {
       method: "POST",
@@ -288,18 +440,12 @@ class AuthManagerClass {
     }
 
     const data = await res.json();
-    if (generation !== this.sessionGeneration) {
-      throw new Error("Login was cancelled because the server changed");
-    }
-    if (!data?.access_token || !data?.refresh_token) {
-      throw new Error("Login response did not include a valid session");
-    }
-
-    SessionStore.accessToken = data.access_token;
-    SessionStore.refreshToken = data.refresh_token;
-    SessionStore.isAnonymousSession = false;
-
-    this.setState(AuthState.AUTHENTICATED);
+    await this.commitAuthenticatedSession({
+      accessToken: data?.access_token,
+      refreshToken: data?.refresh_token,
+      expectedGeneration: generation,
+      expectedServerSwitchGeneration: serverSwitchGeneration
+    });
   }
 
   // keepAccountData: solo los cierres pedidos por el usuario (o cambio de
@@ -320,7 +466,7 @@ class AuthManagerClass {
       return false;
     }
     this.sessionGeneration += 1;
-    if (this.sessionAbortController && !this.sessionAbortController.signal.aborted) {
+    if (this.sessionAbortController?.signal && !this.sessionAbortController.signal.aborted) {
       try {
         this.sessionAbortController.abort();
       } catch (_) {
@@ -335,6 +481,8 @@ class AuthManagerClass {
     }
     this.cachedEffectiveUserId = null;
     this.cachedEffectiveUserSourceUserId = null;
+    this.refreshPromise = null;
+    this.lastRefreshFailureKind = null;
     this.sessionAbortController = createAbortController();
     return true;
   }
@@ -343,20 +491,52 @@ class AuthManagerClass {
     return this._teardownAccountSession({ serverSwitch: true, verify: true });
   }
 
-  async _teardownAccountSession({
+  _teardownAccountSession({
     serverSwitch = false,
     verify = false,
-    keepAccountData = false
+    keepAccountData = false,
+    forceClearAccountData = false
   } = {}) {
-    const wasSignedOut = this.state === AuthState.SIGNED_OUT;
+    if (this.teardownPromise) {
+      // Reentrancia del upstream 1.5.2: un signOut() normal debe encadenarse
+      // tras el teardown activo si el activo no iba a borrar datos; uno con
+      // keepAccountData (cierre no pedido por el usuario) se coalesce.
+      const callerRequiresClear = (!serverSwitch && !keepAccountData) || forceClearAccountData;
+      const activeWillClear = Boolean(this.teardownWillClearAccountData);
+      if (!serverSwitch && !verify && (!callerRequiresClear || activeWillClear)) {
+        return this.teardownPromise;
+      }
+      const priorHadAccountSession = Boolean(this.teardownHadAccountSession);
+      return this.teardownPromise
+        .catch(() => {})
+        .then(() =>
+          this._teardownAccountSession({
+            serverSwitch,
+            verify,
+            keepAccountData,
+            forceClearAccountData:
+              priorHadAccountSession || forceClearAccountData || callerRequiresClear
+          })
+        );
+    }
+
     const hadAccountSession =
       !SessionStore.isAnonymousSession &&
       (this.state === AuthState.AUTHENTICATED ||
         Boolean(SessionStore.accessToken || SessionStore.refreshToken));
-    const shouldClearAccountData = (!serverSwitch || hadAccountSession) && !keepAccountData;
+    // Fórmula combinada: upstream (serverSwitch con sesión de cuenta o
+    // forceClearAccountData) + fork (keepAccountData conserva los datos).
+    const shouldClearAccountData =
+      ((!serverSwitch || hadAccountSession) && !keepAccountData) || forceClearAccountData;
     this.sessionGeneration += 1;
+    if (serverSwitch) {
+      this.serverSwitchGeneration += 1;
+    }
+    const teardownGeneration = this.sessionGeneration;
+    this.teardownHadAccountSession = hadAccountSession || forceClearAccountData;
+    this.teardownWillClearAccountData = shouldClearAccountData;
 
-    if (this.sessionAbortController && !this.sessionAbortController.signal.aborted) {
+    if (this.sessionAbortController?.signal && !this.sessionAbortController.signal.aborted) {
       try {
         this.sessionAbortController.abort();
       } catch (_) {
@@ -372,89 +552,127 @@ class AuthManagerClass {
       console.warn("Session storage reset failed", error);
     }
 
+    // Start clearing the IndexedDB mirror as soon as teardown begins so a
+    // force-close while handlers drain cannot leave a restorable session.
+    const sessionBackupClearPromise = shouldClearAccountData
+      ? SessionBackupStore.clear()
+      : Promise.resolve(true);
+
     this.cachedEffectiveUserId = null;
     this.cachedEffectiveUserSourceUserId = null;
+    this.refreshPromise = null;
     this.lastRefreshFailureKind = null;
 
-    const teardownListenersSucceeded = await this.notifySessionTeardown({
-      serverSwitch,
-      hadAccountSession
+    const teardownPromise = (async () => {
+      const teardownListenersSucceeded = await this.notifySessionTeardown({
+        serverSwitch,
+        hadAccountSession
+      });
+      const teardownHandlersSucceeded = await notifySessionTeardownHandlers({
+        serverSwitch,
+        hadAccountSession,
+        waitForInFlight: true
+      });
+      const sessionRequestsDrained = await waitForPendingSessionRequests();
+      // Reset only after in-flight work drained: a request that fails during
+      // teardown must not restore the previous account's cooldown.
+      resetSyncBackoff();
+
+      // Clear local account data after teardown listeners have drained in-flight
+      // work, but before notifying AuthState.SIGNED_OUT subscribers so UI and
+      // sync handlers observe the cleared state and bumped LocalStore revisions.
+      let accountDataCleared = true;
+      if (shouldClearAccountData) {
+        try {
+          clearAccountLocalData();
+        } catch (error) {
+          accountDataCleared = false;
+          console.warn("Account-local data reset failed during session teardown", error);
+        }
+      }
+
+      let sessionBackupCleared = true;
+      if (shouldClearAccountData && this.sessionGeneration === teardownGeneration) {
+        try {
+          sessionBackupCleared = (await sessionBackupClearPromise) !== false;
+        } catch (error) {
+          sessionBackupCleared = false;
+          console.warn("Session backup reset failed during session teardown", error);
+        }
+      }
+
+      // Restore a fresh AbortController once all prior-session requests have
+      // drained, BEFORE emitting AuthState.SIGNED_OUT, so immediate subscribers
+      // (such as navigating to the QR sign-in screen and starting QR auth)
+      // never inherit the aborted controller from the previous session.
+      if (this.sessionGeneration === teardownGeneration) {
+        this.sessionAbortController = createAbortController();
+      }
+
+      // Notify the UI only after teardown listeners have captured and drained
+      // their in-flight work. The app-level signed-out listener also calls
+      // StartupSyncService.stop(), so changing state earlier would discard the
+      // promises we need to await here.
+      if (this.sessionGeneration === teardownGeneration && this.state !== AuthState.SIGNED_OUT) {
+        this.setState(AuthState.SIGNED_OUT);
+      }
+
+      let pluginDataCleared = true;
+      if (shouldClearAccountData && this.sessionGeneration === teardownGeneration) {
+        try {
+          pluginDataCleared = (await PluginCodeStore.clearAll()) !== false;
+        } catch (error) {
+          pluginDataCleared = false;
+          console.warn("Plugin code reset failed during session teardown", error);
+        }
+      }
+
+      let homeCatalogDataCleared = true;
+      if (shouldClearAccountData && this.sessionGeneration === teardownGeneration) {
+        try {
+          homeCatalogDataCleared = (await HomeCatalogSnapshotStore.clearAll()) !== false;
+        } catch (error) {
+          homeCatalogDataCleared = false;
+          console.warn("Home catalog cache reset failed during session teardown", error);
+        }
+      }
+
+      if (!verify) {
+        return true;
+      }
+      let accountDataVerified = true;
+      if (shouldClearAccountData) {
+        try {
+          accountDataVerified = !hasAccountLocalData();
+        } catch (error) {
+          accountDataVerified = false;
+          console.warn("Unable to verify account-local cleanup", error);
+        }
+      }
+      return Boolean(
+        sessionStorageCleared &&
+        teardownListenersSucceeded &&
+        teardownHandlersSucceeded &&
+        sessionRequestsDrained &&
+        accountDataCleared &&
+        sessionBackupCleared &&
+        pluginDataCleared &&
+        homeCatalogDataCleared &&
+        accountDataVerified &&
+        !SessionStore.accessToken &&
+        !SessionStore.refreshToken &&
+        (!shouldClearAccountData || !SessionStore.isAnonymousSession)
+      );
+    })().finally(() => {
+      if (this.teardownPromise === teardownPromise) {
+        this.teardownPromise = null;
+        this.teardownHadAccountSession = false;
+        this.teardownWillClearAccountData = false;
+      }
     });
-    const teardownHandlersSucceeded = await notifySessionTeardownHandlers({
-      serverSwitch,
-      hadAccountSession,
-      waitForInFlight: true
-    });
-    const sessionRequestsDrained = await waitForPendingSessionRequests();
 
-    // Notify the UI only after teardown listeners have captured and drained
-    // their in-flight work. The app-level signed-out listener also calls
-    // StartupSyncService.stop(), so changing state earlier would discard the
-    // promises we need to await here.
-    if (!wasSignedOut) {
-      this.setState(AuthState.SIGNED_OUT);
-    }
-
-    let accountDataCleared = true;
-    if (shouldClearAccountData) {
-      try {
-        clearAccountLocalData();
-      } catch (error) {
-        accountDataCleared = false;
-        console.warn("Account-local data reset failed during session teardown", error);
-      }
-    }
-
-    let pluginDataCleared = true;
-    if (shouldClearAccountData) {
-      try {
-        pluginDataCleared = (await PluginCodeStore.clearAll()) !== false;
-      } catch (error) {
-        pluginDataCleared = false;
-        console.warn("Plugin code reset failed during session teardown", error);
-      }
-    }
-
-    let homeCatalogDataCleared = true;
-    if (shouldClearAccountData) {
-      try {
-        homeCatalogDataCleared = (await HomeCatalogSnapshotStore.clearAll()) !== false;
-      } catch (error) {
-        homeCatalogDataCleared = false;
-        console.warn("Home catalog cache reset failed during session teardown", error);
-      }
-    }
-
-    // A completed teardown starts a fresh request generation. Requests begun
-    // before the switch remain cancelled, while the next auth/QR attempt can
-    // use a live signal without waiting for a page reload.
-    this.sessionAbortController = createAbortController();
-
-    if (!verify) {
-      return true;
-    }
-    let accountDataVerified = true;
-    if (shouldClearAccountData) {
-      try {
-        accountDataVerified = !hasAccountLocalData();
-      } catch (error) {
-        accountDataVerified = false;
-        console.warn("Unable to verify account-local cleanup", error);
-      }
-    }
-    return Boolean(
-      sessionStorageCleared &&
-      teardownListenersSucceeded &&
-      teardownHandlersSucceeded &&
-      sessionRequestsDrained &&
-      accountDataCleared &&
-      pluginDataCleared &&
-      homeCatalogDataCleared &&
-      accountDataVerified &&
-      !SessionStore.accessToken &&
-      !SessionStore.refreshToken &&
-      (!shouldClearAccountData || !SessionStore.isAnonymousSession)
-    );
+    this.teardownPromise = teardownPromise;
+    return teardownPromise;
   }
 
   async refreshSessionIfNeeded({ force = false } = {}) {
@@ -462,10 +680,10 @@ class AuthManagerClass {
       return this.refreshPromise;
     }
 
-    this.lastRefreshFailureKind = null;
     const accessToken = SessionStore.accessToken;
     const refreshToken = SessionStore.refreshToken;
     if (!refreshToken) {
+      this.lastRefreshFailureKind = null;
       return Boolean(accessToken) && !isJwtExpired(accessToken, 0);
     }
 
@@ -473,9 +691,9 @@ class AuthManagerClass {
       return true;
     }
 
-    this.refreshPromise = (async () => {
+    const currentPromise = (async () => {
+      const generation = this.sessionGeneration;
       try {
-        const generation = this.sessionGeneration;
         const key = publishableKey();
         const res = await fetchSupabaseAuth("/auth/v1/token?grant_type=refresh_token", {
           method: "POST",
@@ -487,14 +705,27 @@ class AuthManagerClass {
           signal: this.getSessionSignal()
         });
         if (!res.ok) {
-          const responseBody = await res.text();
+          const responseBody = await res.text().catch(() => "");
+          if (generation !== this.sessionGeneration) {
+            return false;
+          }
           if (isInvalidRefreshResponse(res.status, responseBody)) {
-            // Fase 13: un refresh realmente inválido ya no cierra la sesión
-            // desde aquí (antes signOut perdía el contexto de lo que se
-            // estaba viendo). Se marca SESSION_EXPIRED y se conservan todos
-            // los datos locales; el arranque en frío lo resuelve bootstrap().
+            // Fase 13 (fork): se registra el fallo como inválido y se emite
+            // SESSION_EXPIRED (aviso QR, identidad para reautenticación);
+            // inmediatamente después, el teardown fire-and-forget del
+            // upstream 1.5.2 cierra la sesión completa sin await (anti-
+            // deadlock dentro de peticiones en vuelo).
             this.lastRefreshFailureKind = "invalid";
+            // Fase 13 (fork): marcar SESSION_EXPIRED emite el aviso no
+            // bloqueante con QR y conserva la identidad para la reautenticación.
             this.markSessionExpired();
+            // Fire-and-forget teardown: callers inside tracked session requests
+            // (SupabaseApi -> httpRequest) await refreshSessionIfNeeded(), so
+            // awaiting signOut() here would self-deadlock on waitForPendingSessionRequests().
+            // Comportamiento upstream 1.5.2: invalid_grant cierra la sesión
+            // completa (borra datos locales). REVISAR: el fork conservaba los
+            // datos en SESSION_EXPIRED — ver SYNC_RESOLUTION.md.
+            void this.signOut();
             return false;
           }
 
@@ -503,7 +734,6 @@ class AuthManagerClass {
         }
         const data = await res.json();
         if (generation !== this.sessionGeneration) {
-          this.lastRefreshFailureKind = "failed";
           return false;
         }
         if (!data?.access_token) {
@@ -514,21 +744,33 @@ class AuthManagerClass {
         if (data.refresh_token) {
           SessionStore.refreshToken = data.refresh_token;
         }
+        this._mirrorSessionToBackup();
         this.lastRefreshFailureKind = null;
         return true;
       } catch (error) {
         console.warn("Session refresh failed", error);
-        // Fase 13: un error de red es transitorio aunque no haya access
-        // token en memoria (p. ej. TV sin red); jamás equivale a invalidar
-        // la sesión.
-        this.lastRefreshFailureKind = "transient";
-        return Boolean(accessToken);
+        // Upstream 1.5.2: guarda de generación + transitorio solo con token.
+        // Sin access token el fallo de red queda "failed" (no transitorio);
+        // failRefreshForCaller lo sigue traduciendo en error reintentable
+        // SESSION_REFRESH_TRANSIENT (fork), sin cerrar la sesión.
+        if (generation !== this.sessionGeneration) {
+          return false;
+        }
+        if (accessToken) {
+          this.lastRefreshFailureKind = "transient";
+          return true;
+        }
+        this.lastRefreshFailureKind = "failed";
+        return false;
       } finally {
-        this.refreshPromise = null;
+        if (this.refreshPromise === currentPromise) {
+          this.refreshPromise = null;
+        }
       }
     })();
 
-    return this.refreshPromise;
+    this.refreshPromise = currentPromise;
+    return currentPromise;
   }
 
   // ------------------------------------
@@ -847,6 +1089,8 @@ class AuthManagerClass {
   }
 
   async exchangeTvLoginSession(code, deviceNonce) {
+    const generation = this.sessionGeneration;
+    const serverSwitchGeneration = this.serverSwitchGeneration;
     const res = await fetchSupabaseAuth("/functions/v1/tv-logins-exchange", {
       method: "POST",
       headers: {
@@ -864,17 +1108,17 @@ class AuthManagerClass {
     if (!res.ok) throw new Error(await parseResponseError(res));
 
     const data = await res.json();
-
     const accessToken = data?.accessToken || data?.access_token;
     const refreshToken = data?.refreshToken || data?.refresh_token;
     if (!accessToken || !refreshToken) {
       throw new Error("QR exchange missing session tokens");
     }
-    SessionStore.accessToken = accessToken;
-    SessionStore.refreshToken = refreshToken;
-    SessionStore.isAnonymousSession = false;
-
-    this.setState(AuthState.AUTHENTICATED);
+    await this.commitAuthenticatedSession({
+      accessToken,
+      refreshToken,
+      expectedGeneration: generation,
+      expectedServerSwitchGeneration: serverSwitchGeneration
+    });
     return data;
   }
 
@@ -892,18 +1136,22 @@ class AuthManagerClass {
         throw new Error("Session changed while resolving sync owner");
       }
       if (!refreshed || !SessionStore.accessToken) {
-        // Fase 13: signOut solo si el refresh es realmente inválido; con un
-        // fallo transitorio se lanza un error reintentable sin tocar la
-        // sesión (antes una TV sin red al arrancar perdía la sesión aquí).
+        // Fase 13 (fork): traduce el último fallo de refresh en un error
+        // tipado (SESSION_EXPIRED o SESSION_REFRESH_TRANSIENT retryable).
+        // Con un fallo transitorio jamás se cierra la sesión; con uno
+        // inválido el signOut ya salió fire-and-forget desde
+        // refreshSessionIfNeeded (upstream 1.5.2), sin await → sin deadlock.
+        // Cubre el test upstream 631 (503 sin access token → sesión viva).
         await this.failRefreshForCaller();
       }
     }
 
     const key = publishableKey();
+    const sentAccessToken = SessionStore.accessToken || null;
     const authHeaders = {
       "Content-Type": "application/json",
       apikey: key,
-      Authorization: `Bearer ${SessionStore.accessToken || key}`
+      Authorization: `Bearer ${sentAccessToken || key}`
     };
 
     let res = await fetchSupabaseAuth("/rest/v1/rpc/get_sync_owner", {
@@ -912,14 +1160,30 @@ class AuthManagerClass {
       signal: this.getSessionSignal()
     });
 
-    if (res.status === 401) {
-      const refreshed = await this.refreshSessionIfNeeded({ force: true });
-      if (generation === this.sessionGeneration && refreshed) {
+    let refreshFailedTransiently = false;
+    let retrySentAccessToken = sentAccessToken;
+    if (res.status === 401 && generation === this.sessionGeneration) {
+      const alreadyRotated =
+        Boolean(sentAccessToken) &&
+        Boolean(SessionStore.accessToken) &&
+        SessionStore.accessToken !== sentAccessToken;
+      let refreshed = alreadyRotated;
+      if (!alreadyRotated) {
+        refreshed = await this.refreshSessionIfNeeded({ force: true });
+        refreshFailedTransiently = this.wasLastSessionRefreshTransientFailure();
+      }
+      if (
+        generation === this.sessionGeneration &&
+        refreshed &&
+        SessionStore.accessToken &&
+        !refreshFailedTransiently
+      ) {
+        retrySentAccessToken = SessionStore.accessToken;
         res = await fetchSupabaseAuth("/rest/v1/rpc/get_sync_owner", {
           method: "POST",
           headers: {
             ...authHeaders,
-            Authorization: `Bearer ${SessionStore.accessToken}`
+            Authorization: `Bearer ${retrySentAccessToken}`
           },
           signal: this.getSessionSignal()
         });
@@ -931,20 +1195,31 @@ class AuthManagerClass {
     }
 
     if (!res.ok) {
+      const errorText = await res.text().catch(() => "");
+      const rotatedDuringRetry =
+        Boolean(retrySentAccessToken) &&
+        Boolean(SessionStore.accessToken) &&
+        SessionStore.accessToken !== retrySentAccessToken;
       if (
         res.status === 401 &&
-        // Fase 13: cerrar sesión por un 401 tras el refresh solo cuando el
-        // refresh fue realmente inválido (y nadie ya la marcó caducada).
-        this.lastRefreshFailureKind === "invalid" &&
-        this.state !== AuthState.SESSION_EXPIRED &&
+        // Upstream 1.5.2: guardas de carrera (generación, token rotado,
+        // fallo transitorio) + fire-and-forget. Nunca await: un teardown
+        // drenando peticiones en vuelo se auto-bloquearía.
+        generation === this.sessionGeneration &&
+        !rotatedDuringRetry &&
+        !refreshFailedTransiently &&
+        !this.wasLastSessionRefreshTransientFailure() &&
         this.state !== AuthState.SIGNED_OUT
       ) {
-        await this.signOut({ keepAccountData: true });
+        void this.signOut();
       }
-      throw new Error(await res.text());
+      throw new Error(errorText);
     }
 
     const data = await res.json();
+    if (generation !== this.sessionGeneration) {
+      throw new Error("Session changed while resolving sync owner");
+    }
     const id = data;
 
     this.cachedEffectiveUserId = id;

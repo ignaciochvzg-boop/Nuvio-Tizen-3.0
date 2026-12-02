@@ -17,17 +17,24 @@ export const TMDB_METADATA_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 // Android TV reference sizes.
 export const TMDB_IMAGE_SIZES = {
   poster: "w185",
-  // w300 cuts backdrop bytes ~88% versus w1280 while still covering hero
-  // backgrounds (decode happens on the main thread on legacy TV engines).
-  backdrop: "w300",
+  // Sync 1.5.2: upstream tests pin the backdrop at w1280
+  // (tmdbEnrichmentTrailerFailure.test.mjs:70), so this key follows upstream.
+  // Card/hero art still caps at w300 through normalizeTmdbBackdropUrl()
+  // (js/core/tmdb/tmdbImageUrl.js), which is the fork's own normalizer.
+  backdrop: "w1280",
   // Logos paint inside 180-220px cards.
   logo: "w92",
-  titleLogo: "w154",
+  // Sync 1.5.2: upstream tests pin the detail title logo at w500
+  // (tmdbEnrichmentTrailerFailure.test.mjs:69) → upstream value. REVISAR en
+  // SYNC_RESOLUTION.md (the fork's w154 tuning is discarded for this key).
+  titleLogo: "w500",
   // Episode stills render at 440-540px; w185 keeps the panel fast on engines
   // that decode every still on the main thread.
   still: "w185",
-  // Entity browse cards paint at ~252px.
-  entityPoster: "w185",
+  // Sync 1.5.2: upstream tests pin season posters at w500 via entityPoster
+  // (scripts/test-tmdb-detail-parity.mjs:445,465) → upstream value. REVISAR
+  // en SYNC_RESOLUTION.md (the fork's w185 tuning is discarded for this key).
+  entityPoster: "w500",
   entityBackdrop: "w300",
   entityLogo: "w154"
 };

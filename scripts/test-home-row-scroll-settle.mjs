@@ -293,7 +293,11 @@ test("the post-animation settle waits for the tween and then snaps the last pixe
   screen.animateSpringScroll(track, "x", 2000);
   assert.equal(screen.scheduleRowScrollSettle(cards[4]), true);
 
-  runFrame(0);
+  // Sync 1.5.2: el spring de upstream escribe solo enteros, así que un frame
+  // de 0 ms no mueve el scrollLeft (1600.04 redondea a 1600); con 16 ms la
+  // fila avanza de verdad y la aserción sigue comprobando que el settle no ha
+  // pisado el tween todavía. REVISAR en SYNC_RESOLUTION.md.
+  runFrame(16);
   assert.ok(track.scrollLeft !== 1600, "the settle waits while the row is still moving");
   drain();
 

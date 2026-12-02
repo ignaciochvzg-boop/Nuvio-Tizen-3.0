@@ -12,7 +12,6 @@ import {
   posterItemFromNode,
   PosterOptionsDialogController
 } from "../../components/posterOptionsMenu.js";
-import { renderLoadingIndicator } from "../../components/loadingIndicator.js";
 
 import { createCastDetailScreenMethods01 } from "./castDetailScreenMethods-01-get-route-state-key.js";
 import { createCastDetailScreenMethods02 } from "./castDetailScreenMethods-02-remember-focused-card.js";
@@ -29,9 +28,7 @@ export {
   I18n,
   posterItemFromNode,
   PosterOptionsDialogController,
-  renderLoadingIndicator,
   TMDB_BASE_URL,
-  IMAGE_BASE_URL,
   PROFILE_IMAGE_BASE_URL,
   POSTER_HOLD_DELAY_MS,
   t,
@@ -39,15 +36,14 @@ export {
   escapeAttribute,
   toImage,
   isBackEvent,
-  getDirection,
-  toType,
-  todayIsoDate,
-  uniqueCredits
+  getDirection
 };
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 // Credits posters paint at ~250px cards; w185 keeps them fast on engines that
-// decode every image on the main thread. Profile photos paint at 200-220px
-// avatars and take w185 (the smallest TMDB profile size above w45).
+// decode every image on the main thread (Chromium 47). Profile photos paint at
+// 200-220px avatars and take w185 (the smallest TMDB profile size above w45).
+// El upstream usa w500 por paridad con Android; en Tizen 3 el costo de decodificar
+// en el hilo principal no compensa.
 const IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w185";
 const PROFILE_IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w185";
 const POSTER_HOLD_DELAY_MS = 650;
@@ -94,30 +90,6 @@ function getDirection(event) {
   if (code === 38) return "up";
   if (code === 40) return "down";
   return null;
-}
-
-function toType(mediaType) {
-  const value = String(mediaType || "").toLowerCase();
-  if (value === "tv" || value === "series" || value === "show") {
-    return "series";
-  }
-  return "movie";
-}
-
-function todayIsoDate() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function uniqueCredits(items = []) {
-  const seen = new Set();
-  return items.filter((item) => {
-    const key = String(item?.itemId || item?.id || "").trim();
-    if (!key || seen.has(key)) {
-      return false;
-    }
-    seen.add(key);
-    return true;
-  });
 }
 
 export const CastDetailScreen = {

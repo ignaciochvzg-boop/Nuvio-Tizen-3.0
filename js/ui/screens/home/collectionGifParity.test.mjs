@@ -10,6 +10,7 @@ let route = "home";
 let rescaleEnabled = false;
 let rescaleCalls = [];
 let releasedUrls = [];
+let knownUnrescalable = new Set();
 let settleRescale = null;
 
 const context = vm.createContext({
@@ -23,6 +24,7 @@ const context = vm.createContext({
   Router: { getCurrent: () => route },
   shouldRescaleHomeArtwork: () => rescaleEnabled,
   shouldQueueRescale,
+  isKnownUnrescalableHomeArtwork: (url) => knownUnrescalable.has(url),
   rescaleHomeArtwork: (url, options) => {
     rescaleCalls.push({ url, options });
     return new Promise((resolve) => {
@@ -36,14 +38,19 @@ const context = vm.createContext({
   internals: {}
 });
 
+class TestElement {}
+context.HTMLElement = TestElement;
+
 function resetRescale() {
   rescaleEnabled = false;
   rescaleCalls = [];
   releasedUrls = [];
   settleRescale = null;
+  knownUnrescalable.clear();
 }
 
 function focusCard(src, { width = 220, height = 338 } = {}) {
+  let rectCalls = 0;
   class Image {
     dataset = { src };
     attributes = new Map();
@@ -58,6 +65,7 @@ function focusCard(src, { width = 220, height = 338 } = {}) {
       this.attributes.delete(key);
     }
     getBoundingClientRect() {
+      rectCalls += 1;
       return { width, height };
     }
   }
@@ -72,7 +80,7 @@ function focusCard(src, { width = 220, height = 338 } = {}) {
       contains: (name) => classes.has(name)
     }
   };
-  return { image, classes, node };
+  return { image, classes, node, getRectCalls: () => rectCalls };
 }
 
 async function loadFrom(file, start, end) {
@@ -102,6 +110,23 @@ await loadFrom(
   "export function createPosterCardMarkup"
 );
 await loadFrom("./homeScreenMethods-11-enrich-current-hero-async.js", "const focusGifRequests");
+
+// The focus owner is the single place every focus transfer goes through, so it
+// has to drop the previous collection overlay.
+const focusStateSource = await readFile(
+  new URL("./homeScreenMethods-05-apply-hero-to-dom.js", import.meta.url),
+  "utf8"
+);
+const focusSetterStart = focusStateSource.indexOf("setCurrentFocusedNode(node = null) {");
+const focusSetterEnd = focusStateSource.indexOf("\n    },", focusSetterStart);
+assert.ok(focusSetterStart >= 0 && focusSetterEnd > focusSetterStart);
+vm.runInContext(
+  `function setCurrentFocusedNode(node = null) {${focusStateSource.slice(
+    focusSetterStart + "setCurrentFocusedNode(node = null) {".length,
+    focusSetterEnd
+  )}}`,
+  context
+);
 
 const gif = "https://example.invalid/focus.gif";
 const cover = "https://example.invalid/cover.jpg";
@@ -304,4 +329,110 @@ test("smart TV posters are handed to the lazy hydration pass instead of loading 
   );
   route = "home";
   isTvRuntime = false;
+});
+
+test("hydrating a collection overlay tears down any previously active overlay", () => {
+  resetRescale();
+  const firstCard = focusCard("https://example.invalid/one.gif");
+  const ImageCtor = context.HTMLImageElement;
+  const secondImage = new ImageCtor();
+  secondImage.dataset.src = "https://example.invalid/two.gif";
+  const secondClasses = new Set(["focused"]);
+  const secondNode = {
+    querySelector: () => secondImage,
+    classList: {
+      add: (name) => secondClasses.add(name),
+      remove: (name) => secondClasses.delete(name),
+      contains: (name) => secondClasses.has(name)
+    }
+  };
+  const methods = context.createHomeScreenMethods11();
+
+  methods.hydrateCollectionFocusGif(firstCard.node, true);
+  assert.equal(methods.activeCollectionFocusGifNode, firstCard.node);
+  assert.equal(firstCard.image.getAttribute("src"), "https://example.invalid/one.gif");
+  assert.ok(firstCard.classes.has("is-focus-gif-active"));
+
+  methods.hydrateCollectionFocusGif(secondNode, true);
+  assert.equal(firstCard.image.getAttribute("src"), undefined);
+  assert.ok(!firstCard.classes.has("is-focus-gif-active"));
+  assert.equal(methods.activeCollectionFocusGifNode, secondNode);
+  assert.equal(secondImage.getAttribute("src"), "https://example.invalid/two.gif");
+  assert.ok(secondClasses.has("is-focus-gif-active"));
+});
+
+test("hydrating an overlay that already carries src restores its active class and tracking", () => {
+  resetRescale();
+  const { image, classes, node } = focusCard("https://example.invalid/existing.gif");
+  image.setAttribute("src", "https://example.invalid/existing.gif");
+  const methods = context.createHomeScreenMethods11();
+
+  methods.hydrateCollectionFocusGif(node, true);
+  assert.ok(classes.has("is-focus-gif-active"));
+  assert.equal(methods.activeCollectionFocusGifNode, node);
+  assert.equal(rescaleCalls.length, 0);
+});
+
+test("hydrating a collection card without a focus gif overlay still tears down any previous overlay", () => {
+  resetRescale();
+  const firstCard = focusCard("https://example.invalid/one.gif");
+  const methods = context.createHomeScreenMethods11();
+
+  methods.hydrateCollectionFocusGif(firstCard.node, true);
+  assert.equal(methods.activeCollectionFocusGifNode, firstCard.node);
+  assert.equal(firstCard.image.getAttribute("src"), "https://example.invalid/one.gif");
+
+  const staticCollectionNode = {
+    querySelector: () => null
+  };
+  methods.hydrateCollectionFocusGif(staticCollectionNode, true);
+  assert.equal(firstCard.image.getAttribute("src"), undefined);
+  assert.ok(!firstCard.classes.has("is-focus-gif-active"));
+  assert.equal(methods.activeCollectionFocusGifNode, null);
+});
+
+test("any focus move away from the collection card tears its overlay down", () => {
+  resetRescale();
+  const firstCard = focusCard("https://example.invalid/one.gif");
+  Object.setPrototypeOf(firstCard.node, TestElement.prototype);
+  const methods = context.createHomeScreenMethods11();
+  methods.setCurrentFocusedNode = context.setCurrentFocusedNode;
+
+  methods.hydrateCollectionFocusGif(firstCard.node, true);
+  assert.equal(firstCard.image.getAttribute("src"), "https://example.invalid/one.gif");
+
+  // Focus lands on a regular card: the overlay of the previous card cannot
+  // stay painted just because a non-D-pad path moved the focus.
+  methods.setCurrentFocusedNode(new TestElement());
+  assert.equal(firstCard.image.getAttribute("src"), undefined);
+  assert.ok(!firstCard.classes.has("is-focus-gif-active"));
+  assert.equal(methods.activeCollectionFocusGifNode, null);
+
+  methods.hydrateCollectionFocusGif(firstCard.node, true);
+  assert.equal(firstCard.image.getAttribute("src"), "https://example.invalid/one.gif");
+
+  // Focus leaves the Home content entirely.
+  methods.setCurrentFocusedNode(null);
+  assert.equal(firstCard.image.getAttribute("src"), undefined);
+  assert.ok(!firstCard.classes.has("is-focus-gif-active"));
+  assert.equal(methods.activeCollectionFocusGifNode, null);
+});
+
+test("skips getBoundingClientRect for gif and known unrescalable webp overlays", () => {
+  resetRescale();
+  rescaleEnabled = true;
+  const { hydrateCollectionFocusGif } = context.createHomeScreenMethods11();
+
+  const gifCard = focusCard("https://example.invalid/focus.gif");
+  hydrateCollectionFocusGif(gifCard.node, true);
+  assert.equal(gifCard.getRectCalls(), 0);
+  assert.equal(gifCard.image.getAttribute("src"), "https://example.invalid/focus.gif");
+
+  const animatedWebp = "https://example.invalid/animated.webp";
+  knownUnrescalable.add(animatedWebp);
+  const webpCard = focusCard(animatedWebp);
+  hydrateCollectionFocusGif(webpCard.node, true);
+  assert.equal(webpCard.getRectCalls(), 0);
+  assert.equal(webpCard.image.getAttribute("src"), animatedWebp);
+  assert.equal(rescaleCalls.length, 0);
 });

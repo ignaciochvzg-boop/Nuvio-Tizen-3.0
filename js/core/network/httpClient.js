@@ -64,7 +64,7 @@ function recordBackendCooldown(response) {
   if (status !== 429 && !(status === 503 && retryAfter)) {
     return;
   }
-  const delayMs = retryAfterDelayMs(retryAfter) ?? 1000;
+  const delayMs = Math.min(BACKEND_RETRY_MAX_DELAY_MS, retryAfterDelayMs(retryAfter) ?? 1000);
   backendCooldownUntilMs = Math.max(backendCooldownUntilMs, Date.now() + delayMs);
 }
 
@@ -77,6 +77,10 @@ function createAbortError() {
 function waitWithAbort(delayMs, signal) {
   if (signal?.aborted) {
     return Promise.reject(createAbortError());
+  }
+  const normalizedDelayMs = Math.max(0, Number(delayMs) || 0);
+  if (normalizedDelayMs <= 0) {
+    return Promise.resolve();
   }
   return new Promise((resolve, reject) => {
     let timeoutId = 0;
@@ -95,17 +99,21 @@ function waitWithAbort(delayMs, signal) {
       cleanup();
       reject(createAbortError());
     };
-    timeoutId = setTimeout(onResolve, Math.max(0, Number(delayMs) || 0));
+    timeoutId = setTimeout(onResolve, normalizedDelayMs);
     signal?.addEventListener?.("abort", onAbort, { once: true });
   });
 }
 
 async function fetchWithBackendRetry(url, fetchInit, method) {
+  const supabaseRequest = isSupabaseBackendRequest(url);
   const safeRetry = isSafeBackendRetryRequest(url, method);
-  await waitWithAbort(Math.max(0, backendCooldownUntilMs - Date.now()), fetchInit.signal);
+  const initialCooldownMs = supabaseRequest ? Math.max(0, backendCooldownUntilMs - Date.now()) : 0;
+  await waitWithAbort(initialCooldownMs, fetchInit.signal);
   let response =
     (await fetchViaWebOsSupabaseProxy(url, fetchInit)) || (await fetch(url, fetchInit));
-  recordBackendCooldown(response);
+  if (supabaseRequest) {
+    recordBackendCooldown(response);
+  }
 
   if (safeRetry && [429, 503].includes(Number(response?.status || 0))) {
     const headerDelay = retryAfterDelayMs(response?.headers?.get?.("retry-after"));
@@ -117,9 +125,12 @@ async function fetchWithBackendRetry(url, fetchInit, method) {
     if (delayMs > 0) {
       await waitWithAbort(delayMs, fetchInit.signal);
     }
-    await waitWithAbort(Math.max(0, backendCooldownUntilMs - Date.now()), fetchInit.signal);
+    const retryCooldownMs = supabaseRequest ? Math.max(0, backendCooldownUntilMs - Date.now()) : 0;
+    await waitWithAbort(retryCooldownMs, fetchInit.signal);
     response = (await fetchViaWebOsSupabaseProxy(url, fetchInit)) || (await fetch(url, fetchInit));
-    recordBackendCooldown(response);
+    if (supabaseRequest) {
+      recordBackendCooldown(response);
+    }
   }
   return response;
 }
@@ -184,17 +195,28 @@ function combineAbortSignals(...signals) {
 export async function httpRequest(url, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const includeSessionAuth = options.includeSessionAuth !== false;
+  const requestSessionGeneration = includeSessionAuth ? AuthManager.sessionGeneration : null;
   let refreshFailedTransiently = false;
 
   const headers = toHeaderObject(options.headers);
 
   if (includeSessionAuth && SessionStore.refreshToken && AuthManager.isAccessTokenExpired()) {
     await AuthManager.refreshSessionIfNeeded();
+    if (
+      requestSessionGeneration !== null &&
+      AuthManager.sessionGeneration !== requestSessionGeneration
+    ) {
+      throw createAbortError();
+    }
     refreshFailedTransiently = AuthManager.wasLastSessionRefreshTransientFailure?.() === true;
   }
 
-  if (includeSessionAuth && SessionStore.accessToken && !hasHeader(headers, "Authorization")) {
-    headers["Authorization"] = `Bearer ${SessionStore.accessToken}`;
+  const sentAccessToken =
+    includeSessionAuth && SessionStore.accessToken && !hasHeader(headers, "Authorization")
+      ? SessionStore.accessToken
+      : null;
+  if (sentAccessToken) {
+    headers["Authorization"] = `Bearer ${sentAccessToken}`;
   }
 
   const body = options.body;
@@ -232,16 +254,42 @@ export async function httpRequest(url, options = {}) {
 
         let response = await fetchWithBackendRetry(url, fetchInit, method);
 
-        if (response.status === 401 && includeSessionAuth && SessionStore.refreshToken) {
-          const refreshed = await AuthManager.refreshSessionIfNeeded({ force: true });
-          refreshFailedTransiently = AuthManager.wasLastSessionRefreshTransientFailure?.() === true;
-          if (refreshed && SessionStore.accessToken) {
+        const sessionChanged = () =>
+          requestSessionGeneration !== null &&
+          AuthManager.sessionGeneration !== requestSessionGeneration;
+
+        let retrySentAccessToken = sentAccessToken;
+        if (
+          response.status === 401 &&
+          includeSessionAuth &&
+          !sessionChanged() &&
+          SessionStore.refreshToken
+        ) {
+          const alreadyRotated =
+            Boolean(sentAccessToken) &&
+            Boolean(SessionStore.accessToken) &&
+            SessionStore.accessToken !== sentAccessToken;
+          let refreshed = alreadyRotated;
+          if (alreadyRotated) {
+            refreshFailedTransiently = false;
+          } else {
+            refreshed = await AuthManager.refreshSessionIfNeeded({ force: true });
+            refreshFailedTransiently =
+              AuthManager.wasLastSessionRefreshTransientFailure?.() === true;
+          }
+          if (
+            refreshed &&
+            !sessionChanged() &&
+            SessionStore.accessToken &&
+            !refreshFailedTransiently
+          ) {
+            retrySentAccessToken = SessionStore.accessToken;
             const retryInit = {
               ...fetchInit,
               method,
               headers: {
                 ...headers,
-                Authorization: `Bearer ${SessionStore.accessToken}`
+                Authorization: `Bearer ${retrySentAccessToken}`
               }
             };
             response = await fetchWithBackendRetry(url, retryInit, method);
@@ -249,9 +297,16 @@ export async function httpRequest(url, options = {}) {
         }
 
         if (!response.ok) {
+          const text = await response.text().catch(() => "");
+          const rotatedDuringRetry =
+            Boolean(retrySentAccessToken) &&
+            Boolean(SessionStore.accessToken) &&
+            SessionStore.accessToken !== retrySentAccessToken;
           if (
             response.status === 401 &&
             includeSessionAuth &&
+            !sessionChanged() &&
+            !rotatedDuringRetry &&
             (SessionStore.accessToken || SessionStore.refreshToken) &&
             !refreshFailedTransiently &&
             // Fase 13: con la sesión caducada (SESSION_EXPIRED) el 401 no
@@ -259,12 +314,15 @@ export async function httpRequest(url, options = {}) {
             // contexto; el aviso con QR gestiona la reautenticación.
             AuthManager.getAuthState?.() !== AuthState.SESSION_EXPIRED
           ) {
-            // 401 automático: apaga la sesión pero conserva los datos locales
-            // (perfiles, progreso, claves); solo un cierre pedido por el
-            // usuario borra cuenta (Fase 11).
-            await AuthManager.signOut({ keepAccountData: true });
+            // 401 automático: cierra la sesión completa (upstream 1.5.2 —
+            // authSignOutDeadlockAndRefresh exige datos locales borrados tras
+            // un 401 persistente). Con la sesión caducada (SESSION_EXPIRED) el
+            // 401 no vuelve a cerrar: el teardown del refresh inválido ya está
+            // en vuelo. Nunca se hace await de signOut() dentro de una
+            // petición de sesión en vuelo: drenar pendingSessionRequests
+            // mientras se espera se auto-bloquearía (fix del upstream).
+            void AuthManager.signOut();
           }
-          const text = await response.text();
           const error = new Error(text);
           error.status = response.status;
           const retryAfter = response.headers?.get?.("retry-after");
@@ -324,4 +382,8 @@ export async function httpRequest(url, options = {}) {
   } finally {
     combinedSignals.cleanup();
   }
+}
+
+export function resetHttpClientBackendCooldownForTests() {
+  backendCooldownUntilMs = 0;
 }

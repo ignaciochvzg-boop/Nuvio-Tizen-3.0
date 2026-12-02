@@ -18,6 +18,12 @@ function createStorage() {
     clear() {
       map.clear();
     },
+    key(index) {
+      return [...map.keys()][index] ?? null;
+    },
+    get length() {
+      return map.size;
+    },
     keys() {
       return [...map.keys()];
     }
@@ -117,14 +123,16 @@ test("refresh con error de red: la sesión sigue autenticada", async () => {
   assert.equal(SessionStore.refreshToken, "refresh-1");
 });
 
-test("400 invalid_grant: SESSION_EXPIRED sin borrar datos locales", async () => {
+test("400 invalid_grant: signOut completo (comportamiento upstream 1.5.2)", async () => {
   const profilesSentinel = JSON.stringify([{ id: "p1", name: "Nico" }]);
   SessionStore.accessToken = makeJwt({ sub: "user-1", exp: Math.floor(Date.now() / 1000) + 3600 });
   SessionStore.refreshToken = "refresh-1";
-  // "profiles" está en la lista de accountLocalDataReset: si el cierre
-  // borrara datos, esta clave desaparecería.
   globalThis.localStorage.setItem("profiles", profilesSentinel);
   AuthManager.setState(AuthState.AUTHENTICATED);
+
+  const observedStates = [];
+  const unsubscribe = AuthManager.subscribe((state) => observedStates.push(state));
+
   fetchHandler = async () =>
     new Response(
       JSON.stringify({ error: "invalid_grant", error_description: "Refresh Token not found" }),
@@ -134,18 +142,38 @@ test("400 invalid_grant: SESSION_EXPIRED sin borrar datos locales", async () => 
       }
     );
 
-  const refreshed = await AuthManager.refreshSessionIfNeeded({ force: true });
+  try {
+    const refreshed = await AuthManager.refreshSessionIfNeeded({ force: true });
 
-  assert.equal(refreshed, false);
-  assert.equal(AuthManager.getAuthState(), AuthState.SESSION_EXPIRED, "estado SESSION_EXPIRED");
-  assert.equal(
-    globalThis.localStorage.getItem("profiles"),
-    profilesSentinel,
-    "los datos locales NO se borran"
-  );
-  assert.equal(SessionStore.refreshToken, "refresh-1", "los tokens se conservan");
-  assert.ok(SessionStore.accessToken, "el access token se conserva");
-  assert.equal(AuthManager.lastRefreshFailureKind, "invalid");
+    assert.equal(refreshed, false);
+    // SYNC 1.5.2 (REVISAR): el fork se quedaba en SESSION_EXPIRED conservando
+    // datos y tokens; el upstream exige signOut completo sin await (anti-
+    // deadlock). markSessionExpired() se sigue emitiendo antes del teardown.
+    if (AuthManager.teardownPromise) {
+      await AuthManager.teardownPromise.catch(() => {});
+    }
+    // subscribe() notifica el estado actual de inmediato (AUTHENTICATED).
+    assert.deepEqual(observedStates, [
+      AuthState.AUTHENTICATED,
+      AuthState.SESSION_EXPIRED,
+      AuthState.SIGNED_OUT
+    ]);
+    assert.equal(AuthManager.getAuthState(), AuthState.SIGNED_OUT);
+    assert.equal(
+      globalThis.localStorage.getItem("profiles"),
+      null,
+      "upstream 1.5.2 borra datos locales en invalid_grant"
+    );
+    assert.equal(SessionStore.refreshToken, null, "los tokens se limpian en el cierre");
+    assert.equal(SessionStore.accessToken, null);
+    assert.equal(
+      AuthManager.wasLastSessionRefreshTransientFailure(),
+      false,
+      "el cierre por refresh inválido no queda marcado como transitorio"
+    );
+  } finally {
+    unsubscribe();
+  }
 });
 
 test("sin access token + fallo transitorio: error reintentable y SIN signOut", async () => {

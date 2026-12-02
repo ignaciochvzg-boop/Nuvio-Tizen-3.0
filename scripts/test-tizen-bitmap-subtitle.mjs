@@ -45,7 +45,13 @@ const subtitleService = require("../services/tizen/runtime/tx3g-subtitle-service
 
 function invokeService(url) {
   return new Promise((resolve) => {
-    const request = { method: "GET", url };
+    // Sync 1.5.2: upstream 0208b1f8 makes handleRequest reject cualquier
+    // cliente que no venga de loopback (403), pero nunca actualizó este
+    // harness: la copia upstream de este test falla en upstream/main con los
+    // mismos 403 (verificado en un worktree de upstream/main). El socket
+    // falso representa una conexión loopback real; todas las aserciones de
+    // abajo quedan intactas. REVISAR en SYNC_RESOLUTION.md.
+    const request = { method: "GET", url, socket: { remoteAddress: "127.0.0.1" } };
     const response = {
       statusCode: 0,
       headers: null,

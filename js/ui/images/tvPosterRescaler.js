@@ -1,9 +1,9 @@
 import { getTvRuntimePerformanceProfile } from "../../platform/tvRuntimePerformance.js";
 import {
+  canUseModernTvArtworkBounding,
   getArtworkCacheLimit,
   getDeviceMemoryGb,
-  isLowMemoryDevice,
-  isModernTvProfile
+  isLowMemoryDevice
 } from "../../platform/tvPerformancePolicy.js";
 
 // Android decodes artwork at the size Compose is going to draw it: Coil is
@@ -165,6 +165,48 @@ export function jpegDimensions(bytes) {
 }
 
 /**
+ * Natural size of a still PNG from its IHDR chunk, or null for APNG (which
+ * carries acTL before IDAT so createImageBitmap would keep only one frame).
+ */
+export function pngStillDimensions(bytes) {
+  if (
+    !bytes ||
+    bytes.length < 24 ||
+    bytes[0] !== 0x89 ||
+    bytes[1] !== 0x50 ||
+    bytes[2] !== 0x4e ||
+    bytes[3] !== 0x47
+  ) {
+    return null;
+  }
+  let offset = 8;
+  while (offset + 8 <= bytes.length) {
+    const length =
+      ((bytes[offset] << 24) |
+        (bytes[offset + 1] << 16) |
+        (bytes[offset + 2] << 8) |
+        bytes[offset + 3]) >>>
+      0;
+    const type = String.fromCharCode(
+      bytes[offset + 4] || 0,
+      bytes[offset + 5] || 0,
+      bytes[offset + 6] || 0,
+      bytes[offset + 7] || 0
+    );
+    if (type === "acTL") {
+      return null;
+    }
+    if (type === "IDAT" || type === "IEND") {
+      break;
+    }
+    offset += 12 + length;
+  }
+  const width = ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0;
+  const height = ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0;
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+/**
  * The one dimension to clamp for createImageBitmap, or null when the source is
  * already small enough. Supplying only one side keeps the source aspect ratio,
  * which the crop below depends on.
@@ -179,19 +221,40 @@ export function artworkResizeTarget(width, height, maxDimension = 1280) {
   return null;
 }
 
-const WORKER_SOURCE = `
+/** Exported so the streaming early-abort can be exercised without a browser. */
+export const WORKER_SOURCE = `
 const sourceRect = ${computeSourceRect.toString()};
 const isJpeg = ${isJpegHeader.toString()};
 const webpInfo = ${webpArtworkInfo.toString()};
 const isTooLarge = ${isArtworkTooLarge.toString()};
 const jpegSize = ${jpegDimensions.toString()};
+const pngSize = ${pngStillDimensions.toString()};
 const resizeTarget = ${artworkResizeTarget.toString()};
 
+// Two slots per worker still overlap a fetch with the other job's decode, but
+// running both decodes at once doubles peak raster memory on a 2 GB panel and
+// makes the two jobs fight over the same cores. Only the decode/encode half is
+// serialized; the network stays concurrent.
+let decodeTail = Promise.resolve();
+const runExclusiveDecode = (task) => {
+  const next = decodeTail.then(task, task);
+  decodeTail = next.then(
+    () => {},
+    () => {}
+  );
+  return next;
+};
+
 self.onmessage = async (event) => {
-  const { id, url, width, height, fit } = event.data || {};
-  let full = null;
+  const { id, url, width, height, fit, kind, timeoutMs } = event.data || {};
+  const hasTimeout = Number(timeoutMs) > 0 && typeof AbortController === "function";
+  const controller = hasTimeout ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), Number(timeoutMs)) : 0;
   try {
-    const response = await fetch(url, { credentials: "omit" });
+    const fetchOptions = controller
+      ? { mode: "cors", credentials: "omit", signal: controller.signal }
+      : { credentials: "omit" };
+    const response = await fetch(url, fetchOptions);
     if (!response.ok) {
       throw new Error("http " + response.status);
     }
@@ -202,11 +265,118 @@ self.onmessage = async (event) => {
     // Read the bytes off the response rather than the blob: Blob.arrayBuffer
     // is newer than OffscreenCanvas, so some webOS builds have the canvas but
     // not the blob method.
-    const bytes = await response.arrayBuffer();
-    if (isTooLarge(bytes)) {
-      throw new Error("too large");
+    if (kind === "logo") {
+      const bytes = await response.arrayBuffer();
+      if (isTooLarge(bytes)) {
+        throw new Error("too large");
+      }
+      const view = new Uint8Array(bytes);
+      const png = pngSize(view);
+      const webp = png ? null : webpInfo(view);
+      if (webp && webp.animated) {
+        throw new Error("animated webp");
+      }
+      const dimensions =
+        png || (webp && webp.width > 0 && webp.height > 0 ? webp : null) || jpegSize(view);
+      if (!dimensions) {
+        throw new Error("unsupported logo");
+      }
+      if (dimensions.width <= width && dimensions.height <= height) {
+        throw new Error("logo already small");
+      }
+      const out = await runExclusiveDecode(async () => {
+        let decoded = null;
+        try {
+          decoded = await createImageBitmap(new Blob([bytes]), {
+            resizeWidth: Math.min(width, dimensions.width),
+            resizeQuality: "medium",
+            imageOrientation: "from-image"
+          });
+          // Enforce both width and height bounds while keeping transparent edges.
+          const scale = Math.min(width / decoded.width, height / decoded.height, 1);
+          const targetW = Math.max(1, Math.round(decoded.width * scale));
+          const targetH = Math.max(1, Math.round(decoded.height * scale));
+          const canvas = new OffscreenCanvas(targetW, targetH);
+          canvas
+            .getContext("2d", { alpha: true, willReadFrequently: true })
+            .drawImage(decoded, 0, 0, targetW, targetH);
+          return await canvas.convertToBlob({ type: "image/webp", quality: 0.92 });
+        } finally {
+          if (decoded) {
+            decoded.close();
+          }
+        }
+      });
+      self.postMessage({ id, ok: true, blob: out });
+      return;
     }
-    const view = new Uint8Array(bytes);
+    const concatChunks = (chunks, total) => {
+      if (chunks.length === 1) {
+        return chunks[0];
+      }
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (let i = 0; i < chunks.length; i += 1) {
+        out.set(chunks[i], offset);
+        offset += chunks[i].byteLength;
+      }
+      return out;
+    };
+    const readPosterBytes = async () => {
+      if (!response.body || typeof response.body.getReader !== "function") {
+        const bytes = await response.arrayBuffer();
+        if (isTooLarge(bytes)) {
+          throw new Error("too large");
+        }
+        return new Uint8Array(bytes);
+      }
+      // Abort multi-MB animated WebPs as soon as the 30-byte header arrives so
+      // workers do not buffer the whole animation only to reject it.
+      const reader = response.body.getReader();
+      const chunks = [];
+      let total = 0;
+      let sniffed = false;
+      const cancelAndThrow = async (message) => {
+        try {
+          await reader.cancel();
+        } catch (_) {}
+        throw new Error(message);
+      };
+      const checkLeadingHeader = async () => {
+        if (sniffed) {
+          return;
+        }
+        sniffed = true;
+        const head = chunks[0]?.byteLength >= 30 ? chunks[0] : concatChunks(chunks, total);
+        const jpeg = isJpeg(head);
+        const webp = jpeg ? null : webpInfo(head);
+        if (!jpeg && !webp) {
+          await cancelAndThrow("not jpeg");
+        }
+        if (webp && webp.animated) {
+          await cancelAndThrow("animated webp");
+        }
+      };
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (value && value.byteLength) {
+          total += value.byteLength;
+          if (total > 8388608) {
+            await cancelAndThrow("too large");
+          }
+          chunks.push(value);
+          if (!sniffed && total >= 30) {
+            await checkLeadingHeader();
+          }
+        }
+      }
+      await checkLeadingHeader();
+      return concatChunks(chunks, total);
+    };
+    const view = await readPosterBytes();
     const jpeg = isJpeg(view);
     const webp = jpeg ? null : webpInfo(view);
     if (!jpeg && !webp) {
@@ -218,32 +388,46 @@ self.onmessage = async (event) => {
       throw new Error("animated webp");
     }
     const dimensions = jpeg ? jpegSize(view) : webp;
-    const resize = dimensions ? resizeTarget(dimensions.width, dimensions.height, 1280) : null;
-    full = await createImageBitmap(
-      new Blob([bytes]),
-      resize ? { ...resize, resizeQuality: "low" } : undefined
-    );
-    if (full.width <= width && full.height <= height) {
-      // Already no larger than the card. Re-encoding would only lose quality.
+    if (dimensions && dimensions.width <= width && dimensions.height <= height) {
+      // Already no larger than the card. Skip decoding before touching a bitmap.
       throw new Error("already small");
     }
+    const resize = dimensions ? resizeTarget(dimensions.width, dimensions.height, 1280) : null;
     const alpha = Boolean(webp && webp.alpha);
-    const crop = sourceRect(full.width, full.height, width, height, fit);
-    const canvas = new OffscreenCanvas(width, height);
-    canvas.getContext("2d", { alpha }).drawImage(full, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, width, height);
-    const out = await canvas.convertToBlob(
-      alpha
-        ? { type: "image/webp", quality: 0.85 }
-        : { type: "image/jpeg", quality: 0.82 }
-    );
-    full.close();
-    full = null;
+    const out = await runExclusiveDecode(async () => {
+      let decoded = null;
+      try {
+        decoded = await createImageBitmap(
+          new Blob([view]),
+          resize ? { ...resize, resizeQuality: "low" } : undefined
+        );
+        if (decoded.width <= width && decoded.height <= height) {
+          // Already no larger than the card. Re-encoding would only lose quality.
+          throw new Error("already small");
+        }
+        const crop = sourceRect(decoded.width, decoded.height, width, height, fit);
+        const canvas = new OffscreenCanvas(width, height);
+        canvas
+          .getContext("2d", { alpha, willReadFrequently: true })
+          .drawImage(decoded, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, width, height);
+        return await canvas.convertToBlob(
+          alpha
+            ? { type: "image/webp", quality: 0.85 }
+            : { type: "image/jpeg", quality: 0.82 }
+        );
+      } finally {
+        if (decoded) {
+          decoded.close();
+        }
+      }
+    });
     self.postMessage({ id, ok: true, blob: out });
   } catch (error) {
-    if (full) {
-      full.close();
-    }
     self.postMessage({ id, ok: false, reason: String((error && error.message) || error) });
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
   }
 };
 `;
@@ -307,12 +491,10 @@ export function getHomeArtworkObjectFit(image) {
 }
 
 export function shouldRescaleHomeArtwork() {
-  // Constrained generations already bound Home artwork with the smaller cache
-  // and the aggressive release window. On them the worker round-trip (fetch,
-  // decode, re-encode, second decode in the renderer) costs more than the RAM
-  // it saves, and the poster only appears once the worker answers: a 2021 Tizen
-  // set loaded artwork instantly before this path existed.
-  return isSupported() && isModernTvProfile(getTvRuntimePerformanceProfile());
+  // Modern >= 2 GB TVs keep bounded artwork rescaling even when measured slow,
+  // avoiding a fallback to full-resolution decoded textures; low-RAM and legacy
+  // sets keep direct <img> loading with the smaller cache and release window.
+  return isSupported() && canUseModernTvArtworkBounding(getTvRuntimePerformanceProfile());
 }
 
 // A worker that hangs would hold its slot forever and every later poster
@@ -331,7 +513,9 @@ function createPool() {
     nextId: 1,
     cache: new Map(),
     failed: new Map(),
+    failedUrls: new Set(),
     inflight: new Map(),
+    logoInflight: new Map(),
     disposed: false,
     suspended: false,
     suspendRequested: false
@@ -434,13 +618,20 @@ function pump(state) {
     job.worker = worker;
     job.timer = setTimeout(() => retireWorker(state, worker, "timeout"), JOB_TIMEOUT_MS);
     state.jobs.set(job.id, job);
-    worker.postMessage({
+    const message = {
       id: job.id,
       url: job.url,
       width: job.width,
       height: job.height,
       fit: job.fit
-    });
+    };
+    if (job.kind === "logo") {
+      message.kind = "logo";
+      if (job.timeoutMs > 0) {
+        message.timeoutMs = job.timeoutMs;
+      }
+    }
+    worker.postMessage(message);
   }
   if (state.suspendRequested && !state.queue.length && !state.jobs.size) {
     suspendWorkers(state);
@@ -508,11 +699,14 @@ function resumeWorkers(state) {
 // Artwork 404s are deliberately left out: the native client excludes art from
 // its negative cache because a CDN 404 can be transient. Only answers that
 // depend on the bytes themselves are permanent for the session.
-const DETERMINISTIC_ARTWORK_FAILURE = /^(not jpeg|already small|too large|animated webp)$/;
+const DETERMINISTIC_ARTWORK_FAILURE =
+  /^(not jpeg|already small|too large|animated webp|unsupported logo|logo already small)$/;
+const URL_LEVEL_FAILURE = /^(not jpeg|too large|animated webp)$/;
 const ARTWORK_FAILURE_LIMIT = 512;
 
-function rememberArtworkFailure(state, key, reason) {
-  if (!DETERMINISTIC_ARTWORK_FAILURE.test(String(reason || ""))) {
+function rememberArtworkFailure(state, key, reason, url = "") {
+  const message = String(reason || "");
+  if (!DETERMINISTIC_ARTWORK_FAILURE.test(message)) {
     return;
   }
   if (state.failed.size >= ARTWORK_FAILURE_LIMIT) {
@@ -520,6 +714,13 @@ function rememberArtworkFailure(state, key, reason) {
     if (oldest !== undefined) state.failed.delete(oldest);
   }
   state.failed.set(key, true);
+  if (url && state.failedUrls && URL_LEVEL_FAILURE.test(message)) {
+    if (state.failedUrls.size >= ARTWORK_FAILURE_LIMIT) {
+      const oldestUrl = state.failedUrls.values().next().value;
+      if (oldestUrl !== undefined) state.failedUrls.delete(oldestUrl);
+    }
+    state.failedUrls.add(String(url));
+  }
 }
 
 function trimCache(state) {
@@ -580,7 +781,7 @@ function rescaleWithPool(state, url, { width, height, fit, priority = 2, isStale
   // These answers cannot change for the same url and target: an unsupported or
   // animated source stays that way, and a source already smaller than the box
   // stays smaller. Retrying them on every scroll only spends a worker fetch.
-  if (state.failed.has(key)) {
+  if (state.failed.has(key) || state.failedUrls?.has(url)) {
     return Promise.resolve(null);
   }
   const cached = state.cache.get(key);
@@ -626,8 +827,14 @@ function rescaleWithPool(state, url, { width, height, fit, priority = 2, isStale
       state.inflight.delete(key);
       if (!blob || state.disposed) {
         if (!blob && !state.disposed) {
-          rememberArtworkFailure(state, key, reason);
+          rememberArtworkFailure(state, key, reason, url);
         }
+        resolve(null);
+        return;
+      }
+      if (job.waiters === 1 && job.isStale?.()) {
+        // Drop completed worker output when its only requester has scrolled off-screen
+        // instead of creating and caching an unused object URL.
         resolve(null);
         return;
       }
@@ -675,6 +882,74 @@ export function rescaleHomeArtwork(url, options) {
   return rescaleWithPool(getPool(), url, options);
 }
 
+/**
+ * Downscale a hero logo off the main thread using the existing Home rescaler
+ * pool. Returns a transparent WebP Blob, or null to fall back to the original.
+ */
+export function rescaleHomeLogoBlob(url, { width, height, timeoutMs = 1500 } = {}) {
+  const normalized = String(url || "").trim();
+  if (
+    typeof globalThis.Worker !== "function" ||
+    !normalized ||
+    !(width > 0) ||
+    !(height > 0) ||
+    !/^https?:\/\//i.test(normalized) ||
+    /\.(?:svg|gif)(?:[?#]|$)/i.test(normalized)
+  ) {
+    return Promise.resolve(null);
+  }
+  const state = getPool();
+  if (!state) {
+    return Promise.resolve(null);
+  }
+  const key = `logo|${normalized}|${width}x${height}`;
+  if (state.failed.has(key)) {
+    return Promise.resolve(null);
+  }
+  const pendingJob = state.logoInflight.get(key);
+  if (pendingJob) {
+    return pendingJob.promise;
+  }
+  const job = {
+    id: state.nextId++,
+    url: normalized,
+    width,
+    height,
+    fit: "contain",
+    kind: "logo",
+    timeoutMs,
+    priority: 0,
+    isStale: null,
+    worker: null
+  };
+  job.promise = new Promise((resolve) => {
+    job.settle = (blob, reason) => {
+      if (job.done) {
+        return;
+      }
+      job.done = true;
+      state.logoInflight.delete(key);
+      if (!blob || state.disposed) {
+        if (!blob && !state.disposed) {
+          rememberArtworkFailure(state, key, reason);
+        }
+        resolve(null);
+        return;
+      }
+      resolve(blob);
+    };
+  });
+  state.logoInflight.set(key, job);
+  state.queue.push(job);
+  pump(state);
+  return job.promise;
+}
+
+/** Whether `url` already failed a Home worker check for URL-wide reasons. */
+export function isKnownUnrescalableHomeArtwork(url) {
+  return Boolean(url && pool && !pool.disposed && pool.failedUrls?.has(String(url)));
+}
+
 /** Same contract as rescaleHomeArtwork, with its own pool for non-Home screens. */
 export function rescaleArtwork(url, options) {
   if (!shouldQueueRescale(url, options)) return Promise.resolve(null);
@@ -717,6 +992,7 @@ function resetPool(state) {
   });
   state.queue.splice(0).forEach((job) => job.settle(null, "reset"));
   state.inflight.forEach((job) => job.settle(null, "reset"));
+  state.logoInflight?.forEach((job) => job.settle(null, "reset"));
   state.workers.forEach((worker) => {
     try {
       worker.terminate();
@@ -727,10 +1003,12 @@ function resetPool(state) {
   state.cache.clear();
   state.jobs.clear();
   state.inflight.clear();
+  state.logoInflight?.clear();
   state.workers.length = 0;
   state.idle.length = 0;
   state.queue.length = 0;
   state.failed?.clear?.();
+  state.failedUrls?.clear?.();
 }
 
 /**

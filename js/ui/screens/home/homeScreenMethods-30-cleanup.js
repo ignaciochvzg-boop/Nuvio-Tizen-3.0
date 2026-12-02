@@ -1,6 +1,6 @@
 import * as internals from "./homeScreenContext.js";
 import { resetHomeArtworkRescaler } from "../../images/tvPosterRescaler.js";
-import { resetHeroLogoRescaleCache } from "./homeScreenHelpers-02-extract-release-date-text.js";
+import { resetHeroArtworkWorker, resetHeroLogoRescaleCache } from "./homeScreenHelpers-02-extract-release-date-text.js";
 
 export function createHomeScreenMethods30() {
   const { ScreenUtils, Platform } = internals;
@@ -39,6 +39,9 @@ export function createHomeScreenMethods30() {
       this.cancelPendingContinueWatchingEnter();
       this.cancelPendingContinueWatchingHold();
       this.suppressHoldMenuEnterUntilKeyUp = false;
+      this.pointerHoldStartedAt = 0;
+      this.pointerHoldDownStamp = 0;
+      this.pointerHoldSwallowClick = false;
       this.destroyHomeHoldDialog();
       this.unlockHomeHoldFocus();
       this.continueWatchingMenu = null;
@@ -51,15 +54,38 @@ export function createHomeScreenMethods30() {
         clearTimeout(this.homeRouteReturnRefreshTimer);
         this.homeRouteReturnRefreshTimer = null;
       }
+      if (this.continueWatchingReleaseTimer) {
+        clearTimeout(this.continueWatchingReleaseTimer);
+        this.continueWatchingReleaseTimer = null;
+      }
       this._trackPaginationInFlight?.clear();
       this.cancelScheduledRender();
       this.cancelModernCameraFollow({ stopAnimations: true });
+      this.cancelAllScrollAnimations?.();
+      // Deferred focus-scroll frames would otherwise run after cleanup() and
+      // start a fresh scroll animation on the preserved (hidden) Home DOM.
+      if (this._mainVertRaf) {
+        cancelAnimationFrame(this._mainVertRaf);
+        this._mainVertRaf = null;
+      }
+      if (this._mainClassicVertRaf) {
+        cancelAnimationFrame(this._mainClassicVertRaf);
+        this._mainClassicVertRaf = null;
+      }
+      if (this._trackHorizRaf) {
+        cancelAnimationFrame(this._trackHorizRaf);
+        this._trackHorizRaf = null;
+      }
       this.endModernVerticalFastScroll({ land: false });
       this.stopHeroRotation();
+      // Leaving Home (another route, playback or sign-out) must not leave the
+      // hero decode worker parked next to the player's video buffer.
+      resetHeroArtworkWorker();
       if (this.heroDescriptionAutoScrollFrame) {
         cancelAnimationFrame(this.heroDescriptionAutoScrollFrame);
         this.heroDescriptionAutoScrollFrame = 0;
       }
+      this.clearHeroDescriptionAutoScrollTimer?.();
       this.heroDescriptionAutoScroller?.stop();
       this.heroDescriptionScrollHolding = false;
       this.cancelPendingHeroFocus();
@@ -87,6 +113,22 @@ export function createHomeScreenMethods30() {
         cancelAnimationFrame(this.homeTruncationFrame);
         this.homeTruncationFrame = null;
       }
+      if (this.homeHeroBoundsFrame) {
+        cancelAnimationFrame(this.homeHeroBoundsFrame);
+        this.homeHeroBoundsFrame = 0;
+      }
+      if (this.homeHeroBoundsSettleTimer) {
+        clearTimeout(this.homeHeroBoundsSettleTimer);
+        this.homeHeroBoundsSettleTimer = null;
+      }
+      if (this.collectionFocusGifTimer) {
+        clearTimeout(this.collectionFocusGifTimer);
+        this.collectionFocusGifTimer = null;
+      }
+      if (this.collectionFocusGifRaf) {
+        cancelAnimationFrame(this.collectionFocusGifRaf);
+        this.collectionFocusGifRaf = 0;
+      }
       if (this.homeLazyImageHydrationRaf) {
         cancelAnimationFrame(this.homeLazyImageHydrationRaf);
         this.homeLazyImageHydrationRaf = 0;
@@ -103,6 +145,10 @@ export function createHomeScreenMethods30() {
         clearTimeout(this.homeLazyImageNeighborTimer);
         this.homeLazyImageNeighborTimer = null;
       }
+      if (this.homeLazyImageQuietPrefetchTimer) {
+        clearTimeout(this.homeLazyImageQuietPrefetchTimer);
+        this.homeLazyImageQuietPrefetchTimer = null;
+      }
       if (this.homeLazyImageCommitRaf) {
         cancelAnimationFrame(this.homeLazyImageCommitRaf);
         this.homeLazyImageCommitRaf = 0;
@@ -112,9 +158,13 @@ export function createHomeScreenMethods30() {
       this.pendingHomeLazyImageAnchor = null;
       this.pendingHomeLazyImageFocusedRowOnly = false;
       this.pendingHomeLazyImageIncludeNeighborRows = false;
+      this.pendingHomeLazyImageSettleRefreshIndex = false;
+      this.pendingHomeLazyImageSettleViewportChanged = false;
       this.homeLazyImageHydrationNeedsFullScan = false;
       this.homeLazyImageHydrationNeedsIndexRefresh = false;
       this.homeLazyImageHydrationIndex = null;
+      this.homeLazyImageEntriesByRow = null;
+      this.homeLazyImageEntriesIndexRef = null;
       this.lastHomeLazyImageHydrationAnchorRow = null;
       this.lastDirectionalKeyAtByDirection = {};
       this.homeTruncationScope = null;
@@ -122,10 +172,15 @@ export function createHomeScreenMethods30() {
         this.boundHomeEventContainer.removeEventListener("focusin", this.boundHomeFocusInHandler);
         this.boundHomeEventContainer.removeEventListener("click", this.boundHomeClickHandler);
         this.boundHomeEventContainer.removeEventListener("mousedown", this.boundHomeMouseDownHandler);
+        this.boundHomeEventContainer.removeEventListener("mouseup", this.boundHomeMouseUpHandler);
+        this.boundHomeEventContainer.removeEventListener("mouseout", this.boundHomeMouseOutHandler);
+        this.boundHomeEventContainer.removeEventListener("mousemove", this.boundHomeMouseMoveHandler);
+        this.boundHomeEventContainer.removeEventListener("pointermove", this.boundHomeMouseMoveHandler);
         this.boundHomeEventContainer.removeEventListener("mouseover", this.boundHomeMouseOverHandler);
         this.boundHomeEventContainer.removeEventListener("wheel", this.boundHomeWheelHandler);
         this.boundHomeEventContainer = null;
       }
+      this.lastHomePointerMoveAt = 0;
       this.cachedModernPortraitPosterMetrics = null;
       this.cachedModernLandscapePosterMetrics = null;
       const preserveRenderedTvHome = Boolean(
@@ -164,6 +219,7 @@ export function createHomeScreenMethods30() {
         // Without a retained DOM the cards are about to be discarded: hand the
         // painted urls back, then drop the workers and every blob they produced.
         this.releaseAllHomeLazyImages();
+        this.hydratedHomeLazyRows = null;
         resetHomeArtworkRescaler();
         resetHeroLogoRescaleCache();
         this.homeDomPreserved = false;
@@ -191,9 +247,14 @@ export function createHomeScreenMethods30() {
       if (hadActiveState && this.container) {
         this.cleanup({ discardPreservedDom: true });
       } else {
+        if (this.continueWatchingReleaseTimer) {
+          clearTimeout(this.continueWatchingReleaseTimer);
+          this.continueWatchingReleaseTimer = null;
+        }
         this.homeLoadToken = (this.homeLoadToken || 0) + 1;
         this.releaseAllHomeLazyImages?.();
         resetHomeArtworkRescaler();
+        resetHeroLogoRescaleCache();
       }
       this.hasLoadedOnce = false;
       this.hasAppliedInitialContinueWatchingFocus = false;

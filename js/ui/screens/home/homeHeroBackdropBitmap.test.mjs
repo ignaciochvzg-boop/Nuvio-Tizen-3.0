@@ -5,7 +5,12 @@ import vm from "node:vm";
 
 // Drives the real hero backdrop swap against a minimal DOM: Tizen's bitmap
 // layer must keep the Android crossfade and fall back to the <img> layer.
-const source = (await readFile(new URL("./homeScreenHelpers-03-animate-hero-backdrop-swap.js", import.meta.url), "utf8"))
+const source = (
+  await readFile(
+    new URL("./homeScreenHelpers-03-animate-hero-backdrop-swap.js", import.meta.url),
+    "utf8"
+  )
+)
   .replace(/^import [\s\S]*?";$/gm, "")
   .replace(/^export /gm, "");
 
@@ -72,7 +77,9 @@ class FakeElement {
   querySelectorAll(selector) {
     const ghostsOnly = selector === `.${GHOST}`;
     return this.children.filter((node) =>
-      ghostsOnly ? node.classList.has(GHOST) : node.classList.has("home-hero-backdrop-canvas") && !node.classList.has(GHOST)
+      ghostsOnly
+        ? node.classList.has(GHOST)
+        : node.classList.has("home-hero-backdrop-canvas") && !node.classList.has(GHOST)
     );
   }
   querySelector(selector) {
@@ -92,7 +99,8 @@ function setup(results) {
     prepareHeroImageEnter: (node, enterClass) => {
       node.classList.remove("is-visible");
       node.classList.add(enterClass);
-    }
+    },
+    restoreHeroImageTransition: () => {}
   });
   vm.runInContext(source, context);
   const wrap = new FakeElement("div");
@@ -103,9 +111,9 @@ function setup(results) {
   return { swap: context.animateHeroBackdropSwap, wrap, image };
 }
 
-// Wait out the full rAF -> rAF -> setTimeout(0) reveal chain. A fixed 5 ms is
-// enough on Linux/macOS, but Windows quantizes timers to the ~15.6 ms system
-// tick, which fires this settle before finalize has run.
+// Wait out the full rAF -> rAF -> setTimeout(0) reveal chain. A fixed small delay
+// is enough on Linux/macOS, but Windows quantizes timers to the ~15.6 ms system
+// tick; 80 ms also covers a loaded test runner (upstream uses 20 ms).
 const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
 
 test("bitmap backdrops crossfade over the previous artwork and keep the <img> as anchor", async () => {

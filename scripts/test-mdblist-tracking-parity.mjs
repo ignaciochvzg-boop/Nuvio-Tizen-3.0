@@ -574,7 +574,6 @@ const frameScreen = {
   setLoadingLogoFillTarget() {},
   isStartupGateReleaseReady: () => false,
   clearPlaybackStallGuard() {},
-  // Upstream #1410 clears the next-episode dismissal on the first frame.
   resetNextEpisodeCardDismissal() {}
 };
 assert.equal(frameMethods.markPlaybackPresentedAfterAdvance.call(frameScreen, 0), false);

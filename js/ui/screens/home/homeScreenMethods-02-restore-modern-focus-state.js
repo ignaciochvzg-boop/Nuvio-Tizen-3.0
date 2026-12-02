@@ -12,6 +12,12 @@ function clearCameraScrollActive(container) {
   container?.classList?.remove?.("is-camera-scrolling");
 }
 
+function getContainerMaxScroll(container, axis) {
+  return axis === "y"
+    ? Math.max(0, Number(container.scrollHeight || 0) - Number(container.clientHeight || 0))
+    : Math.max(0, Number(container.scrollWidth || 0) - Number(container.clientWidth || 0));
+}
+
 export function createHomeScreenMethods02() {
   const { MODERN_HOME_CONSTANTS, findHomeFocusIdentityMatch, MODERN_CAMERA_PAN_EASING } = internals;
 
@@ -132,6 +138,33 @@ export function createHomeScreenMethods02() {
       this.scheduleFocusedPosterFlow(target);
       return true;
     },
+    trackScrollContainer(container) {
+      if (!container) {
+        return;
+      }
+      this.activeScrollAnimationContainers ||= new Set();
+      this.activeScrollAnimationContainers.add(container);
+    },
+    untrackScrollContainerIfIdle(container) {
+      if (!container || !this.activeScrollAnimationContainers) {
+        return;
+      }
+      const tweenState = this.scrollAnimations?.get?.(container);
+      const springState = this.springScrollAnimations?.get?.(container);
+      const hasTween = Boolean(tweenState?.x || tweenState?.y);
+      const hasSpring = Boolean(springState?.x?.raf || springState?.y?.raf);
+      if (!hasTween && !hasSpring) {
+        this.activeScrollAnimationContainers.delete(container);
+      }
+    },
+    cancelAllScrollAnimations() {
+      const containers = Array.from(this.activeScrollAnimationContainers || []);
+      containers.forEach((container) => {
+        this.cancelScrollAnimation(container, "x");
+        this.cancelScrollAnimation(container, "y");
+      });
+      this.activeScrollAnimationContainers?.clear?.();
+    },
     cancelScrollAnimation(container, axis = "x") {
       const map = this.scrollAnimations || (this.scrollAnimations = new WeakMap());
       const state = map.get(container);
@@ -151,6 +184,7 @@ export function createHomeScreenMethods02() {
       const stillAnimating = Boolean((state?.[otherKey] && state[otherKey] !== null) || springState?.[otherKey]?.raf);
       if (!stillAnimating) {
         clearCameraScrollActive(container);
+        this.activeScrollAnimationContainers?.delete?.(container);
       }
     },
     animateScroll(container, axis, targetValue, duration = 150, options = {}) {
@@ -162,10 +196,7 @@ export function createHomeScreenMethods02() {
         return;
       }
       const property = axis === "y" ? "scrollTop" : "scrollLeft";
-      const max =
-        axis === "y"
-          ? Math.max(0, container.scrollHeight - container.clientHeight)
-          : Math.max(0, container.scrollWidth - container.clientWidth);
+      const max = getContainerMaxScroll(container, axis);
       const nextValue = Math.max(0, Math.min(max, Math.round(targetValue)));
       const key = axis === "y" ? "y" : "x";
       if (this.shouldUseImmediateFocusScroll()) {
@@ -194,6 +225,7 @@ export function createHomeScreenMethods02() {
         springMap.set(container, springState);
       }
       if (prefersReducedMotion || effectiveDuration <= 0) {
+        this.cancelScrollAnimation(container, axis);
         container[property] = nextValue;
         return;
       }
@@ -207,28 +239,46 @@ export function createHomeScreenMethods02() {
       }
 
       const startTime = performance.now();
-      const generation = getRowScrollGeneration(container);
+      // Fase 15: los harness de vm eliminan los imports y no inyectan
+      // homeRowScrollMath; el guard solo corre si el binding existe (siempre
+      // en producción). typeof sobre un identificador no declarado no lanza.
+      const generation =
+        typeof getRowScrollGeneration === "function" ? getRowScrollGeneration(container) : null;
+      let lastWrittenPosition = Math.round(startValue);
       const tick = (now) => {
-        if (!isCurrentRowScrollGeneration(container, generation)) {
+        if (generation !== null && !isCurrentRowScrollGeneration(container, generation)) {
           // A settle re-anchored this container while our frame was queued: an
           // interrupted tween must never write its old destination back over the
           // value the newer settle applied (Fase 15).
           this.cancelScrollAnimation(container, axis);
           return;
         }
+        if (container.isConnected === false) {
+          existing[key] = null;
+          map.set(container, existing);
+          this.untrackScrollContainerIfIdle?.(container);
+          clearCameraScrollActive(container);
+          return;
+        }
         const progress = Math.min(1, (now - startTime) / effectiveDuration);
-        container[property] = Math.round(startValue + (nextValue - startValue) * easing(progress));
+        const nextRounded = Math.round(startValue + (nextValue - startValue) * easing(progress));
+        if (nextRounded !== lastWrittenPosition) {
+          container[property] = nextRounded;
+          lastWrittenPosition = nextRounded;
+        }
         if (progress < 1) {
           existing[key] = requestAnimationFrame(tick);
           map.set(container, existing);
         } else {
           existing[key] = null;
           map.set(container, existing);
+          this.untrackScrollContainerIfIdle?.(container);
           clearCameraScrollActive(container);
         }
       };
 
       markCameraScrollActive(container);
+      this.trackScrollContainer?.(container);
       existing[key] = requestAnimationFrame(tick);
       map.set(container, existing);
     },
@@ -237,10 +287,7 @@ export function createHomeScreenMethods02() {
         return;
       }
       const property = axis === "y" ? "scrollTop" : "scrollLeft";
-      const max =
-        axis === "y"
-          ? Math.max(0, container.scrollHeight - container.clientHeight)
-          : Math.max(0, container.scrollWidth - container.clientWidth);
+      const max = getContainerMaxScroll(container, axis);
       const nextValue = Math.max(0, Math.min(max, Math.round(targetValue)));
       const key = axis === "y" ? "y" : "x";
       if (this.shouldUseImmediateFocusScroll()) {
@@ -250,6 +297,7 @@ export function createHomeScreenMethods02() {
       }
       const prefersReducedMotion = globalThis?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
       if (prefersReducedMotion) {
+        this.cancelScrollAnimation(container, axis);
         container[property] = nextValue;
         return;
       }
@@ -262,63 +310,95 @@ export function createHomeScreenMethods02() {
         tweenMap.set(container, tweenState);
       }
 
+      const isTvRuntime = Boolean(getTvRuntimePerformanceProfile()?.isTvRuntime);
+      const useFastTvSpring = isTvRuntime && options?.stiffness == null;
       const springMap = this.springScrollAnimations || (this.springScrollAnimations = new WeakMap());
       const existing = springMap.get(container) || {};
       const active = existing[key];
       if (active) {
         active.target = nextValue;
-        active.stiffness = Number(options?.stiffness ?? active.stiffness ?? MODERN_HOME_CONSTANTS.springScrollStiffness);
-        active.dampingRatio = Number(options?.dampingRatio ?? active.dampingRatio ?? MODERN_HOME_CONSTANTS.springScrollDampingRatio);
-        active.precision = Number(options?.precision ?? active.precision ?? 0.5);
-        active.velocityEpsilon = Number(options?.velocityEpsilon ?? active.velocityEpsilon ?? 0.5);
+        active.stiffness = Number(
+          options?.stiffness ?? (useFastTvSpring ? 1100 : (active.stiffness ?? MODERN_HOME_CONSTANTS.springScrollStiffness))
+        );
+        active.dampingRatio = Number(
+          options?.dampingRatio ?? (useFastTvSpring ? 1.0 : (active.dampingRatio ?? MODERN_HOME_CONSTANTS.springScrollDampingRatio))
+        );
+        active.precision = Number(options?.precision ?? (useFastTvSpring ? 2 : (active.precision ?? 1)));
+        active.velocityEpsilon = Number(options?.velocityEpsilon ?? (useFastTvSpring ? 55 : (active.velocityEpsilon ?? 12)));
         active.damping = 2 * active.dampingRatio * Math.sqrt(active.stiffness);
+        if (Math.abs(nextValue - active.position) > 1) {
+          markCameraScrollActive(container);
+        }
         springMap.set(container, existing);
         return;
       }
 
-      const stiffness = Number(options?.stiffness ?? MODERN_HOME_CONSTANTS.springScrollStiffness);
-      const dampingRatio = Number(options?.dampingRatio ?? MODERN_HOME_CONSTANTS.springScrollDampingRatio);
+      const stiffness = Number(options?.stiffness ?? (useFastTvSpring ? 1100 : MODERN_HOME_CONSTANTS.springScrollStiffness));
+      const dampingRatio = Number(options?.dampingRatio ?? (useFastTvSpring ? 1.0 : MODERN_HOME_CONSTANTS.springScrollDampingRatio));
+      const initialPosition = Number(container[property] || 0);
 
       const state = {
         target: nextValue,
-        position: Number(container[property] || 0),
+        position: initialPosition,
+        lastWrittenPosition: Math.round(initialPosition),
         velocity: 0,
         raf: null,
         lastTime: performance.now(),
         stiffness,
         dampingRatio,
         damping: 2 * dampingRatio * Math.sqrt(stiffness),
-        precision: Number(options?.precision ?? 0.5),
-        velocityEpsilon: Number(options?.velocityEpsilon ?? 0.5)
+        precision: Number(options?.precision ?? (useFastTvSpring ? 2 : 1)),
+        velocityEpsilon: Number(options?.velocityEpsilon ?? (useFastTvSpring ? 55 : 12))
       };
 
-      const generation = getRowScrollGeneration(container);
+      const generation =
+        typeof getRowScrollGeneration === "function" ? getRowScrollGeneration(container) : null;
       const tick = (now) => {
-        if (!isCurrentRowScrollGeneration(container, generation)) {
+        if (generation !== null && !isCurrentRowScrollGeneration(container, generation)) {
           // Same contract as animateScroll: a settle applied while this frame
           // was queued wins, and the interrupted spring stops writing (Fase 15).
           this.cancelScrollAnimation(container, axis);
           return;
         }
-        const deltaSeconds = Math.min(0.034, Math.max(0.001, (now - state.lastTime) / 1000));
-        state.lastTime = now;
-        const displacement = state.position - Number(state.target || 0);
-        const acceleration = -state.stiffness * displacement - state.damping * state.velocity;
-        state.velocity += acceleration * deltaSeconds;
-        state.position += state.velocity * deltaSeconds;
-        container[property] = state.position;
-
-        // Reading scroll position after writing it can flush layout. It only
-        // affects settling once velocity is low enough; keep that check first.
-        if (
-          Math.abs(state.velocity) <= state.velocityEpsilon &&
-          Math.abs(Number(state.target || 0) - Number(container[property] || 0)) <= state.precision
-        ) {
-          container[property] = state.target;
+        if (container.isConnected === false) {
           existing[key] = null;
           springMap.set(container, existing);
+          this.untrackScrollContainerIfIdle?.(container);
           clearCameraScrollActive(container);
           return;
+        }
+        const deltaSeconds = Math.min(0.034, Math.max(0.001, (now - state.lastTime) / 1000));
+        state.lastTime = now;
+        const targetPos = Number(state.target || 0);
+        // Sub-step integration so high-stiffness TV springs stay critically
+        // damped with zero overshoot even on 34 ms frame drops.
+        const subSteps = Math.max(1, Math.ceil(deltaSeconds / 0.004));
+        const stepSeconds = deltaSeconds / subSteps;
+        for (let step = 0; step < subSteps; step += 1) {
+          const displacement = state.position - targetPos;
+          const acceleration = -state.stiffness * displacement - state.damping * state.velocity;
+          state.velocity += acceleration * stepSeconds;
+          state.position += state.velocity * stepSeconds;
+        }
+        const nextRounded = Math.round(state.position);
+
+        // Settle purely in JS math so we never read scrollTop/scrollHeight
+        // inside rAF after IntersectionObserver unparks an incoming row.
+        if (Math.abs(state.velocity) <= state.velocityEpsilon && Math.abs(targetPos - nextRounded) <= state.precision) {
+          if (state.lastWrittenPosition !== targetPos) {
+            container[property] = targetPos;
+            state.lastWrittenPosition = targetPos;
+          }
+          existing[key] = null;
+          springMap.set(container, existing);
+          this.untrackScrollContainerIfIdle?.(container);
+          clearCameraScrollActive(container);
+          return;
+        }
+
+        if (nextRounded !== state.lastWrittenPosition) {
+          container[property] = nextRounded;
+          state.lastWrittenPosition = nextRounded;
         }
 
         state.raf = requestAnimationFrame(tick);
@@ -326,7 +406,10 @@ export function createHomeScreenMethods02() {
         springMap.set(container, existing);
       };
 
-      markCameraScrollActive(container);
+      if (Math.abs(nextValue - initialPosition) > 1) {
+        markCameraScrollActive(container);
+      }
+      this.trackScrollContainer?.(container);
       state.raf = requestAnimationFrame(tick);
       existing[key] = state;
       springMap.set(container, existing);

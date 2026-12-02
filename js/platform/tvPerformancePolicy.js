@@ -14,10 +14,8 @@ export const HOME_TV_PERFORMANCE_POLICY = Object.freeze({
   modernTrailerMountGraceMs: 1000,
   // Addon and TMDB enrichment of a newly focused card costs about 100 ms of
   // main-thread work on a 2019 Tizen set. Constrained sets show the catalog
-  // data at once and enrich only the card the user rests on; 300 ms is long
-  // enough to skip the presses in between and short enough that the enriched
-  // logo/backdrop does not feel late.
-  constrainedHeroEnrichDwellMs: 300,
+  // data at once and enrich only the card the user rests on.
+  constrainedHeroEnrichDwellMs: 500,
   modernArtworkCacheEntries: 640,
   legacyArtworkCacheEntries: 320,
   lowMemoryArtworkCacheEntries: 200
@@ -27,6 +25,16 @@ export function isModernTvProfile(profile = null) {
   return Boolean(
     profile?.isTvRuntime && !profile.isPerformanceConstrained && !profile.isLegacyTvRuntime
   );
+}
+
+// Keep artwork bitmap bounding enabled on modern >= 2 GB TVs even when the
+// adaptive pace check demotes them to measured-slow: falling back to unbounded
+// 4K/full-res bitmaps multiplies decoded texture pressure and worsens stalls.
+export function canUseModernTvArtworkBounding(profile = null, deviceMemory = getDeviceMemoryGb()) {
+  if (!profile?.isTvRuntime || profile.isLegacyTvRuntime || isLowMemoryDevice(deviceMemory)) {
+    return false;
+  }
+  return Boolean(!profile.isPerformanceConstrained || profile.isMeasuredSlow);
 }
 
 // RAM decides before the generation does. A 2022+ set with 1 GB still cannot

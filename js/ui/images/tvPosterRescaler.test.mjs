@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 
 import {
+  WORKER_SOURCE,
   artworkResizeTarget,
   artworkWorkerCount,
   computeSourceRect,
@@ -9,6 +11,7 @@ import {
   isJpegHeader,
   isRescalableArtworkFit,
   jpegDimensions,
+  pngStillDimensions,
   rescaleArtwork,
   rescaleHomeArtwork,
   shouldQueueRescale,
@@ -291,6 +294,41 @@ test("a bounded source size is read from the JPEG header", () => {
   assert.equal(jpegDimensions(new Uint8Array([0x89, 0x50, 0x4e, 0x47])), null);
 });
 
+function pngWithDimensions(width, height, { apng = false } = {}) {
+  const chunk = (type, data) => {
+    const head = new Uint8Array(8);
+    new DataView(head.buffer).setUint32(0, data.length);
+    for (let index = 0; index < 4; index += 1) head[4 + index] = type.charCodeAt(index);
+    return [...head, ...data, 0, 0, 0, 0];
+  };
+  const ihdr = new Uint8Array(13);
+  const view = new DataView(ihdr.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  return new Uint8Array([
+    0x89,
+    0x50,
+    0x4e,
+    0x47,
+    0x0d,
+    0x0a,
+    0x1a,
+    0x0a,
+    ...chunk("IHDR", ihdr),
+    ...(apng ? chunk("acTL", new Uint8Array(8)) : []),
+    ...chunk("IDAT", new Uint8Array(4)),
+    ...chunk("IEND", [])
+  ]);
+}
+
+test("a bounded source size is read from the PNG header, animation refused", () => {
+  assert.deepEqual(pngStillDimensions(pngWithDimensions(1664, 437)), { width: 1664, height: 437 });
+  assert.equal(pngStillDimensions(pngWithDimensions(1664, 437, { apng: true })), null);
+  assert.equal(pngStillDimensions(null), null);
+  assert.equal(pngStillDimensions(new Uint8Array([0x89, 0x50, 0x4e, 0x47])), null);
+  assert.equal(pngStillDimensions(new Uint8Array(24)), null);
+});
+
 test("only an oversized JPEG asks for a clamped decode", () => {
   assert.deepEqual(artworkResizeTarget(1920, 1080), { width: 1280 });
   assert.deepEqual(artworkResizeTarget(1000, 1500), { height: 1280 });
@@ -363,4 +401,315 @@ test("rescaleHomeArtwork and rescaleArtwork resolve null without starting worker
       globalThis.Worker = originalWorker;
     }
   }
+});
+
+// The worker source is generated from the helpers above and normally only runs
+// inside a real Worker. Exercising it in a VM keeps the network early-abort
+// honest without spawning one.
+function createPosterWorker(response) {
+  const messages = [];
+  const context = vm.createContext({
+    self: { postMessage: (message) => messages.push(message) },
+    fetch: async () => response,
+    Blob: class Blob {
+      constructor(parts) {
+        this.parts = parts;
+      }
+    },
+    createImageBitmap: async () => ({ width: 100, height: 100, close() {} }),
+    OffscreenCanvas: class OffscreenCanvas {
+      getContext() {
+        return { drawImage() {} };
+      }
+      async convertToBlob() {
+        return { type: "image/jpeg" };
+      }
+    },
+    setTimeout,
+    clearTimeout
+  });
+  vm.runInContext(WORKER_SOURCE, context);
+  return { context, messages };
+}
+
+function streamResponse(chunks, tracker) {
+  let index = 0;
+  return {
+    ok: true,
+    headers: { get: () => null },
+    body: {
+      getReader: () => ({
+        read: async () => {
+          if (index >= chunks.length) return { done: true };
+          const value = chunks[index];
+          index += 1;
+          tracker.reads += 1;
+          return { done: false, value };
+        },
+        cancel: async () => {
+          tracker.cancelled = true;
+        }
+      })
+    },
+    arrayBuffer: async () => {
+      throw new Error("a streamed response must not be buffered");
+    }
+  };
+}
+
+async function runPosterJob(response) {
+  const { context, messages } = createPosterWorker(response);
+  await context.self.onmessage({
+    data: { id: 1, url: "https://cdn.example.com/art.webp", width: 220, height: 338, fit: "cover" }
+  });
+  assert.equal(messages.length, 1);
+  return messages[0];
+}
+
+test("the worker cancels an animated WebP once the 30-byte header arrives", async () => {
+  const bytes = new Uint8Array(40);
+  // RIFF, size, WEBP, then a VP8X chunk whose animation flag is set.
+  bytes.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x58]);
+  bytes[20] = 0x02;
+  const tail = new Uint8Array(4 * 1024 * 1024);
+  const tracker = { reads: 0, cancelled: false };
+  const message = await runPosterJob(
+    streamResponse([bytes.slice(0, 16), bytes.slice(16), tail], tracker)
+  );
+
+  assert.equal(message.reason, "animated webp");
+  assert.equal(tracker.reads, 2, "the multi-MB tail is never pulled");
+  assert.equal(tracker.cancelled, true);
+});
+
+test("the worker cancels a non-JPEG body after the leading header", async () => {
+  const tracker = { reads: 0, cancelled: false };
+  const message = await runPosterJob(
+    streamResponse([new Uint8Array(32), new Uint8Array(4 * 1024 * 1024)], tracker)
+  );
+
+  assert.equal(message.reason, "not jpeg");
+  assert.equal(tracker.reads, 1);
+  assert.equal(tracker.cancelled, true);
+});
+
+test("the worker stops a streamed body that grows past 8 MiB", async () => {
+  const first = new Uint8Array(5 * 1024 * 1024);
+  first.set([0xff, 0xd8, 0xff]);
+  const tracker = { reads: 0, cancelled: false };
+  const message = await runPosterJob(
+    streamResponse([first, new Uint8Array(4 * 1024 * 1024)], tracker)
+  );
+
+  assert.equal(message.reason, "too large");
+  assert.equal(tracker.cancelled, true);
+});
+
+test("the worker reads a JPEG body to the end without cancelling", async () => {
+  const jpeg = new Uint8Array(100);
+  jpeg.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x02]);
+  const tracker = { reads: 0, cancelled: false };
+  const message = await runPosterJob(streamResponse([jpeg], tracker));
+
+  assert.equal(message.reason, "already small");
+  assert.equal(tracker.reads, 1);
+  assert.equal(tracker.cancelled, false);
+});
+
+test("the worker keeps the arrayBuffer path when the body has no reader", async () => {
+  const jpeg = new Uint8Array(100);
+  jpeg.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x02]);
+  let buffered = false;
+  const message = await runPosterJob({
+    ok: true,
+    headers: { get: () => null },
+    body: null,
+    arrayBuffer: async () => {
+      buffered = true;
+      return jpeg.buffer;
+    }
+  });
+
+  assert.equal(message.reason, "already small");
+  assert.equal(buffered, true);
+});
+
+// Records the OffscreenCanvas options and how many image decodes overlap, so
+// the software-rasterization and per-worker serialization contracts stay put.
+function createInstrumentedWorker({
+  responseFor,
+  decodeSize = () => ({ width: 800, height: 1200 }),
+  encode = async () => ({ type: "image/jpeg" }),
+  fetchDelay = 0,
+  decodeDelay = 15
+}) {
+  const messages = [];
+  const contextCalls = [];
+  let activeDecodes = 0;
+  let maxActiveDecodes = 0;
+  let activeFetches = 0;
+  let maxActiveFetches = 0;
+  let closedBitmaps = 0;
+
+  const context = vm.createContext({
+    Blob,
+    setTimeout,
+    clearTimeout,
+    self: { postMessage: (message) => messages.push(message) },
+    fetch: async (url) => {
+      activeFetches += 1;
+      maxActiveFetches = Math.max(maxActiveFetches, activeFetches);
+      try {
+        if (fetchDelay) {
+          await new Promise((resolve) => setTimeout(resolve, fetchDelay));
+        }
+        return responseFor(url);
+      } finally {
+        activeFetches -= 1;
+      }
+    },
+    createImageBitmap: async (_blob, options) => {
+      activeDecodes += 1;
+      maxActiveDecodes = Math.max(maxActiveDecodes, activeDecodes);
+      try {
+        if (decodeDelay) {
+          await new Promise((resolve) => setTimeout(resolve, decodeDelay));
+        }
+        const size = decodeSize(options);
+        return {
+          width: size.width,
+          height: size.height,
+          close() {
+            closedBitmaps += 1;
+          }
+        };
+      } finally {
+        activeDecodes -= 1;
+      }
+    },
+    OffscreenCanvas: class OffscreenCanvas {
+      constructor(width, height) {
+        this.width = width;
+        this.height = height;
+      }
+      getContext(type, options) {
+        contextCalls.push({ type, options: { ...options } });
+        return { drawImage() {} };
+      }
+      convertToBlob(options) {
+        return encode(options);
+      }
+    }
+  });
+  vm.runInContext(WORKER_SOURCE, context);
+
+  return {
+    send: (data) => context.self.onmessage({ data }),
+    messages,
+    contextCalls,
+    maxActiveDecodes: () => maxActiveDecodes,
+    maxActiveFetches: () => maxActiveFetches,
+    closedBitmaps: () => closedBitmaps
+  };
+}
+
+function bytesResponse(bytes) {
+  return {
+    ok: true,
+    headers: { get: () => String(bytes.byteLength) },
+    body: null,
+    async arrayBuffer() {
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    }
+  };
+}
+
+test("poster and logo canvases request software rasterization", async () => {
+  const files = new Map([
+    ["https://cdn.example.com/poster.jpg", jpegWithDimensions(800, 1200)],
+    ["https://cdn.example.com/poster-alpha.webp", webpFile("VP8L", vp8lPayload(600, 900, true))],
+    ["https://cdn.example.com/logo.png", pngWithDimensions(1200, 400)]
+  ]);
+  const worker = createInstrumentedWorker({
+    responseFor: (url) => bytesResponse(files.get(url)),
+    decodeSize: (options) => ({ width: options?.resizeWidth || 800, height: 400 })
+  });
+
+  await worker.send({
+    id: 1,
+    url: "https://cdn.example.com/poster.jpg",
+    width: 220,
+    height: 338,
+    fit: "cover"
+  });
+  await worker.send({
+    id: 2,
+    url: "https://cdn.example.com/poster-alpha.webp",
+    width: 220,
+    height: 338,
+    fit: "cover"
+  });
+  await worker.send({
+    id: 3,
+    url: "https://cdn.example.com/logo.png",
+    width: 440,
+    height: 200,
+    fit: "contain",
+    kind: "logo"
+  });
+
+  assert.deepEqual(
+    worker.contextCalls.map((call) => call.options),
+    [
+      { alpha: false, willReadFrequently: true },
+      { alpha: true, willReadFrequently: true },
+      { alpha: true, willReadFrequently: true }
+    ]
+  );
+});
+
+test("the worker overlaps fetches but serializes decodes and closes every bitmap", async () => {
+  const worker = createInstrumentedWorker({
+    responseFor: () => bytesResponse(jpegWithDimensions(800, 1200)),
+    fetchDelay: 10
+  });
+
+  await Promise.all(
+    [11, 12, 13].map((id) =>
+      worker.send({
+        id,
+        url: `https://cdn.example.com/${id}.jpg`,
+        width: 220,
+        height: 338,
+        fit: "cover"
+      })
+    )
+  );
+
+  assert.equal(worker.maxActiveFetches(), 3, "fetches stay concurrent");
+  assert.equal(worker.maxActiveDecodes(), 1, "decodes run one at a time per worker");
+  assert.equal(worker.closedBitmaps(), 3, "every decoded bitmap is released");
+  assert.ok(worker.messages.every((message) => message.ok === true));
+});
+
+test("a failed encode still closes the decoded bitmap", async () => {
+  const worker = createInstrumentedWorker({
+    responseFor: () => bytesResponse(jpegWithDimensions(800, 1200)),
+    encode: async () => {
+      throw new Error("encode failed");
+    }
+  });
+
+  await worker.send({
+    id: 21,
+    url: "https://cdn.example.com/poster.jpg",
+    width: 220,
+    height: 338,
+    fit: "cover"
+  });
+
+  const [message] = worker.messages;
+  assert.equal(message.ok, false);
+  assert.equal(message.reason, "encode failed");
+  assert.equal(worker.closedBitmaps(), 1);
 });

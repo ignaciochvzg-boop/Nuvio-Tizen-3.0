@@ -225,6 +225,7 @@ function buildWebOsIndexHtml({ webOsScriptPath = "" } = {}) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <title>${appName}</title>
+  <script src="assets/runtime/webos-timezone-shim.js"></script>
   <script src="assets/runtime/legacy-features.js"></script>
   <link rel="stylesheet" href="css/${bundledCssFile}" />
 </head>
@@ -437,6 +438,12 @@ async function syncTizenEngineFsService(targetDir) {
       path.join(rootDir, "services", "tizen", "runtime"),
       path.join(targetDir, tizenEngineFsRuntimeDirRelativePath),
       { recursive: true }
+    ),
+    // The media and subtitle readers verify HTTPS against these roots on
+    // Node 4.4.3 (#1984), also when the plugin service is not synced.
+    cp(
+      path.join(rootDir, tizenPluginServiceCaRelativePath),
+      path.join(targetDir, tizenPluginServiceCaRelativePath)
     )
   ]);
 }

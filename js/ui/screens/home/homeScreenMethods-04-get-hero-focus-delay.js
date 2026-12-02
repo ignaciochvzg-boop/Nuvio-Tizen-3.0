@@ -119,12 +119,10 @@ export function createHomeScreenMethods04() {
   return {
     getHeroFocusDelay({ rapid = false } = {}) {
       if (this.isLegacyTvRuntime()) {
-        // On a legacy TV a single press must feel like the hero moves with
-        // the focus: commit the catalog preview in the same frame batch (the
-        // identity short-circuit skips redundant commits). Held-button
-        // scrolling keeps a short settle so intermediate posters are not all
-        // fetched over the network.
-        return rapid ? 150 : 0;
+        // Sync 1.5.2: upstream testa 260/150 aquí (homeModernHeroCameraSettle);
+        // el commit instantáneo del fork (0/150) se descartó para no
+        // desactivar la prueba upstream. REVISAR en SYNC_RESOLUTION.md.
+        return rapid ? 260 : 150;
       }
       return rapid ? MODERN_HOME_CONSTANTS.heroRapidSettleMs : MODERN_HOME_CONSTANTS.heroFocusDelayMs;
     },
@@ -446,7 +444,10 @@ export function createHomeScreenMethods04() {
         }
         this.lastHomeCatalogRefreshAtMs = Date.now();
         const refreshedRows = await this.fetchCatalogRows(descriptors, {
-          batchSize: this.getDeferredCatalogBatchSize()
+          batchSize: this.getDeferredCatalogBatchSize(),
+          // Android re-requests page one on every stale refresh; the response
+          // cache must not answer it with the page that is already on screen.
+          forceRefresh: true
         });
         if (
           token !== this.homeLoadToken ||

@@ -21,6 +21,7 @@ export function createPlayerScreenMethods73() {
       } catch (error) {
         console.warn("[party] leaving playback failed", error);
       }
+      this.closePartyModalDialog?.();
       this.unbindParty();
       this.partyPanelVisible = false;
       try {
@@ -221,6 +222,7 @@ export function createPlayerScreenMethods73() {
         // video still playing (seen on Samsung Tizen when the EngineFS release
         // throws during cleanup and aborts the route navigation).
         try {
+          PlayerController.clearHdrDimPaintPending?.();
           PlayerController.stop();
         } catch (_) {}
         // Clean player exit: drop the crash breadcrumb so only an abrupt
@@ -229,12 +231,30 @@ export function createPlayerScreenMethods73() {
         try {
           if (this.container) {
             this.container.style.display = "none";
+            this.container.style?.removeProperty?.("--player-controls-brightness");
             this.container.querySelector("#playerUiRoot")?.remove();
             this.container.querySelector("#episodeSidePanel")?.remove();
           }
         } catch (_) {}
         this.uiRefs = null;
         this.lastUiTickState = null;
+        this.hdrPlaybackSourceKey = "";
+        this.hdrPlaybackSourceUrl = "";
+        this.hdrPlaybackKey = "";
+        this.hdrPlaybackFirstCheckedAt = 0;
+        this.hdrPlaybackCheckedAt = 0;
+        this.currentPlaybackIsHdr = undefined;
+        this.hdrDimApplied = false;
+        this.hdrAwaitingStreamStart = false;
+        this.hdrAwaitingStreamStartToken = 0;
+        this.hdrPresentationSignature = "";
+        if (typeof this.clearPlayerBackNavigationGuard === "function") {
+          this.clearPlayerBackNavigationGuard();
+        } else {
+          this.playerBackNavigationInProgress = false;
+          this.playerFallbackNavigationInFlight = false;
+        }
+        this.playerHiddenExitPending = false;
       }
     }
   };
