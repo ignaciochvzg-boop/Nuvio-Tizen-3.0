@@ -118,9 +118,9 @@ export function createStartupSyncServiceMethods01() {
       }
       this.intervalId = setInterval(() => {
         // A periodic pull does network + storage bursts that can stall segment
-        // fetches on low-memory TVs; skip it while playback owns the route.
-        // The next tick re-attempts after the player exits.
-        if (Router.getCurrent?.() === "player") {
+        // fetches on low-memory TVs; skip it while playback owns the route or
+        // the app is hidden. The next tick re-attempts after either ends.
+        if (Router.getCurrent?.() === "player" || globalThis.document?.hidden) {
           return;
         }
         this.scheduleSurfacePull("periodic");

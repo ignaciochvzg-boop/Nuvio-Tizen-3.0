@@ -28,6 +28,7 @@ import { renderAppShell } from "./bootstrap/renderAppShell.js";
 import { renderAddonRemotePage } from "./bootstrap/renderAddonRemotePage.js";
 import { warmStreamingLibs } from "./runtime/loadStreamingLibs.js";
 import { runAfterFirstHomePaint } from "./runtime/startupScheduler.js";
+import { runAfterHomeStartupWindow } from "./ui/screens/home/homeCatalogResilience.js";
 import { Platform } from "./platform/index.js";
 import { TizenCapabilities } from "./platform/tizen/tizenCapabilities.js";
 import { PluginServiceClient } from "./platform/pluginServiceClient.js";
@@ -999,7 +1000,9 @@ async function bootstrapApp() {
   preloadMaterialIconFont();
   installWebOsImgurImageFallback();
   MediaServerSyncService.start();
-  AmbientMode.start();
+  // V4: on constrained profiles the Ambient Mode idle watcher waits for the
+  // first Home paint + the startup window; other profiles start it at once.
+  runAfterHomeStartupWindow(() => AmbientMode.start());
   FocusEngine.init();
   setupProviderCredentialForegroundLifecycle();
   setupTizenPlaybackLifecycle();

@@ -246,6 +246,9 @@ export function renderLegacyCatalogRowsMarkup(rows = [], options = {}) {
     gridMaxDisplayItems = HOME_GRID_SAFE_MAX_COLUMNS * HOME_GRID_DEFAULT_ROW_COUNT,
     watchedTitleIds = null,
     posterSettings = null,
+    // V4: startup-window ceiling for collection rows (Infinity = every
+    // item, exactly as before).
+    maxInitialItemsPerRow = Number.POSITIVE_INFINITY,
     // Row key to the markup now in the DOM: as in the Modern layout, rows left
     // unchanged by a refresh are sent as empty stand-ins and not parsed again.
     mountedRowMarkups = null
@@ -299,7 +302,13 @@ export function renderLegacyCatalogRowsMarkup(rows = [], options = {}) {
         ? Boolean(rowData?.result?.data?.hasMore) || items.length > maxItems
         : Boolean(rowData?.result?.data?.hasMore) || items.length >= 15);
     const gridLimit = Math.max(1, hasSeeAll ? maxItems - 1 : maxItems);
-    const visibleItems = isCollectionRow ? rowItems : layoutMode === "grid" ? rowItems.slice(0, gridLimit) : rowItems.slice(0, maxItems);
+    const visibleItems = isCollectionRow
+      ? maxInitialItemsPerRow === Number.POSITIVE_INFINITY
+        ? rowItems
+        : rowItems.slice(0, maxInitialItemsPerRow)
+      : layoutMode === "grid"
+        ? rowItems.slice(0, gridLimit)
+        : rowItems.slice(0, maxItems);
     const deferRowImages = shouldDeferHomeRowImages(rowIndex, rowKey, focusedRowKey);
     const cardsMarkup = visibleItems
       .map((item, itemIndex) =>

@@ -6,13 +6,26 @@ import {
   HOME_ROW_FETCH_BUDGET_MS,
   HOME_ROW_RETRY_INTERVAL_MS,
   HOME_SNAPSHOT_WRITE_DEBOUNCE_MS,
+  HOME_ROW_RENDER_DEFER_MIN_MS,
+  HOME_ROW_RENDER_MAX_ITEMS,
+  HOME_NAVIGATION_QUIET_MS,
+  HOME_STARTUP_WINDOW_FALLBACK_MS,
   createSnapshotWriteDebouncer,
   getHomeCatalogResilienceDeps,
+  getHomeRowRenderDeferRemainingMs,
   isHomeCatalogResilienceEnabled,
+  isHomeRowRenderDeferred,
   limitSnapshotRowsForRestore,
+  noteHomeStartupPaint,
+  runAfterHomeStartupWindow,
   selectHomeCatalogRetryRows,
-  scheduleHomeCatalogRowRetry
+  scheduleHomeCatalogRowRetry,
+  shouldPauseAmbientTick
 } from "./homeCatalogResilience.js";
+import {
+  markFirstHomePaint,
+  resetBootTimingsForTests
+} from "../../../core/diagnostics/bootTiming.js";
 
 const ON = { constrained: true, settings: { optimizationsEnabled: true } };
 const OFF_NO_OPTIMIZATIONS = { constrained: true, settings: { optimizationsEnabled: false } };
@@ -250,4 +263,163 @@ test("snapshot write debouncer coalesces writes into a single latest call", () =
   assert.equal(timers.count(), 0);
   debouncer.schedule();
   assert.equal(timers.count(), 0, "non-function writes are ignored");
+});
+
+test("V4 window values are the documented 3 s / 30 cards / 500 ms / 10 s", () => {
+  assert.equal(HOME_ROW_RENDER_DEFER_MIN_MS, 3000);
+  assert.equal(HOME_ROW_RENDER_MAX_ITEMS, 30);
+  assert.equal(HOME_NAVIGATION_QUIET_MS, 500);
+  assert.equal(HOME_STARTUP_WINDOW_FALLBACK_MS, 10000);
+});
+
+test("the startup window needs the gate, a first paint and a recent clock", () => {
+  const screen = { homeRenderedAt: 1000 };
+  assert.equal(isHomeRowRenderDeferred(screen, 1000 + 2999, ON), true);
+  assert.equal(isHomeRowRenderDeferred(screen, 1000 + 3000, ON), false, "the window closes at 3 s");
+  assert.equal(
+    isHomeRowRenderDeferred(screen, 1500, OFF_NOT_CONSTRAINED),
+    false,
+    "unconstrained profile: no window"
+  );
+  assert.equal(
+    isHomeRowRenderDeferred(screen, 1500, OFF_NO_OPTIMIZATIONS),
+    false,
+    "optimizations off: no window"
+  );
+  assert.equal(
+    isHomeRowRenderDeferred({}, 1500, ON),
+    false,
+    "before the first paint there is no window"
+  );
+});
+
+test("remaining ms count down inside the window and clamp to zero", () => {
+  assert.equal(getHomeRowRenderDeferRemainingMs({ homeRenderedAt: 1000 }, 1000), 3000);
+  assert.equal(getHomeRowRenderDeferRemainingMs({ homeRenderedAt: 1000 }, 2500), 1500);
+  assert.equal(getHomeRowRenderDeferRemainingMs({ homeRenderedAt: 1000 }, 5000), 0);
+  assert.equal(getHomeRowRenderDeferRemainingMs({}, 5000), 0);
+});
+
+test("noteHomeStartupPaint stamps once and schedules the idle restore only with the gate on", () => {
+  const scheduled = [];
+  const schedule = (fn, options) => scheduled.push({ fn, options });
+
+  const ungated = {};
+  assert.equal(noteHomeStartupPaint(ungated, { deps: OFF_NOT_CONSTRAINED, schedule }), true);
+  assert.equal(typeof ungated.homeRenderedAt, "number", "the stamp itself is always taken");
+  assert.equal(scheduled.length, 0, "gate off never schedules the restore");
+  const stamped = ungated.homeRenderedAt;
+  assert.equal(
+    noteHomeStartupPaint(ungated, { deps: ON, schedule }),
+    false,
+    "the stamp happens once per session"
+  );
+  assert.equal(ungated.homeRenderedAt, stamped);
+  assert.equal(scheduled.length, 0);
+
+  const gated = {};
+  let restored = 0;
+  assert.equal(
+    noteHomeStartupPaint(gated, { deps: ON, schedule, now: 500, restore: () => (restored += 1) }),
+    true
+  );
+  assert.equal(gated.homeRenderedAt, 500);
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].options.delayMs, 3000, "the restore waits out the window");
+  scheduled[0].fn();
+  assert.equal(restored, 1, "the scheduled work calls the restore render");
+});
+
+test("a throwing restore render is reported instead of escaping the idle callback", () => {
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args.join(" "));
+  try {
+    assert.doesNotThrow(() =>
+      noteHomeStartupPaint(
+        {},
+        {
+          deps: ON,
+          now: 1,
+          schedule: (fn) => fn(),
+          restore: () => {
+            throw new Error("restore boom");
+          }
+        }
+      )
+    );
+    assert.ok(warnings.some((line) => line.includes("restore boom")));
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test("runAfterHomeStartupWindow runs ungated startup work right away", () => {
+  let ran = 0;
+  runAfterHomeStartupWindow(() => (ran += 1), { deps: OFF_NOT_CONSTRAINED });
+  assert.equal(ran, 1);
+  runAfterHomeStartupWindow(() => (ran += 1), { deps: OFF_NO_OPTIMIZATIONS });
+  assert.equal(ran, 2);
+  runAfterHomeStartupWindow(null, { deps: ON });
+});
+
+test("gated startup work waits for the first Home paint and then runs past the idle delay", async () => {
+  resetBootTimingsForTests();
+  try {
+    let ran = 0;
+    runAfterHomeStartupWindow(() => (ran += 1), { deps: ON, delayMs: 0, fallbackMs: 60000 });
+    assert.equal(ran, 0, "nothing runs before the first Home paint");
+    markFirstHomePaint();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(ran, 1, "paint + delay releases the work exactly once");
+  } finally {
+    resetBootTimingsForTests();
+  }
+});
+
+test("without any Home paint the startup window still runs its work at the fallback", async () => {
+  resetBootTimingsForTests();
+  try {
+    let ran = 0;
+    runAfterHomeStartupWindow(() => (ran += 1), { deps: ON, delayMs: 0, fallbackMs: 25 });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(ran, 1);
+  } finally {
+    resetBootTimingsForTests();
+  }
+});
+
+test("shouldPauseAmbientTick pauses only with the gate on, while hidden or mid-navigation", () => {
+  assert.equal(
+    shouldPauseAmbientTick({ hidden: true, deps: OFF_NOT_CONSTRAINED }),
+    false,
+    "gate off keeps ticking"
+  );
+  assert.equal(shouldPauseAmbientTick({ hidden: true, deps: OFF_NO_OPTIMIZATIONS }), false);
+  assert.equal(
+    shouldPauseAmbientTick({ hidden: true, deps: ON }),
+    true,
+    "hidden app pauses the tick"
+  );
+  const screen = { lastHomeInputAt: 1000 };
+  assert.equal(
+    shouldPauseAmbientTick({ deps: ON, screen, now: 1400 }),
+    true,
+    "a fresh D-pad press is fast navigation"
+  );
+  assert.equal(
+    shouldPauseAmbientTick({ deps: ON, screen, now: 1500 }),
+    false,
+    "after the quiet window the tick resumes"
+  );
+  assert.equal(
+    shouldPauseAmbientTick({ deps: ON, screen: {}, now: 2000 }),
+    false,
+    "no recent input means no pause"
+  );
+  assert.equal(
+    shouldPauseAmbientTick({ deps: ON, now: 2000 }),
+    false,
+    "off Home there is no navigation state"
+  );
 });

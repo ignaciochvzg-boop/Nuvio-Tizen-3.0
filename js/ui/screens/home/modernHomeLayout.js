@@ -55,6 +55,9 @@ export function renderModernHomeLayout({
   blurContinueWatchingNextUp = false,
   continueWatchingCardStyle = "card",
   rowItemLimit = 15,
+  // V4: startup-window ceiling for collection rows (Infinity = every item,
+  // exactly as before).
+  maxInitialItemsPerRow = Number.POSITIVE_INFINITY,
   showHeroSection = false,
   showPosterLabels = true,
   showCatalogTypeSuffix = true,
@@ -123,7 +126,9 @@ export function renderModernHomeLayout({
         ? Math.max(0, Number(focusedItemIndex)) + 1
         : 0;
     const visibleItems = isCollectionRow
-      ? rowItems
+      ? maxInitialItemsPerRow === Number.POSITIVE_INFINITY
+        ? rowItems
+        : rowItems.slice(0, Math.max(maxInitialItemsPerRow, focusedItemLimit))
       : rowItems.slice(0, Math.max(maxItems, focusedItemLimit));
     const rowTitle = isCollectionRow
       ? String(rowData.collectionTitle || rowData.collection?.title || "Collection")

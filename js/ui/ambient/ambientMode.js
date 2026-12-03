@@ -6,6 +6,7 @@ import { Platform } from "../../platform/index.js";
 import { AmbientModeStore } from "../../data/local/ambientModeStore.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
 import { Router } from "../navigation/routerState.js";
+import { shouldPauseAmbientTick } from "../screens/home/homeCatalogResilience.js";
 import { loadAmbientSlides } from "./ambientCatalogs.js";
 
 export const AMBIENT_MOTIONS = [
@@ -165,7 +166,12 @@ export const AmbientMode = {
         // due, which is the exit black screen reported on Tizen 6 (#1375).
         this.exiting = true;
       });
-    this.interval = setInterval(() => this.tick(), 1000);
+    // V4: the idle watcher sleeps while the app is hidden and while a D-pad
+    // burst from fast Home navigation is still inside the quiet window.
+    this.interval = setInterval(() => {
+      if (!shouldPauseAmbientTick({ hidden: document.hidden, screen: Router.getCurrentScreen?.() }))
+        this.tick();
+    }, 1000);
     this.tick();
   },
   key(event, up) {

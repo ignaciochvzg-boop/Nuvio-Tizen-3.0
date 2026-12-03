@@ -3,6 +3,7 @@ import * as internals from "./homeScreenContext.js";
 import { hasMountedHomeDom, updateHomeDom } from "./homeDomUpdate.js";
 import { supportsHomeGridRowWindow } from "./homeRowWindow.js";
 import { hasMarkedFirstHomePaint, markFirstHomePaint } from "../../../core/diagnostics/bootTiming.js";
+import { HOME_ROW_RENDER_MAX_ITEMS, isHomeRowRenderDeferred, noteHomeStartupPaint } from "./homeCatalogResilience.js";
 
 export function createHomeScreenMethods23() {
   const {
@@ -42,6 +43,15 @@ export function createHomeScreenMethods23() {
   return {
     render() {
       const renderStart = HOME_PERF_DEBUG ? homePerfNow() : 0;
+      // V4: the startup window opens with this first Home paint; the idle
+      // re-render scheduled here lifts the 30-card ceiling once it elapses.
+      noteHomeStartupPaint(this, {
+        restore: () => {
+          if (internals.Router?.getCurrent?.() === "home") {
+            this.requestBackgroundRender();
+          }
+        }
+      });
       this.cancelScheduledRender();
       const liveFocusedNode = this.getCurrentFocusedNode();
       if (this.hasUserInteractedSinceHomePaint) {
@@ -118,10 +128,20 @@ export function createHomeScreenMethods23() {
       const focusState =
         pendingPosterFocusState ||
         (!this.homeHoldFocusLocked && retainedFocusState && retainedFocusState.focusKind === "item" ? retainedFocusState : null);
+      // V4: within the startup window the first Home paint mounts at most
+      // HOME_ROW_RENDER_MAX_ITEMS cards per row (catalog rows were already
+      // at or under it; collections and these Continue Watching sections
+      // were not). The idle re-render after the window restores the rest.
+      const startupRenderCapped = isHomeRowRenderDeferred(this);
+      const maxInitialItemsPerRow = startupRenderCapped ? HOME_ROW_RENDER_MAX_ITEMS : undefined;
       const continueWatchingEnabled = this.layoutPrefs?.continueWatchingEnabled !== false;
       const continueWatchingRows = continueWatchingEnabled
         ? partitionContinueWatchingRows(this.continueWatchingDisplay || [], this.layoutPrefs?.continueWatchingSortMode)
         : { main: [], upcoming: [] };
+      if (startupRenderCapped) {
+        continueWatchingRows.main = continueWatchingRows.main.slice(0, HOME_ROW_RENDER_MAX_ITEMS);
+        continueWatchingRows.upcoming = continueWatchingRows.upcoming.slice(0, HOME_ROW_RENDER_MAX_ITEMS);
+      }
       this.continueWatchingRenderedItems = [...continueWatchingRows.main, ...continueWatchingRows.upcoming];
       const splitUpcomingEnabled = String(this.layoutPrefs?.continueWatchingSortMode || "") === "split_upcoming";
       const continueWatchingFocusIndex =
@@ -190,6 +210,7 @@ export function createHomeScreenMethods23() {
           blurContinueWatchingNextUp: resolveContinueWatchingBlurNextUp(this.layoutPrefs),
           continueWatchingCardStyle: this.layoutPrefs?.continueWatchingCardStyle || "card",
           rowItemLimit,
+          maxInitialItemsPerRow,
           showHeroSection,
           showPosterLabels,
           showCatalogTypeSuffix,
@@ -246,6 +267,7 @@ export function createHomeScreenMethods23() {
           expandFocusedPoster: false,
           rowItemLimit: classicCatalogRowItemLimit,
           gridMaxDisplayItems,
+          maxInitialItemsPerRow,
           watchedTitleIds: this.watchedTitleIds,
           mountedRowMarkups: canUpdateInPlace ? this.renderedRowMarkups : null
         });
