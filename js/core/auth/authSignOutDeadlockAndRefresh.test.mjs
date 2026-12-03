@@ -123,7 +123,7 @@ afterEach(async () => {
   globalThis.__NUVIO_ENV__ = originalEnv;
 });
 
-test("SupabaseApi 401 with invalid_grant completes signOut without self-deadlocking on pending requests or teardown handlers", async () => {
+test("SupabaseApi 401 with invalid_grant lands in SESSION_EXPIRED keeping local data, without self-deadlocking on pending requests", async () => {
   localStorage.setItem("traktCachedStats:user-a", JSON.stringify({ cachedAt: 1000 }));
   localStorage.setItem("mdbListAccounts", JSON.stringify({ 1: { generation: "old" } }));
   localStorage.setItem("profiles", JSON.stringify([{ id: "1", name: "User" }]));
@@ -152,6 +152,8 @@ test("SupabaseApi 401 with invalid_grant completes signOut without self-deadlock
 
   try {
     inFlightSync = SupabaseApi.rpc("sync_pull_profiles", {});
+    // El sin-deadlock sigue verificado: la promesa debe rechazar en 1 s aunque
+    // la petición siga "en vuelo" cuando llega el invalid_grant.
     await withTimeout(
       assert.rejects(inFlightSync, (error) => error?.status === 401),
       1000,
@@ -159,20 +161,39 @@ test("SupabaseApi 401 with invalid_grant completes signOut without self-deadlock
     );
 
     if (AuthManager.teardownPromise) {
-      await withTimeout(AuthManager.teardownPromise, 1000, "signOut teardown completion");
+      await withTimeout(AuthManager.teardownPromise, 1000, "teardown completion");
     }
 
-    assert.equal(AuthManager.getAuthState(), AuthState.SIGNED_OUT);
-    assert.ok(observedStates.includes(AuthState.SIGNED_OUT));
-    assert.equal(SessionStore.accessToken, null);
-    assert.equal(SessionStore.refreshToken, null);
-    assert.equal(localStorage.getItem("traktCachedStats:user-a"), null);
-    assert.equal(localStorage.getItem("mdbListAccounts"), null);
-    assert.equal(localStorage.getItem("profiles"), null);
+    // R7a: divergencia deliberada del fork: no se pierden datos al caducar la
+    // sesión. invalid_grant deja la sesión en SESSION_EXPIRED (aviso QR,
+    // identidad para reautenticación) en vez de cerrarla; el cierre completo
+    // con borrado solo ocurre en un signOut pedido por el usuario.
+    assert.equal(AuthManager.getAuthState(), AuthState.SESSION_EXPIRED);
+    assert.ok(observedStates.includes(AuthState.SESSION_EXPIRED));
+    assert.equal(
+      observedStates.includes(AuthState.SIGNED_OUT),
+      false,
+      "R7a: invalid_grant no emite SIGNED_OUT"
+    );
+    assert.ok(SessionStore.accessToken, "R7a: los tokens se conservan");
+    assert.equal(SessionStore.refreshToken, "refresh-token-1");
+    assert.equal(
+      localStorage.getItem("traktCachedStats:user-a"),
+      JSON.stringify({ cachedAt: 1000 }),
+      "R7a: los datos locales se conservan"
+    );
+    assert.equal(
+      localStorage.getItem("mdbListAccounts"),
+      JSON.stringify({ 1: { generation: "old" } })
+    );
+    assert.equal(
+      localStorage.getItem("profiles"),
+      JSON.stringify([{ id: "1", name: "User" }])
+    );
     assert.equal(
       AuthManager.getSessionSignal()?.aborted,
       false,
-      "Fresh AbortController must be restored after signOut completes"
+      "Session signal must stay live while the session is merely expired"
     );
   } finally {
     unregister();
@@ -180,7 +201,7 @@ test("SupabaseApi 401 with invalid_grant completes signOut without self-deadlock
   }
 });
 
-test("SupabaseApi persistent 401 after refresh succeeds completes signOut without deadlocking", async () => {
+test("SupabaseApi persistent 401 after refresh succeeds lands in SESSION_EXPIRED keeping data, without deadlocking", async () => {
   const refreshedJwt = createJwt(7200);
   localStorage.setItem("traktCachedStats:user-a", JSON.stringify({ cachedAt: 1000 }));
   localStorage.setItem("mdbListAccounts", JSON.stringify({ 1: { generation: "old" } }));
@@ -203,14 +224,25 @@ test("SupabaseApi persistent 401 after refresh succeeds completes signOut withou
   );
 
   if (AuthManager.teardownPromise) {
-    await withTimeout(AuthManager.teardownPromise, 1000, "direct httpClient signOut teardown");
+    await withTimeout(AuthManager.teardownPromise, 1000, "teardown completion");
   }
 
-  assert.equal(AuthManager.getAuthState(), AuthState.SIGNED_OUT);
-  assert.equal(SessionStore.accessToken, null);
-  assert.equal(SessionStore.refreshToken, null);
-  assert.equal(localStorage.getItem("traktCachedStats:user-a"), null);
-  assert.equal(localStorage.getItem("mdbListAccounts"), null);
+  // R7a: divergencia deliberada del fork: no se pierden datos al caducar la
+  // sesión. El 401 persistente marca SESSION_EXPIRED en vez de cerrar la
+  // sesión (el sin-deadlock lo prueba el withTimeout de arriba); un cierre
+  // pedido por el usuario sigue borrando los datos.
+  assert.equal(AuthManager.getAuthState(), AuthState.SESSION_EXPIRED);
+  assert.ok(SessionStore.accessToken, "R7a: los tokens se conservan");
+  assert.equal(SessionStore.refreshToken, "refresh-token-2");
+  assert.equal(
+    localStorage.getItem("traktCachedStats:user-a"),
+    JSON.stringify({ cachedAt: 1000 }),
+    "R7a: los datos locales se conservan"
+  );
+  assert.equal(
+    localStorage.getItem("mdbListAccounts"),
+    JSON.stringify({ 1: { generation: "old" } })
+  );
   assert.equal(AuthManager.getSessionSignal()?.aborted, false);
 });
 
@@ -346,16 +378,19 @@ test("getEffectiveUserId does not retry or sign out on transient refresh failure
     pendingOwnerCall = AuthManager.getEffectiveUserId();
     await withTimeout(assert.rejects(pendingOwnerCall), 1000, "getEffectiveUserId rejection");
     if (AuthManager.teardownPromise) {
-      await withTimeout(AuthManager.teardownPromise, 1000, "getEffectiveUserId signOut teardown");
+      await withTimeout(AuthManager.teardownPromise, 1000, "teardown completion");
     }
-    assert.equal(AuthManager.getAuthState(), AuthState.SIGNED_OUT);
-    assert.equal(SessionStore.accessToken, null);
+    // R7a: divergencia deliberada del fork: no se pierden datos al caducar la
+    // sesión. invalid_grant deja SESSION_EXPIRED conservando el token.
+    assert.equal(AuthManager.getAuthState(), AuthState.SESSION_EXPIRED);
+    assert.ok(SessionStore.accessToken, "R7a: el access token se conserva");
+    assert.equal(SessionStore.refreshToken, "refresh-token-1");
   } finally {
     unregister();
   }
 });
 
-test("SIGNED_OUT subscribers immediately see a live (non-aborted) session signal so QR login can start without AbortError", async () => {
+test("SESSION_EXPIRED subscribers immediately see a live (non-aborted) session signal, and an explicit signOut still delivers a fresh one", async () => {
   globalThis.fetch = async (url) => {
     if (String(url).includes("/auth/v1/token?grant_type=refresh_token")) {
       return makeResponse(400, {
@@ -366,8 +401,12 @@ test("SIGNED_OUT subscribers immediately see a live (non-aborted) session signal
     return makeResponse(401, { message: "JWT expired" });
   };
 
+  let signalAbortedAtExpired = null;
   let signalAbortedAtSignedOut = null;
   const unsubscribe = AuthManager.subscribe((state) => {
+    if (state === AuthState.SESSION_EXPIRED) {
+      signalAbortedAtExpired = AuthManager.getSessionSignal()?.aborted ?? null;
+    }
     if (state === AuthState.SIGNED_OUT) {
       signalAbortedAtSignedOut = AuthManager.getSessionSignal()?.aborted ?? null;
     }
@@ -379,13 +418,25 @@ test("SIGNED_OUT subscribers immediately see a live (non-aborted) session signal
       (error) => error?.status === 401
     );
     if (AuthManager.teardownPromise) {
-      await withTimeout(AuthManager.teardownPromise, 1000, "teardown after SIGNED_OUT");
+      await withTimeout(AuthManager.teardownPromise, 1000, "teardown after SESSION_EXPIRED");
     }
+    // R7a: divergencia deliberada del fork: no se pierden datos al caducar la
+    // sesión. invalid_grant ya no llega a SIGNED_OUT: queda SESSION_EXPIRED
+    // con el signal vivo para que la reautenticación arranque sin AbortError.
+    assert.equal(signalAbortedAtExpired, false, "Signal must stay live in SESSION_EXPIRED");
+    assert.equal(AuthManager.getAuthState(), AuthState.SESSION_EXPIRED);
+    assert.ok(SessionStore.accessToken, "R7a: los tokens se conservan");
+
+    // Un cierre de sesión pedido por el usuario sigue borrando los datos y el
+    // subscriber de SIGNED_OUT sigue viendo el AbortController fresco.
+    await withTimeout(AuthManager.signOut(), 1000, "explicit signOut");
     assert.equal(
       signalAbortedAtSignedOut,
       false,
       "Session AbortController must already be fresh when SIGNED_OUT fires"
     );
+    assert.equal(AuthManager.getAuthState(), AuthState.SIGNED_OUT);
+    assert.equal(SessionStore.accessToken, null, "un cierre explícito sí borra los tokens");
   } finally {
     unsubscribe();
   }
@@ -490,15 +541,17 @@ test("proactive expired-token refresh failure aborts immediately without sending
     (error) => error?.name === "AbortError"
   );
   if (AuthManager.teardownPromise) {
-    await withTimeout(AuthManager.teardownPromise, 1000, "proactive refresh signOut teardown");
+    await withTimeout(AuthManager.teardownPromise, 1000, "teardown completion");
   }
 
   assert.equal(
     resourceFetchCalls,
     0,
-    "Must not issue a doomed unauthenticated fetch after proactive refresh triggered signOut"
+    "Must not issue a doomed unauthenticated fetch after the proactive refresh failed"
   );
-  assert.equal(AuthManager.getAuthState(), AuthState.SIGNED_OUT);
+  // R7a: divergencia deliberada del fork: no se pierden datos al caducar la
+  // sesión. El refresh proactivo inválido deja SESSION_EXPIRED, no SIGNED_OUT.
+  assert.equal(AuthManager.getAuthState(), AuthState.SESSION_EXPIRED);
 });
 
 test("prepareForServerSwitch queued behind an in-flight signOut still clears and verifies lingering account-local data", async () => {

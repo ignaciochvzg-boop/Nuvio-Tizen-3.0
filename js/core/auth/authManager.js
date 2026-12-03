@@ -710,22 +710,14 @@ class AuthManagerClass {
             return false;
           }
           if (isInvalidRefreshResponse(res.status, responseBody)) {
-            // Fase 13 (fork): se registra el fallo como inválido y se emite
-            // SESSION_EXPIRED (aviso QR, identidad para reautenticación);
-            // inmediatamente después, el teardown fire-and-forget del
-            // upstream 1.5.2 cierra la sesión completa sin await (anti-
-            // deadlock dentro de peticiones en vuelo).
+            // R7a: invalid_grant NO borra datos. La sesión pasa a
+            // SESSION_EXPIRED (aviso QR no bloqueante, identidad conservada
+            // para la reautenticación) sin cambiar de pantalla; el cierre
+            // completo con borrado solo ocurre en un signOut pedido por el
+            // usuario. divergencia deliberada del fork: no se pierden datos
+            // al caducar la sesión.
             this.lastRefreshFailureKind = "invalid";
-            // Fase 13 (fork): marcar SESSION_EXPIRED emite el aviso no
-            // bloqueante con QR y conserva la identidad para la reautenticación.
             this.markSessionExpired();
-            // Fire-and-forget teardown: callers inside tracked session requests
-            // (SupabaseApi -> httpRequest) await refreshSessionIfNeeded(), so
-            // awaiting signOut() here would self-deadlock on waitForPendingSessionRequests().
-            // Comportamiento upstream 1.5.2: invalid_grant cierra la sesión
-            // completa (borra datos locales). REVISAR: el fork conservaba los
-            // datos en SESSION_EXPIRED — ver SYNC_RESOLUTION.md.
-            void this.signOut();
             return false;
           }
 
@@ -1202,16 +1194,18 @@ class AuthManagerClass {
         SessionStore.accessToken !== retrySentAccessToken;
       if (
         res.status === 401 &&
-        // Upstream 1.5.2: guardas de carrera (generación, token rotado,
-        // fallo transitorio) + fire-and-forget. Nunca await: un teardown
-        // drenando peticiones en vuelo se auto-bloquearía.
+        // Guardas de carrera (generación, token rotado, fallo transitorio).
+        // R7a: divergencia deliberada del fork: no se pierden datos al caducar
+        // la sesión. El 401 persistente marca SESSION_EXPIRED en vez de
+        // cerrar la sesión; markSessionExpired() es síncrono y no drena
+        // peticiones en vuelo, así que tampoco hay deadlock (nunca await).
         generation === this.sessionGeneration &&
         !rotatedDuringRetry &&
         !refreshFailedTransiently &&
         !this.wasLastSessionRefreshTransientFailure() &&
         this.state !== AuthState.SIGNED_OUT
       ) {
-        void this.signOut();
+        this.markSessionExpired();
       }
       throw new Error(errorText);
     }

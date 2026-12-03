@@ -123,7 +123,7 @@ test("refresh con error de red: la sesión sigue autenticada", async () => {
   assert.equal(SessionStore.refreshToken, "refresh-1");
 });
 
-test("400 invalid_grant: signOut completo (comportamiento upstream 1.5.2)", async () => {
+test("400 invalid_grant: SESSION_EXPIRED sin borrado (R7a, divergencia deliberada del fork)", async () => {
   const profilesSentinel = JSON.stringify([{ id: "p1", name: "Nico" }]);
   SessionStore.accessToken = makeJwt({ sub: "user-1", exp: Math.floor(Date.now() / 1000) + 3600 });
   SessionStore.refreshToken = "refresh-1";
@@ -146,30 +146,32 @@ test("400 invalid_grant: signOut completo (comportamiento upstream 1.5.2)", asyn
     const refreshed = await AuthManager.refreshSessionIfNeeded({ force: true });
 
     assert.equal(refreshed, false);
-    // SYNC 1.5.2 (REVISAR): el fork se quedaba en SESSION_EXPIRED conservando
-    // datos y tokens; el upstream exige signOut completo sin await (anti-
-    // deadlock). markSessionExpired() se sigue emitiendo antes del teardown.
+    // R7a: divergencia deliberada del fork: no se pierden datos al caducar la
+    // sesión. invalid_grant ya no hace signOut: la sesión pasa a
+    // SESSION_EXPIRED (aviso QR, identidad para reautenticación) conservando
+    // datos y tokens; un cierre pedido por el usuario sí borra todo.
     if (AuthManager.teardownPromise) {
       await AuthManager.teardownPromise.catch(() => {});
     }
     // subscribe() notifica el estado actual de inmediato (AUTHENTICATED).
-    assert.deepEqual(observedStates, [
-      AuthState.AUTHENTICATED,
-      AuthState.SESSION_EXPIRED,
-      AuthState.SIGNED_OUT
-    ]);
-    assert.equal(AuthManager.getAuthState(), AuthState.SIGNED_OUT);
+    assert.deepEqual(observedStates, [AuthState.AUTHENTICATED, AuthState.SESSION_EXPIRED]);
+    assert.equal(AuthManager.getAuthState(), AuthState.SESSION_EXPIRED);
     assert.equal(
       globalThis.localStorage.getItem("profiles"),
-      null,
-      "upstream 1.5.2 borra datos locales en invalid_grant"
+      profilesSentinel,
+      "R7a: los datos locales se conservan en invalid_grant"
     );
-    assert.equal(SessionStore.refreshToken, null, "los tokens se limpian en el cierre");
-    assert.equal(SessionStore.accessToken, null);
+    assert.equal(SessionStore.refreshToken, "refresh-1", "R7a: el refresh token se conserva");
+    assert.ok(SessionStore.accessToken, "R7a: el access token se conserva");
+    assert.equal(
+      AuthManager.teardownPromise,
+      null,
+      "R7a: invalid_grant no dispara teardown de cierre"
+    );
     assert.equal(
       AuthManager.wasLastSessionRefreshTransientFailure(),
       false,
-      "el cierre por refresh inválido no queda marcado como transitorio"
+      "el fallo por refresh inválido no queda marcado como transitorio"
     );
   } finally {
     unsubscribe();

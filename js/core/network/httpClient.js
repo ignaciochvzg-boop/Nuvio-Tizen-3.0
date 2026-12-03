@@ -208,6 +208,13 @@ export async function httpRequest(url, options = {}) {
     ) {
       throw createAbortError();
     }
+    // R7a: un refresh proactivo con invalid_grant dejó la sesión en
+    // SESSION_EXPIRED. Antes lo provocaba el aborto del teardown de signOut;
+    // ahora se aborta de forma explícita para no enviar una petición doomed
+    // con el token viejo (el mismo contrato que cubre este bloque).
+    if (AuthManager.getAuthState?.() === AuthState.SESSION_EXPIRED) {
+      throw createAbortError();
+    }
     refreshFailedTransiently = AuthManager.wasLastSessionRefreshTransientFailure?.() === true;
   }
 
@@ -310,18 +317,18 @@ export async function httpRequest(url, options = {}) {
             (SessionStore.accessToken || SessionStore.refreshToken) &&
             !refreshFailedTransiently &&
             // Fase 13: con la sesión caducada (SESSION_EXPIRED) el 401 no
-            // cierra la sesión: no se cambia de pantalla ni se pierde el
+            // se vuelve a procesar: no se cambia de pantalla ni se pierde el
             // contexto; el aviso con QR gestiona la reautenticación.
             AuthManager.getAuthState?.() !== AuthState.SESSION_EXPIRED
           ) {
-            // 401 automático: cierra la sesión completa (upstream 1.5.2 —
-            // authSignOutDeadlockAndRefresh exige datos locales borrados tras
-            // un 401 persistente). Con la sesión caducada (SESSION_EXPIRED) el
-            // 401 no vuelve a cerrar: el teardown del refresh inválido ya está
-            // en vuelo. Nunca se hace await de signOut() dentro de una
-            // petición de sesión en vuelo: drenar pendingSessionRequests
-            // mientras se espera se auto-bloquearía (fix del upstream).
-            void AuthManager.signOut();
+            // 401 persistente → SESSION_EXPIRED sin cerrar la sesión.
+            // divergencia deliberada del fork: no se pierden datos al caducar
+            // la sesión. markSessionExpired() es síncrono y no drena nada, así
+            // que tampoco hay el deadlock de petición-en-vuelo que el upstream
+            // arregló con el teardown fire-and-forget: el aviso QR gestiona la
+            // reautenticación y un cierre pedido por el usuario sigue borrando
+            // los datos.
+            AuthManager.markSessionExpired();
           }
           const error = new Error(text);
           error.status = response.status;

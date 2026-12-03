@@ -121,7 +121,7 @@ test("no-op refreshSessionIfNeeded check preserves transient failure flag so con
   assert.equal(refreshCalls, 2);
 });
 
-test("subsequent forced refresh clears transient state on 200 and still signs out on invalid_grant", async () => {
+test("subsequent forced refresh clears transient state on 200 and marks SESSION_EXPIRED on invalid_grant (R7a)", async () => {
   const updatedJwt = createJwt(7200);
   let signOutCalls = 0;
   AuthManager.signOut = async () => {
@@ -165,5 +165,9 @@ test("subsequent forced refresh clears transient state on 200 and still signs ou
   const afterInvalid = await AuthManager.refreshSessionIfNeeded({ force: true });
   assert.equal(afterInvalid, false);
   assert.equal(AuthManager.wasLastSessionRefreshTransientFailure(), false);
-  assert.equal(signOutCalls, 1, "invalid_grant must still sign out");
+  // R7a: divergencia deliberada del fork: no se pierden datos al caducar la
+  // sesión. invalid_grant ya no llama a signOut: solo marca SESSION_EXPIRED.
+  assert.equal(signOutCalls, 0, "R7a: invalid_grant ya no cierra la sesión");
+  assert.equal(AuthManager.getAuthState(), AuthState.SESSION_EXPIRED);
+  assert.ok(SessionStore.accessToken, "R7a: los tokens se conservan");
 });
