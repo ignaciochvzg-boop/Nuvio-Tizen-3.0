@@ -136,12 +136,18 @@ function cloneJson(value) {
   }
 }
 
-function compactRow(row = {}) {
+function compactRow(row = {}, maxItemsPerRow = MAX_ITEMS_PER_ROW) {
   const result = row?.result;
   if (!result || result.status !== "success" || !Array.isArray(result?.data?.items)) {
     return null;
   }
-  const items = cloneJson(result.data.items.slice(0, MAX_ITEMS_PER_ROW));
+  // V3: callers can ask for a smaller slice (the Home snapshot budget keeps
+  // the first ~12 items per row) but never more than the legacy bound.
+  const itemLimit = Math.min(
+    MAX_ITEMS_PER_ROW,
+    Math.max(1, Number(maxItemsPerRow) || MAX_ITEMS_PER_ROW)
+  );
+  const items = cloneJson(result.data.items.slice(0, itemLimit));
   if (!Array.isArray(items) || !items.length) return null;
   // Keep the whole catalog descriptor (type, skip settings...): a row painted
   // from disk must render exactly like the network row that replaces it.
@@ -160,11 +166,11 @@ function compactRow(row = {}) {
 }
 
 /** Bound what is written to disk; Home still owns the full in-memory rows. */
-export function compactHomeCatalogRows(rows = []) {
+export function compactHomeCatalogRows(rows = [], { maxItemsPerRow } = {}) {
   return (Array.isArray(rows) ? rows : [])
     .filter((row) => row?.rowKind !== "collection")
     .slice(0, MAX_ROWS)
-    .map(compactRow)
+    .map((row) => compactRow(row, maxItemsPerRow))
     .filter(Boolean);
 }
 
@@ -220,9 +226,9 @@ export const HomeCatalogSnapshotStore = {
     return cloneJson(record.rows) || [];
   },
 
-  async write({ profileId = null, key = null, rows = [] } = {}) {
+  async write({ profileId = null, key = null, rows = [], maxItemsPerRow = undefined } = {}) {
     const normalizedKey = key || buildHomeCatalogSnapshotKey({ profileId });
-    const compactRows = compactHomeCatalogRows(rows);
+    const compactRows = compactHomeCatalogRows(rows, { maxItemsPerRow });
     if (!compactRows.length) return false;
     const record = {
       key: normalizedKey,

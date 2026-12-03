@@ -1,4 +1,5 @@
 import * as internals from "./homeScreenContext.js";
+import { HOME_ROW_FETCH_BUDGET_MS, getHomeCatalogResilienceDeps, isHomeCatalogResilienceEnabled } from "./homeCatalogResilience.js";
 
 export function createHomeScreenMethods22() {
   const {
@@ -139,17 +140,25 @@ export function createHomeScreenMethods22() {
         .map(applyCustomTitle);
       return [...pinnedTopRows, ...orderedRows];
     },
-    retryPendingCatalogRows() {
+    retryPendingCatalogRows(options = {}) {
       if (this.catalogRetryInFlight) {
-        return;
+        return 0;
       }
-      const pendingRows = (this.rows || []).filter((row) => row?.result?.status === "loading");
+      const includeErrors = Boolean(options?.includeErrors);
+      const pendingRows = (this.rows || []).filter(
+        (row) => row?.result?.status === "loading" || (includeErrors && row?.result?.status === "error")
+      );
       if (!pendingRows.length) {
-        return;
+        return 0;
       }
       const token = this.homeLoadToken;
       this.catalogRetryInFlight = true;
       const retryBatchSize = Math.max(1, Number(this.getDeferredCatalogBatchSize() || pendingRows.length || 1));
+      // V3: with the budget on each attempt gives the addon 5 s instead of
+      // the full upstream retry timeout, so dead rows resolve faster.
+      const retryTimeoutMs = isHomeCatalogResilienceEnabled(getHomeCatalogResilienceDeps(this))
+        ? HOME_ROW_FETCH_BUDGET_MS
+        : HOME_ROW_RETRY_TIMEOUT_MS;
       (async () => {
         for (let index = 0; index < pendingRows.length; index += retryBatchSize) {
           const batch = pendingRows.slice(index, index + retryBatchSize);
@@ -168,7 +177,7 @@ export function createHomeScreenMethods22() {
                     skipStep: row.skipStep,
                     supportsSkip: row.supportsSkip !== false
                   }),
-                  HOME_ROW_RETRY_TIMEOUT_MS,
+                  retryTimeoutMs,
                   { status: "error", message: "timeout" }
                 )
               );
@@ -205,6 +214,7 @@ export function createHomeScreenMethods22() {
           this.catalogRetryInFlight = false;
         }
       });
+      return pendingRows.length;
     }
   };
 }

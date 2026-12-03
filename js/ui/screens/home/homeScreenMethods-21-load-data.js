@@ -1,6 +1,14 @@
 import * as internals from "./homeScreenContext.js";
 import { startHomeContinueWatchingLoad } from "./homeContinueWatchingLoad.js";
 import { HomeCatalogSnapshotStore, buildHomeCatalogSnapshotKey } from "../../../data/local/homeCatalogSnapshotStore.js";
+import {
+  HOME_SNAPSHOT_MAX_ITEMS_PER_ROW,
+  createSnapshotWriteDebouncer,
+  getHomeCatalogResilienceDeps,
+  isHomeCatalogResilienceEnabled,
+  limitSnapshotRowsForRestore,
+  scheduleHomeCatalogRowRetry
+} from "./homeCatalogResilience.js";
 
 const SNAPSHOT_READ_TIMEOUT_MS = 500;
 const SNAPSHOT_WRITE_INTERVAL_MS = 60 * 1000;
@@ -30,7 +38,24 @@ function persistHomeCatalogSnapshot(screen, token, { force = false } = {}) {
     return;
   }
   screen.lastHomeCatalogSnapshotWriteAt = now;
-  void HomeCatalogSnapshotStore.write({ key, rows: screen.rows }).catch(() => {});
+  const write = () => {
+    if (token !== screen.homeLoadToken || key !== screen.homeCatalogSnapshotKey) return;
+    // V3: with the budget on, the stored rows keep the first ~12 items per
+    // row so one profile's snapshot stays inside the ~150 KB budget; the
+    // network refresh repaints every row with its full content.
+    void HomeCatalogSnapshotStore.write({
+      key,
+      rows: screen.rows,
+      maxItemsPerRow: isHomeCatalogResilienceEnabled(getHomeCatalogResilienceDeps(screen)) ? HOME_SNAPSHOT_MAX_ITEMS_PER_ROW : undefined
+    }).catch(() => {});
+  };
+  if (!isHomeCatalogResilienceEnabled(getHomeCatalogResilienceDeps(screen))) {
+    write();
+    return;
+  }
+  // V3: coalesce back-to-back catalog writes; the rows on screen win.
+  screen.homeCatalogSnapshotDebouncer ??= createSnapshotWriteDebouncer();
+  screen.homeCatalogSnapshotDebouncer.schedule(write);
 }
 
 export function createHomeScreenMethods21() {
@@ -217,6 +242,9 @@ export function createHomeScreenMethods21() {
       const progressiveInitialRows = new Map();
       const initialRowsPromise = this.fetchCatalogRows(initialDescriptors, {
         allowLoading: true,
+        // V3: constrained profiles resolve the first batch in small groups
+        // (3-4 catalog requests in flight) instead of one parallel burst.
+        batchSize: isHomeCatalogResilienceEnabled(getHomeCatalogResilienceDeps(this)) ? this.getDeferredCatalogBatchSize() : 0,
         onRow: (row) => {
           if (token !== this.homeLoadToken || Router.getCurrent() !== "home") {
             return;
@@ -254,7 +282,7 @@ export function createHomeScreenMethods21() {
         ]);
         if (cachedRows?.length && token === this.homeLoadToken && Router.getCurrent() === "home" && !this.hasLoadedOnce) {
           this.loadedProfileId = String(ProfileManager.getActiveProfileId() || "");
-          this.rows = this.sortAndFilterRows(cachedRows, this.collections);
+          this.rows = this.sortAndFilterRows(limitSnapshotRowsForRestore(cachedRows, getHomeCatalogResilienceDeps(this)), this.collections);
           this.heroCandidates = uniqueById(this.collectHeroCandidates(this.rows));
           this.heroItem = this.pickInitialHero();
           this.releaseInitialHomeLoading();
@@ -308,6 +336,7 @@ export function createHomeScreenMethods21() {
       });
       this.rows = this.sortAndFilterRows(nextInitialRows, this.collections);
       persistHomeCatalogSnapshot(this, token);
+      scheduleHomeCatalogRowRetry(this);
       if (preserveContinueWatching) {
         this.continueWatchingLoading = false;
       } else if (
@@ -418,6 +447,7 @@ export function createHomeScreenMethods21() {
             persistHomeCatalogSnapshot(this, token, { force: true });
             this.requestBackgroundRender();
             this.retryPendingCatalogRows();
+            scheduleHomeCatalogRowRetry(this);
           })
           .catch((error) => {
             console.warn("Deferred home rows load failed", error);
@@ -438,6 +468,7 @@ export function createHomeScreenMethods21() {
       }
 
       this.retryPendingCatalogRows();
+      scheduleHomeCatalogRowRetry(this);
     }
   };
 }

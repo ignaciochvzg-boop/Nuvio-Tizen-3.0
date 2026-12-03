@@ -232,3 +232,37 @@ test("snapshot store round-trips, expires and clears by profile", async () => {
     delete globalThis.indexedDB;
   }
 });
+
+test("V3 snapshot budget: maxItemsPerRow caps every row and keeps the payload under 150 KB", async () => {
+  // The store memoizes its database promise at module level, so this reuses
+  // the fake IndexedDB installed by the round-trip test above; re-installing
+  // keeps the global present if the suite is ever reordered.
+  installFakeIndexedDb();
+  try {
+    const key = buildHomeCatalogSnapshotKey({
+      profileId: "2",
+      addonDescriptors: descriptors,
+      homeCatalogPrefs: { order: [], disabled: [], customTitles: {} }
+    });
+    await HomeCatalogSnapshotStore.clearAll();
+    const rows = Array.from({ length: 40 }, (_, index) => row(`a:movie:top${index}`, 60));
+    assert.equal(await HomeCatalogSnapshotStore.write({ key, rows, maxItemsPerRow: 12 }), true);
+
+    const stored = await HomeCatalogSnapshotStore.read({ key });
+    assert.equal(stored.length, 40, "the store still bounds the row count");
+    for (const entry of stored) {
+      assert.equal(entry.result.data.items.length, 12);
+    }
+    assert.ok(
+      JSON.stringify(stored).length <= 150 * 1024,
+      `one profile's snapshot must stay under 150 KB, got ${JSON.stringify(stored).length}`
+    );
+
+    // Without the budget the legacy 60-item slice is unchanged.
+    await HomeCatalogSnapshotStore.write({ key, rows: [row("a:movie:top", 60)] });
+    const legacy = await HomeCatalogSnapshotStore.read({ key });
+    assert.equal(legacy[0].result.data.items.length, 60);
+  } finally {
+    delete globalThis.indexedDB;
+  }
+});
