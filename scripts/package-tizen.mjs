@@ -316,6 +316,18 @@ async function stageTizenEngineFsService() {
       { recursive: true }
     )
   ]);
+  // R7c (port selectivo upstream 1.5.2): assets DTS/TrueHD -> AC3 que
+  // services/webos/src/audioTranscode.js sirve bajo /audio-transcode/assets.
+  // Await fuera del Promise.all: compite con la copia recursiva de runtime/
+  // por los directorios padres. NO se porta el paso esbuild que genera
+  // audio-transcode.cjs (motor esbuild, REVISAR 4), así que la conversión DTS
+  // sigue indisponible en el paquete; los assets quedan listos si ese motor
+  // se revisa después.
+  await cp(
+    path.join(rootDir, "services", "webos", "runtime", "dts"),
+    path.join(stagingDir, `${tizenEngineFsRuntimeDirRelativePath}/dts`),
+    { recursive: true }
+  );
   // The source runtime keeps a small alias so it can be tested in-place. A
   // Tizen package must contain the actual parser because the webOS source tree
   // is not part of the WGT.
@@ -693,7 +705,17 @@ function requiredTizenServiceFiles({
           `${tizenEngineFsRuntimeDirRelativePath}/proxy-redirect-report-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/tx3g-subtitle-parser.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/tx3g-subtitle-service.cjs`,
-          `${tizenEngineFsRuntimeDirRelativePath}/embedded-text-subtitle-parser.cjs`
+          `${tizenEngineFsRuntimeDirRelativePath}/embedded-text-subtitle-parser.cjs`,
+          // R7c (port selectivo upstream 1.5.2): validación de archivos que ya
+          // se empaquetan (legacy-trusted-ca.cjs entra con la copia recursiva
+          // de runtime/) o que se añaden con el paso dts de arriba. NO se
+          // valida audio-transcode.cjs (producto del motor esbuild, no portado)
+          // ni la copia de CA del plugin service en runtime/ (cambio de CA,
+          // REVISAR 4).
+          `${tizenEngineFsRuntimeDirRelativePath}/legacy-trusted-ca.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/dts/ffmpeg-core.js`,
+          `${tizenEngineFsRuntimeDirRelativePath}/dts/ffmpeg-core.wasm`,
+          `${tizenEngineFsRuntimeDirRelativePath}/dts/worker.js`
         ]
       : []),
     ...(requirePluginService
