@@ -209,7 +209,7 @@ ${pluginServiceBridge}  <link rel="stylesheet" href="css/bundle.css" />
   <script src="assets/libs/intersection-observer.js"></script>
   <script src="assets/libs/resize-observer-polyfill.js"></script>
   <script src="assets/libs/css-vars-ponyfill.min.js"></script>
-  <script>document.title = "B:polyfills-ran";</script>
+  <script>document.title = "B:polyfills-ran"; globalThis.__NUVIO_PONYFILL_AT__ = performance.now();</script>
   <script src="assets/runtime/legacy-css-vars.js" onerror="window.NuvioBootGuard &amp;&amp; window.NuvioBootGuard.scriptFailed(this.src)"></script>
   <script>document.title = "B:cssvars-loader-ran";</script>
   <script defer src="main.js" onerror="window.NuvioBootGuard &amp;&amp; window.NuvioBootGuard.scriptFailed(this.src)"></script>

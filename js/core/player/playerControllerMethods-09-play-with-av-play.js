@@ -1,6 +1,7 @@
 /* eslint-disable no-unused-vars */
 import * as internals from "./playerController.js";
 import { toSafePlaybackUrl } from "./playbackUrlPolicy.js";
+import { markBootTimingOnce } from "../diagnostics/bootTiming.js";
 
 export function createPlayerControllerMethods09() {
   const { Platform, logTizenAvPlayDebug, isTizenAvPlayDebugEnabled } = internals;
@@ -127,6 +128,7 @@ export function createPlayerControllerMethods09() {
             if (this.avplaySeekInFlight) {
               return;
             }
+            markBootTimingOnce("player-first-frame");
             const value = Number(currentTimeMs || 0);
             if (Number.isFinite(value) && value >= 0) {
               this.avplayCurrentTimeMs = value;

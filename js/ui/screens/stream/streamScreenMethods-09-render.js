@@ -1,6 +1,7 @@
 /* eslint-disable no-unused-vars */
 import * as internals from "./streamScreen.js";
 import { bindCachedBadgeImages } from "../../../core/media/cachedBadgeImages.js";
+import { markBootTimingOnce } from "../../../core/diagnostics/bootTiming.js";
 
 export function createStreamScreenMethods09() {
   const {
@@ -196,6 +197,7 @@ export function createStreamScreenMethods09() {
 
       if (!markupUnchanged) {
         this.container.innerHTML = nextMarkup;
+        markBootTimingOnce("streams-first-item");
         this.renderedMarkup = nextMarkup;
         this.streamFocusDomCache = null;
         this.focusedElement = null;

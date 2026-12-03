@@ -1,4 +1,5 @@
 import { nextShuffleVisit } from "../../../core/player/episodeShuffle.js";
+import { markBootTimingOnce } from "../../../core/diagnostics/bootTiming.js";
 import * as internals from "./homeScreenContext.js";
 
 export function createHomeScreenMethods20() {
@@ -237,6 +238,7 @@ export function createHomeScreenMethods20() {
       // avatar refresh is already started by loadData after this first render.
       this.sidebarProfile = await getSidebarProfileState({ cacheOnly: true }).catch(() => null);
       this.render();
+      markBootTimingOnce("home-interactive");
 
       // Android composes Home before catalog/progress IO completes. The local
       // snapshot above is the first paint; keep the route and remote navigation

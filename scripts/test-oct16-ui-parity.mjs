@@ -81,7 +81,9 @@ const fixtures = {
   // Upstream a6682ecf reads the perf profile in the focused-poster flow; the
   // grace must stay 0 so the mount happens synchronously in this test.
   getTvRuntimePerformanceProfile: () => "legacy",
-  getTrailerMountGraceMs: () => 0
+  getTrailerMountGraceMs: () => 0,
+  // V1 boot marks are diagnostics only; the stream render just records one.
+  markBootTimingOnce: () => {}
 };
 const context = vm.createContext({
   fixtures,
@@ -342,7 +344,8 @@ for (const landscape of [false, true]) {
           // SYNC_RESOLUTION.md.
           const noExpand = target === "hero_media_no_expand";
           const expectedExpand =
-            !(autoplay && noExpand) && ((expand && !landscape) || (landscape && autoplay && inCard));
+            !(autoplay && noExpand) &&
+            ((expand && !landscape) || (landscape && autoplay && inCard));
           assert.equal(config.shouldPreviewTrailer, autoplay);
           assert.equal(config.shouldExpand, expectedExpand, JSON.stringify(prefs));
           assert.equal(

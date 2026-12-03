@@ -1,5 +1,6 @@
 /* eslint-disable no-unused-vars */
 import * as internals from "./settingsScreenContext.js";
+import { registerPerformanceSettingsActions, renderPerformanceSettingsRows } from "./settingsScreenPerformanceSection.js";
 
 export function createSettingsScreenMethods05() {
   const {
@@ -77,6 +78,7 @@ export function createSettingsScreenMethods05() {
       this.actionMap.set("advanced:streamSpeedTest", () => {
         this.startStreamSpeedTest();
       });
+      registerPerformanceSettingsActions(this);
 
       if (isEssential) {
         return `
@@ -134,6 +136,7 @@ export function createSettingsScreenMethods05() {
                 subtitle: t("advanced_remember_last_profile_subtitle", {}, "Remember last selected profile at startup"),
                 checked: ProfileManager.isRememberLastProfileEnabled()
               })}
+              ${renderPerformanceSettingsRows(this)}
             </div>
           </div>
           <div class="settings-group-heading">

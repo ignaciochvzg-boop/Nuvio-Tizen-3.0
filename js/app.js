@@ -89,6 +89,10 @@ LocalStore.remove("rotatedDpadMapping");
   }
 })();
 
+// Pre-bundle timestamps captured by the HTML markers and the esbuild banner.
+markBootTiming("ponyfill-done", globalThis.__NUVIO_PONYFILL_AT__);
+markBootTiming("scripts-loaded", globalThis.__NUVIO_BUNDLE_START__);
+
 // All imported modules have been evaluated at this point: the gap from the
 // boot-guard mark to this one is the bundle fetch + parse + compile cost.
 markBootTiming("app-bundle-evaluated");
@@ -1155,6 +1159,7 @@ async function bootstrapApp() {
   await AuthManager.bootstrap();
   // Party toasts and the party availability request can wait for Home.
   runAfterFirstHomePaint(() => installPartyEffects());
+  markBootTiming("app-ready");
 }
 
 async function bootstrapAddonRemoteMode() {

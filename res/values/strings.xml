@@ -3586,4 +3586,16 @@
     <string name="continue_where_left_message">Continue watching %1$s where you left off?</string>
     <string name="continue_where_left_resume">Resume</string>
     <string name="continue_where_left_dismiss">Not now</string>
+    <string name="performance_optimizations">Performance optimizations</string>
+    <string name="performance_optimizations_subtitle">Apply speed-ups tuned for older TVs. Turn off to compare the original behaviour.</string>
+    <string name="performance_image_quality">Image quality</string>
+    <string name="performance_image_quality_subtitle">Balance artwork sharpness against memory use.</string>
+    <string name="performance_image_quality_fast">Fast</string>
+    <string name="performance_image_quality_balanced">Balanced</string>
+    <string name="performance_visual_effects">Visual effects</string>
+    <string name="performance_visual_effects_subtitle">Reduce blur, shadows, and animated layout changes.</string>
+    <string name="performance_visual_effects_reduced">Reduced</string>
+    <string name="performance_visual_effects_complete">Complete</string>
+    <string name="performance_show_perf_metrics">Show performance metrics</string>
+    <string name="performance_show_perf_metrics_subtitle">Overlay boot, paint, and memory timings on screen.</string>
 </resources>

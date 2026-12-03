@@ -1,5 +1,6 @@
 import { hasWatchProgressStarted, isWatchProgressCompleted } from "../../../domain/model/watchProgress.js";
 import { canShuffleDetailEpisodes, detailShuffleSettings } from "./detailEpisodeShuffle.js";
+import { markBootTimingOnce } from "../../../core/diagnostics/bootTiming.js";
 /* eslint-disable no-unused-vars */
 import * as internals from "./metaDetailsScreenContext.js";
 
@@ -80,12 +81,14 @@ export function createMetaDetailsScreenMethods07() {
       const isSeries = isSeriesDetailMeta(meta, this.episodes);
       if (isSeries) {
         this.renderSeriesLayout(meta);
+        markBootTimingOnce("detail-first-paint");
         if (this.pendingEpisodeSelection) {
           this.renderEpisodeStreamChooser();
         }
         return;
       }
       this.renderMovieLayout(meta);
+      markBootTimingOnce("detail-first-paint");
       if (this.pendingMovieSelection) {
         this.renderMovieStreamChooser();
       }

@@ -70,7 +70,7 @@
     <script defer src="assets/libs/url-search-params-polyfill.js"></script>
     <script defer src="assets/libs/intersection-observer.js"></script>
     <script defer src="assets/libs/resize-observer-polyfill.js"></script>
-    <script defer src="assets/libs/css-vars-ponyfill.min.js" onload="document.title = 'B:ponyfill-ran';"></script>
+    <script defer src="assets/libs/css-vars-ponyfill.min.js" onload="document.title = 'B:ponyfill-ran'; globalThis.__NUVIO_PONYFILL_AT__ = performance.now();"></script>
     <script defer src="assets/runtime/legacy-css-vars.js" onload="document.title = 'B:cssvars-loader-ran';"></script>
     <script defer src="nuvio.env.js"></script>
     <!-- Fase 12: claves del usuario antes de los bundles (ES5, verificado

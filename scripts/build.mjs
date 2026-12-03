@@ -787,10 +787,7 @@ async function copyLegacyPolyfills() {
     ["css-vars-ponyfill/dist/css-vars-ponyfill.min.js", "css-vars-ponyfill.min.js"],
     ["abortcontroller-polyfill/dist/umd-polyfill.js", "abortcontroller-polyfill.js"],
     ["intersection-observer/intersection-observer.js", "intersection-observer.js"],
-    [
-      "resize-observer-polyfill/dist/ResizeObserver.global.js",
-      "resize-observer-polyfill.js"
-    ],
+    ["resize-observer-polyfill/dist/ResizeObserver.global.js", "resize-observer-polyfill.js"],
     ["url-search-params-polyfill/index.js", "url-search-params-polyfill.js"]
   ];
   await Promise.all(
@@ -846,8 +843,7 @@ async function buildBundle() {
       pluginBuild.onLoad({ filter: /\.js$/ }, async (args) => {
         const contents = await readFile(args.path, "utf8");
         const relative = path.relative(rootDir, args.path).split(path.sep).join("/");
-        const marker =
-          `;if(window.__NUVIO_BOOT_TRACE__){try{document.title=${JSON.stringify(`B:mod:${relative}`)};}catch(_){}}\n`;
+        const marker = `;if(window.__NUVIO_BOOT_TRACE__){try{document.title=${JSON.stringify(`B:mod:${relative}`)};}catch(_){}}\n`;
         if (contents.startsWith("#!")) {
           const newline = contents.indexOf("\n");
           const cut = newline === -1 ? contents.length : newline + 1;
@@ -868,7 +864,7 @@ async function buildBundle() {
     sourcemap: debugBundle,
     ...legacyScriptTarget,
     banner: {
-      js: '"use strict";\ntry{document.title="B:appbundle-exec-begin";}catch(_){}'
+      js: '"use strict";\ntry{document.title="B:appbundle-exec-begin";}catch(_){}\ntry{globalThis.__NUVIO_BUNDLE_START__=performance.now();}catch(_){}'
     },
     footer: { js: 'try{document.title="B:appbundle-exec-done";}catch(_){}' },
     plugins: [bootMarkerPlugin],

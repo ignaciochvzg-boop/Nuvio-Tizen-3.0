@@ -6,6 +6,7 @@
 
 const MARK_PREFIX = "nuvio:boot:";
 const marks = [];
+const onceMarks = new Set();
 let firstHomePaintMarked = false;
 const firstHomePaintListeners = new Set();
 
@@ -17,18 +18,31 @@ function nowMs() {
   return Date.now();
 }
 
-export function markBootTiming(name) {
+// `atMs` pins the mark to a timestamp captured outside the bundle (the HTML
+// markers and the esbuild banner); without it the mark uses the current time.
+export function markBootTiming(name, atMs) {
   const label = String(name || "").trim();
   if (!label) {
     return;
   }
-  const at = nowMs();
+  const at = Number.isFinite(atMs) ? atMs : nowMs();
   marks.push({ name: label, at });
   try {
     globalThis.performance?.mark?.(`${MARK_PREFIX}${label}`);
   } catch (_) {
     // Older TV engines may reject mark names; the in-memory list is enough.
   }
+}
+
+// Records a mark at most once per page load (first detail paint, first stream
+// list commit, first video frame, ...).
+export function markBootTimingOnce(name) {
+  const label = String(name || "").trim();
+  if (!label || onceMarks.has(label)) {
+    return;
+  }
+  onceMarks.add(label);
+  markBootTiming(label);
 }
 
 export function markFirstHomePaint() {
@@ -96,6 +110,7 @@ export function formatBootTimingSummary() {
 
 export function resetBootTimingsForTests() {
   marks.length = 0;
+  onceMarks.clear();
   firstHomePaintMarked = false;
   firstHomePaintListeners.clear();
 }

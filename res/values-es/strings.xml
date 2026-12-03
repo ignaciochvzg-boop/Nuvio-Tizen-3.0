@@ -3466,4 +3466,16 @@ Utilizas esta función bajo tu entera responsabilidad. P2P se puede desactivar e
     <string name="continue_where_left_message">¿Continuar viendo %1$s donde lo dejaste?</string>
     <string name="continue_where_left_resume">Continuar</string>
     <string name="continue_where_left_dismiss">Ahora no</string>
+    <string name="performance_optimizations">Optimizaciones de rendimiento</string>
+    <string name="performance_optimizations_subtitle">Aplica aceleraciones pensadas para TVs antiguas. Desactívalas para comparar el comportamiento original.</string>
+    <string name="performance_image_quality">Calidad de imágenes</string>
+    <string name="performance_image_quality_subtitle">Equilibra la nitidez de las imágenes con el uso de memoria.</string>
+    <string name="performance_image_quality_fast">Rápida</string>
+    <string name="performance_image_quality_balanced">Equilibrada</string>
+    <string name="performance_visual_effects">Efectos visuales</string>
+    <string name="performance_visual_effects_subtitle">Reduce el desenfoque, las sombras y los cambios animados de diseño.</string>
+    <string name="performance_visual_effects_reduced">Reducidos</string>
+    <string name="performance_visual_effects_complete">Completos</string>
+    <string name="performance_show_perf_metrics">Mostrar métricas de rendimiento</string>
+    <string name="performance_show_perf_metrics_subtitle">Muestra en pantalla los tiempos de arranque, pintado y memoria.</string>
 </resources>
