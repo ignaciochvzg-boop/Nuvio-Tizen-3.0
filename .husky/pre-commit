@@ -1,1 +1,7 @@
-npm run format:check
+# Prettier SOLO sobre los archivos staged (ACMR), filtrados a los tipos que
+# prettier formatea. Evita que falten falsos positivos de archivos con estilo
+# heredado que no tocó el commit. Ver .tizen-private/BLOQUEOS.md (hook EOL).
+files=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '\.(js|mjs|json|css|md|yml)$' || true)
+if [ -n "$files" ]; then
+  npx prettier --check $files
+fi
