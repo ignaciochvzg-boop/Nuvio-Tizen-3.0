@@ -119,10 +119,14 @@ export function createHomeScreenMethods04() {
   return {
     getHeroFocusDelay({ rapid = false } = {}) {
       if (this.isLegacyTvRuntime()) {
-        // Sync 1.5.2: upstream testa 260/150 aquí (homeModernHeroCameraSettle);
-        // el commit instantáneo del fork (0/150) se descartó para no
-        // desactivar la prueba upstream. REVISAR en SYNC_RESOLUTION.md.
-        return rapid ? 260 : 150;
+        // R7b: divergencia deliberada del fork — en legacy TV un solo press
+        // debe sentirse como el héroe moviéndose con el foco: el commit del
+        // preview del catálogo va en el mismo lote de frames (identidad con
+        // short-circuit evita commits redundantes). El scroll con botón
+        // mantenido conserva un settle corto (150 ms) para no fetchar todos
+        // los posters intermedios. Upstream usa 260/150; ver
+        // SYNC_RESOLUTION.md, REVISAR 11.
+        return rapid ? 150 : 0;
       }
       return rapid ? MODERN_HOME_CONSTANTS.heroRapidSettleMs : MODERN_HOME_CONSTANTS.heroFocusDelayMs;
     },

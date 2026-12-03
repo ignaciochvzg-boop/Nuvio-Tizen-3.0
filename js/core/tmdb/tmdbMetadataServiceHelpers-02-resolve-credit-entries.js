@@ -9,7 +9,7 @@ import { fetchTmdbJson } from "./tmdbService.js";
 
 import {
   resolvePersonName,
-  TMDB_IMAGE_SIZES,
+  getTmdbImageSize,
   TMDB_LANGUAGE_DEFAULT_REGIONS,
   TMDB_TRAILER_FALLBACK_LANGUAGE,
   TMDB_BASE_URL
@@ -49,7 +49,9 @@ export function toImageUrl(path, kind = "backdrop") {
   if (/^https?:\/\//i.test(normalizedPath)) {
     return normalizedPath;
   }
-  const size = TMDB_IMAGE_SIZES[kind] || kind;
+  // R7b: en dispositivos restringidos devuelve el tamaño del fork; en el
+  // resto, el valor upstream (getTmdbImageSize).
+  const size = getTmdbImageSize(kind);
   return `https://image.tmdb.org/t/p/${size}${normalizedPath}`;
 }
 

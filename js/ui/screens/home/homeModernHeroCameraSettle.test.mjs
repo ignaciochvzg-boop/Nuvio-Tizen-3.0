@@ -265,8 +265,14 @@ test("legacy TV keeps its short preload and commit timing", () => {
   const commitTimer = Array.from(harness.scheduler.timers.values()).find(
     (entry) => entry.id === harness.screen.heroFocusDelayTimer
   );
-  assert.equal(preloadTimer?.delay, 70, "legacy preload stays ahead of the hero commit");
-  assert.equal(commitTimer?.delay, 150);
+  // R7b: divergencia deliberada del fork — en legacy el commit es en el mismo
+  // lote de frames (0 ms, no 150 de upstream) y el preload arranca con él
+  // (delay - 80 = -80 → 0), no 70 ms antes; ver SYNC_RESOLUTION.md, REVISAR 11.
+  assert.equal(preloadTimer?.delay, 0, "legacy preload fires with the same-frame commit");
+  // R7b: divergencia deliberada del fork — en legacy el commit es en el mismo
+  // lote de frames (0 ms, no 150 de upstream) para que el héroe se sienta
+  // pegado al foco; ver SYNC_RESOLUTION.md, REVISAR 11.
+  assert.equal(commitTimer?.delay, 0);
 
   harness.scheduler.flushTimers();
   harness.scheduler.flushRafs();
@@ -288,7 +294,9 @@ test("constrained TV keeps heroMetaEnriching false and waits constrained dwell b
   const enrichTimer = Array.from(harness.scheduler.timers.values()).find(
     (entry) => entry.id === harness.screen.heroEnrichDwellTimer
   );
-  assert.equal(enrichTimer?.delay, 500);
+  // R7b: divergencia deliberada del fork — dwell de 300 ms en dispositivos
+  // restringidos (upstream pinnea 500); ver SYNC_RESOLUTION.md, REVISAR 9.
+  assert.equal(enrichTimer?.delay, 300);
 });
 
 test("modern hero description bounds wait for camera scroll before measuring", () => {

@@ -25,7 +25,14 @@ async function setup() {
     webos: false,
     TmdbSettingsStore: { get: () => settings },
     normalizeTmdbLanguageCode: (value) => value || "en",
-    Platform: { isWebOS: () => fixtures.webos },
+    Platform: {
+      isWebOS: () => fixtures.webos,
+      // R7b: el tuning de tamaños TMDB lee el perfil de rendimiento del TV
+      // (tvRuntimePerformance), que consulta isTizen/getName además de
+      // isWebOS. Stub de frontera de platform; ninguna aserción tocada.
+      isTizen: () => false,
+      getName: () => "test"
+    },
     PluginServiceClient: {
       fetch: async (request) => {
         calls.push({ service: true, ...request });

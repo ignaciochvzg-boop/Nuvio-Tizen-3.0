@@ -52,7 +52,9 @@ test("a modern TV with 1 GB RAM uses the legacy eviction window", () => {
 });
 
 test("only constrained sets wait for focus to rest before enriching the hero", () => {
-  assert.equal(getHeroEnrichDwellMs({ isTvRuntime: true, isPerformanceConstrained: true }), 500);
+  // R7b: divergencia deliberada del fork — 300 ms en dispositivos
+  // restringidos (upstream pinnea 500); ver SYNC_RESOLUTION.md, REVISAR 9.
+  assert.equal(getHeroEnrichDwellMs({ isTvRuntime: true, isPerformanceConstrained: true }), 300);
   assert.equal(getHeroEnrichDwellMs({ isTvRuntime: true, isPerformanceConstrained: false }), 0);
   assert.equal(getHeroEnrichDwellMs(null), 0);
 });

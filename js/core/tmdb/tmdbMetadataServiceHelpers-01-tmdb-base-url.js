@@ -1,6 +1,7 @@
 import { normalizeTmdbLanguageCode, TmdbSettingsStore } from "../../data/local/tmdbSettingsStore.js";
 
 import { TMDB_API_KEY } from "../../config.js";
+import { getTvRuntimePerformanceProfile } from "../../platform/tvRuntimePerformance.js";
 import { BoundedCache } from "../util/boundedCache.js";
 
 import { tmdbShowReleaseInfo, tmdbYearPart } from "../util/tmdbReleaseRange.js";
@@ -15,6 +16,13 @@ export const TMDB_METADATA_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 // Sizes are chosen for speed on legacy TV engines: every image downloads and
 // decodes on the main thread, and card/hero art renders far smaller than the
 // Android TV reference sizes.
+//
+// R7b: los tamaños del fork (backdrop w300, titleLogo w154, entityPoster
+// w185) se aplican SOLO en dispositivos con rendimiento restringido
+// (isPerformanceConstrained). Los dispositivos normales conservan los
+// valores upstream, que sus tests pinnean (tmdbEnrichmentTrailerFailure
+// w1280/w500, test-tmdb-detail-parity w500). Divergencia deliberada del
+// fork: ver SYNC_RESOLUTION.md, REVISAR 7.
 export const TMDB_IMAGE_SIZES = {
   poster: "w185",
   // Sync 1.5.2: upstream tests pin the backdrop at w1280
@@ -25,19 +33,41 @@ export const TMDB_IMAGE_SIZES = {
   // Logos paint inside 180-220px cards.
   logo: "w92",
   // Sync 1.5.2: upstream tests pin the detail title logo at w500
-  // (tmdbEnrichmentTrailerFailure.test.mjs:69) → upstream value. REVISAR en
-  // SYNC_RESOLUTION.md (the fork's w154 tuning is discarded for this key).
+  // (tmdbEnrichmentTrailerFailure.test.mjs:69) → upstream value.
   titleLogo: "w500",
   // Episode stills render at 440-540px; w185 keeps the panel fast on engines
   // that decode every still on the main thread.
   still: "w185",
   // Sync 1.5.2: upstream tests pin season posters at w500 via entityPoster
-  // (scripts/test-tmdb-detail-parity.mjs:445,465) → upstream value. REVISAR
-  // en SYNC_RESOLUTION.md (the fork's w185 tuning is discarded for this key).
+  // (scripts/test-tmdb-detail-parity.mjs:445,465) → upstream value.
   entityPoster: "w500",
   entityBackdrop: "w300",
   entityLogo: "w154"
 };
+
+// R7b: tuning del fork solo en dispositivos restringidos (los mismos que
+// obtienen el dwell corto del héroe en tvPerformancePolicy.js).
+const CONSTRAINED_TMDB_IMAGE_SIZES = {
+  // w300 recorta ~88% de bytes frente a w1280 y cubre los fondos de héroe
+  // (el decode ocurre en el main thread en motores de TV viejos).
+  backdrop: "w300",
+  // Los logos de detalle pintan dentro de tarjetas de 180-220 px.
+  titleLogo: "w154",
+  // Las tarjetas de browse de entidad pintan a ~252 px.
+  entityPoster: "w185"
+};
+
+/**
+ * Tamaño TMDB para un kind dado. En dispositivos con rendimiento restringido
+ * devuelve el tuning del fork; en el resto, el valor upstream.
+ */
+export function getTmdbImageSize(kind = "backdrop") {
+  const constrainedSize = CONSTRAINED_TMDB_IMAGE_SIZES[kind];
+  if (constrainedSize && getTvRuntimePerformanceProfile().isPerformanceConstrained) {
+    return constrainedSize;
+  }
+  return TMDB_IMAGE_SIZES[kind] || kind;
+}
 
 export const TMDB_TRAILER_FALLBACK_LANGUAGE = "en-US";
 
