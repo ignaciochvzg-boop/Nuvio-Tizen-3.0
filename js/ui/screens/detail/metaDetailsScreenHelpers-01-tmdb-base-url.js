@@ -24,7 +24,7 @@ import { TmdbService } from "../../../core/tmdb/tmdbService.js";
 
 import { TmdbMetadataService } from "../../../core/tmdb/tmdbMetadataService.js";
 
-import { normalizeTmdbBackdropUrl } from "../../../core/tmdb/tmdbImageUrl.js";
+import { normalizeDetailBackdropUrl } from "../../../core/tmdb/tmdbImageQuality.js";
 
 import { LayoutPreferences } from "../../../data/local/layoutPreferences.js";
 
@@ -150,7 +150,7 @@ export function resolveDetailBackdropUrl(meta = {}) {
     if (!value) {
       continue;
     }
-    return index < candidates.length - 1 ? normalizeTmdbBackdropUrl(value) : value;
+    return index < candidates.length - 1 ? normalizeDetailBackdropUrl(value) : value;
   }
   return "";
 }

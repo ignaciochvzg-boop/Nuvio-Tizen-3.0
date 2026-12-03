@@ -1,5 +1,6 @@
 import { uniqueNonEmptyValues } from "./homeUtils.js";
 import { normalizeTmdbBackdropUrl } from "../../../core/tmdb/tmdbImageUrl.js";
+import { applyHeroBackdropQuality } from "../../../core/tmdb/tmdbImageQuality.js";
 
 /**
  * Builds the ordered list of image candidates used by hero, poster and continue-watching cards.
@@ -7,7 +8,7 @@ import { normalizeTmdbBackdropUrl } from "../../../core/tmdb/tmdbImageUrl.js";
  * @returns {string[]}
  */
 export function buildHeroBackdropSources(item = null) {
-  return uniqueNonEmptyValues([
+  const sources = uniqueNonEmptyValues([
     normalizeTmdbBackdropUrl(item?.background),
     normalizeTmdbBackdropUrl(item?.backdrop),
     normalizeTmdbBackdropUrl(item?.backdropUrl),
@@ -16,6 +17,8 @@ export function buildHeroBackdropSources(item = null) {
     item?.thumbnail,
     item?.episodeThumbnail
   ]);
+  // V2: solo tras el enriquecimiento (post-dwell) el héroe sube a w780.
+  return applyHeroBackdropQuality(sources, item);
 }
 
 export function encodeHeroBackdropFallbacks(sources = []) {

@@ -101,7 +101,8 @@ async function setup({ settings, metaRepository }) {
         setup(b) {
           b.onLoad(
             {
-              filter: /(?:config|tmdbSettingsStore|pluginServiceClient)\.js$|platform[\\/]index\.js$/
+              filter:
+                /(?:config|tmdbSettingsStore|pluginServiceClient)\.js$|platform[\\/]index\.js$/
             },
             ({ path }) => {
               const contents = path.endsWith("config.js")
@@ -114,6 +115,14 @@ async function setup({ settings, metaRepository }) {
               return { contents, loader: "js" };
             }
           );
+          // V2: el boost de calidad de imagen lee el store de ajustes de
+          // rendimiento; aquí basta su interfaz mínima para no arrastrar la
+          // cadena profileScopedStore (perfiles/auth) a este bundle de vm.
+          b.onLoad({ filter: /performanceSettingsStore\.js$/ }, () => ({
+            contents:
+              "export const PerformanceSettingsStore = { get: () => ({ optimizationsEnabled: true, imageQuality: 'BALANCED' }) };",
+            loader: "js"
+          }));
           b.onLoad({ filter: /playerScreenMethods-19-[^/]+\.js$/ }, async ({ path }) => ({
             contents: (await readFile(path, "utf8")).replace(
               /^import \* as internals from [^;]+;/m,

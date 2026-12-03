@@ -1,6 +1,7 @@
 /* eslint-disable no-unused-vars */
 import * as internals from "./tmdbMetadataService.js";
 import { fetchTmdbJson } from "./tmdbService.js";
+import { boostTmdbLogoForQuality, boostTmdbPosterForQuality } from "./tmdbImageQuality.js";
 
 export function createTmdbMetadataServiceMethods01() {
   const {
@@ -132,8 +133,8 @@ export function createTmdbMetadataServiceMethods01() {
         localizedTitle: localizedTitle || null,
         description: data.overview || null,
         backdrop: toImageUrl(data.backdrop_path, "backdrop"),
-        poster: toImageUrl(data.poster_path, "poster"),
-        logo: toImageUrl(logoPath, "titleLogo"),
+        poster: boostTmdbPosterForQuality(toImageUrl(data.poster_path, "poster")),
+        logo: boostTmdbLogoForQuality(toImageUrl(logoPath, "titleLogo")),
         genres: Array.isArray(data.genres) ? data.genres.map((genre) => genre.name).filter(Boolean) : [],
         rating: typeof data.vote_average === "number" ? data.vote_average : null,
         releaseInfo: releaseInfoValue || null,
