@@ -1,7 +1,7 @@
 name: Tizen CI
 on:
   push:
-    branches: [main, tizen3-lean]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 jobs:
