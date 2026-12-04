@@ -109,8 +109,8 @@ export function showAppUpdatePrompt(
       tag: tagText
     }),
     subtitle: t(
-      "update_installer_required",
-      "Use Nuvio TV Installer to update the app on your TV."
+      "update_installer_required_apps2samsung",
+      "Update with Apps2Samsung (recommended) or Tizen Studio."
     ),
     widthVw: 52.1,
     panelClassName: "app-update-dialog",
@@ -175,11 +175,21 @@ export function showAppUpdateHowToDialog(update, { documentRef = globalThis.docu
 
   const notes = buildReleaseNotesContent(update?.notes, documentRef);
   const steps = [
-    t("update_how_to_step_download", "Download the .wgt from the release page"),
-    t("update_how_to_step_sign", "Sign it with your own Samsung certificate"),
     t(
-      "update_how_to_step_install",
-      "Install it over the current app (same package id and author certificate)"
+      "update_how_to_step_apps2samsung_source",
+      "In Apps2Samsung open Settings > Installing > Your sources and paste https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0"
+    ),
+    t(
+      "update_how_to_step_apps2samsung_install",
+      'Pick "Nuvio Tizen 3.0" and install or update; Apps2Samsung signs the .wgt for your TV (sign in to Samsung once)'
+    ),
+    t(
+      "update_how_to_step_keep_data",
+      "Updating over the current app keeps your session, profiles and keys."
+    ),
+    t(
+      "update_how_to_step_tizen_studio",
+      "Alternative: download the unsigned .wgt from the release and sign/install it with Tizen Studio (same package id and author certificate)"
     )
   ];
   for (let index = steps.length - 1; index >= 0; index -= 1) {
@@ -206,8 +216,8 @@ export function showAppUpdateHowToDialog(update, { documentRef = globalThis.docu
   dialog = new NuvioDialog({
     title: t("update_how_to_update", "How to update"),
     subtitle: t(
-      "update_how_to_subtitle",
-      "Scan the QR code with your phone to open the update guide."
+      "update_how_to_subtitle_apps2samsung",
+      "Recommended: add this repository in Apps2Samsung and update from there. Tizen Studio is the alternative."
     ),
     widthVw: 52.1,
     panelClassName: "app-update-dialog",

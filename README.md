@@ -76,7 +76,23 @@ Las 8 pruebas de aceptación (arranque, imágenes, snapshot, filas de 30, ventan
 de arranque, efectos reducidos, persistencia e instalación encima) se
 ejecutaron en la TV Tizen 3.0 y pasaron.
 
-## Instalación
+## Instalar con Apps2Samsung (sin Tizen Studio)
+
+[Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) (licencia MIT) instala apps de Tizen en la TV desde Windows, Linux, macOS, Android o iPhone, sin abrir Tizen Studio. Créditos al proyecto [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung).
+
+1. **Modo Desarrollador en la TV**: actívalo siguiendo la [wiki de Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung/wiki/FAQ#-how-to-enable-developer-mode-on-your-tv) (Developer Mode, IP del PC y reinicio de la TV).
+2. **Instala Apps2Samsung en el PC**: descárgalo de [github.com/Apps2Samsung/Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) (MIT).
+3. **Añade este repositorio como fuente**: en Apps2Samsung abre **Settings > Installing > Your sources** y pega `https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0`.
+4. **Instala**: elige **Nuvio Tizen 3.0** en la lista y pulsa instalar. Apps2Samsung firma el paquete para tu TV; solo te pedirá iniciar sesión con tu cuenta de Samsung la primera vez.
+5. **Para actualizar**: cuando haya un release nuevo, repite desde **Installed apps** o **Your sources** (la fuente ya está añadida).
+
+Notas:
+
+- El `.wgt` de las releases va **sin firmar a propósito**: Apps2Samsung (o Tizen Studio) lo firma para tu TV, así no se comparte ningún certificado.
+- Este fork usa el **mismo `package id` (`NuvioTV001`)** que el Nuvio oficial, así que instalar uno encima del otro lo reemplaza y conserva sesión, perfiles y claves. Solo puede haber una versión instalada a la vez.
+- **No incluye fuentes, addons de streaming ni scrapers preinstalados**: solo los metadatos de Cinemeta y los subtítulos de OpenSubtitles v3 que hereda del proyecto original. Tú añades tus propias fuentes.
+
+## Instalación con Tizen Studio
 
 En la TV se instala en modo desarrollador, firmado con tu propio certificado (mismo proceso que cualquier app WGT de Tizen).
 
@@ -132,11 +148,18 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
 
 La app **no se auto-instala**: en Tizen 3.0 una app normal no puede instalar paquetes, y el `.wgt` firmado solo se instala en las TV incluidas en el DUID del certificado con el que se firmó. Por eso la app **avisa cuando sale una versión nueva** y te explica cómo actualizar.
 
-1. Cuando haya una versión nueva (p. ej. `v1.4.5-t1`), la TV muestra un aviso con tres opciones: **Cómo actualizar** (abre esta guía en un QR para escanear con el teléfono), **Más tarde** (se vuelve a avisar en la próxima comprobación) y **No avisar de esta versión**.
-2. En el PC, descarga el `.wgt` **sin firmar** de la [última release del fork](https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0/releases/latest). El fork publica `NuvioTV001_<versión>.wgt` sin firmar junto a su SHA-256: tendrás que firmarlo con tu propio certificado.
-3. Firma e instala igual que en [Instalación](#instalación) (pasos 6 y 7): **mismo `package id` y mismo certificado de autor**, para que la actualización no borre sesión ni claves.
+**Camino recomendado: Apps2Samsung** (ver [Instalar con Apps2Samsung](#instalar-con-apps2samsung-sin-tizen-studio)):
 
-Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.5.2-t1`): el `config.xml` de Tizen solo admite versiones numéricas `x.y.z`, así que la revisión del fork vive aparte en `fork.json` (se inyecta al compilar como `FORK_REVISION`).
+1. Cuando haya una versión nueva (p. ej. `v1.5.2-t1`), la TV muestra un aviso con tres opciones: **Cómo actualizar** (abre la guía en un QR para escanear con el teléfono), **Más tarde** y **No avisar de esta versión**.
+2. En Apps2Samsung, abre **Installed apps** o **Your sources** (con el repositorio ya añadido) y pulsa instalar/actualizar **Nuvio Tizen 3.0**. Apps2Samsung firma el `.wgt` para tu TV y lo instala **encima**, conservando sesión, perfiles y claves (mismo `package id` y mismo certificado de autor).
+3. Si no aparece la versión nueva, refresca la lista de **Your sources** o vuelve a pegar `https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0`.
+
+**Alternativa: Tizen Studio**:
+
+1. Descarga el `.wgt` **sin firmar** de la [última release del fork](https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0/releases/latest); el release publica también su `.sha256`.
+2. Fírmalo con tu propio certificado e instálalo igual que en [Instalación con Tizen Studio](#instalación-con-tizen-studio) (pasos 6 y 7): **mismo `package id` y mismo certificado de autor**, para que la actualización no borre sesión ni claves.
+
+Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.5.2-t1`). La revisión del fork vive en `fork.json` y se inyecta al compilar como `FORK_REVISION`.
 
 <a id="claves"></a>
 
@@ -178,6 +201,7 @@ Instalar un `.wgt` nuevo **encima** (mismo package id y mismo certificado) conse
 - Prueba automática del contenido del paquete (`npm run test:tizen-lean`).
 - Optimizaciones de rendimiento V1–V6 (métricas, calidad de imagen, snapshot del Inicio, ventana de arranque de 30 elementos, efectos reducidos) descritas en [Optimizaciones de rendimiento](#optimizaciones-de-rendimiento-v1v6).
 - Los releases del fork publican el `.wgt` **sin firmar** (más su SHA-256): cada usuario lo firma con su propio certificado, así que el DUID de la TV es el suyo.
+- No se preinstalan fuentes, addons de streaming ni scrapers: solo los metadatos de Cinemeta y los subtítulos de OpenSubtitles v3 heredados del proyecto original. El usuario añade sus propias fuentes.
 - Ocultación de fuentes no reproducibles (Ajustes → Reproducción → «Ocultar fuentes no reproducibles»): _Básico_ aplica reglas sin red (contenedores `iso/rar/zip/…`, AV1, 4K en paneles sin UHD, sin enlace utilizable) y _Completo_ (por defecto) además verifica cada enlace visible con una petición ligera `Range: bytes=0-1` a la que se aborta la respuesta en cuanto llegan las cabeceras. **Nota:** algunos servicios de debrid contabilizan esa petición como un acceso; usa _Básico_ si tu proveedor la penaliza. Al final de la lista aparece «N fuentes ocultas — Mostrar» para revertir los falsos positivos.
 
 ## Limitaciones conocidas

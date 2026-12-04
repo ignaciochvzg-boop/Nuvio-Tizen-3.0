@@ -2463,6 +2463,12 @@ Utilizas esta función bajo tu entera responsabilidad. P2P se puede desactivar e
     <string name="update_how_to_step_download">Descarga el .wgt desde la página del release</string>
     <string name="update_how_to_step_sign">Fírmalo con tu propio certificado Samsung</string>
     <string name="update_how_to_step_install">Instálalo sobre la app actual (mismo package id y certificado de autor)</string>
+  <string name="update_installer_required_apps2samsung">Actualiza con Apps2Samsung (recomendado) o Tizen Studio.</string>
+  <string name="update_how_to_subtitle_apps2samsung">Recomendado: añade este repositorio en Apps2Samsung y actualiza desde ahí. Tizen Studio es la alternativa.</string>
+  <string name="update_how_to_step_apps2samsung_source">En Apps2Samsung abre Ajustes &gt; Instalación &gt; Tus fuentes y pega https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0</string>
+  <string name="update_how_to_step_apps2samsung_install">Elige "Nuvio Tizen 3.0" e instala o actualiza; Apps2Samsung firma el .wgt para tu TV (inicia sesión en Samsung una vez)</string>
+  <string name="update_how_to_step_keep_data">Actualizar encima de la app actual conserva sesión, perfiles y claves.</string>
+  <string name="update_how_to_step_tizen_studio">Alternativa: descarga el .wgt sin firmar del release y fírmalo/instálalo con Tizen Studio (mismo package id y certificado de autor)</string>
     <string name="auth_qr_config_title">Configuración necesaria</string>
     <string name="auth_qr_config_body">Esta compilación necesita tus propias claves de API para iniciar sesión con el código QR.</string>
     <string name="auth_qr_config_missing">Faltan:</string>
