@@ -73,6 +73,25 @@ function load(qualityByUrl, { noFit = false } = {}) {
 
 const cuesFor = (url) => Array.from({ length: 5 }, () => ({ start: 0, end: 1, text: url }));
 
+// The sync pipeline awaits async probes and at least one setTimeout(0). A
+// fixed 20 ms sleep is not enough when the whole parity suite keeps the event
+// loop busy, so settle on a quiet window instead.
+async function settle(getSignature, { quietMs = 100, timeoutMs = 5000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let last = getSignature();
+  let lastChange = Date.now();
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const current = getSignature();
+    if (current !== last) {
+      last = current;
+      lastChange = Date.now();
+    } else if (Date.now() - lastChange >= quietMs) {
+      return;
+    }
+  }
+}
+
 async function runScope(
   scope,
   qualityByUrl,
@@ -107,7 +126,15 @@ async function runScope(
   };
   screen.maybeRunAutomaticSubtitleSync(selected, { scope });
   const startState = screen.autoSyncStatus?.state || null;
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await settle(() =>
+    JSON.stringify([
+      aligned,
+      switched,
+      applied,
+      screen.autoSyncStatus?.state || null,
+      screen.autoSyncStatus?.progress ?? null
+    ])
+  );
   const option = (url, selectedOption = true) => ({
     selected: selectedOption,
     entry: { track: { url } }
