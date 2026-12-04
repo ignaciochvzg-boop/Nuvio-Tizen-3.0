@@ -31,6 +31,17 @@ const ON = { constrained: true, settings: { optimizationsEnabled: true } };
 const OFF_NO_OPTIMIZATIONS = { constrained: true, settings: { optimizationsEnabled: false } };
 const OFF_NOT_CONSTRAINED = { constrained: false, settings: { optimizationsEnabled: true } };
 
+// The startup window chains several macrotasks; a fixed sleep is not enough
+// when the whole suite keeps the event loop busy, so wait for the condition
+// with a bounded poll instead.
+async function waitUntil(predicate, { timeoutMs = 4000, stepMs = 5 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, stepMs));
+  }
+  return predicate();
+}
+
 function item(index) {
   return {
     id: `tt${index}`,
@@ -370,7 +381,8 @@ test("gated startup work waits for the first Home paint and then runs past the i
     runAfterHomeStartupWindow(() => (ran += 1), { deps: ON, delayMs: 0, fallbackMs: 60000 });
     assert.equal(ran, 0, "nothing runs before the first Home paint");
     markFirstHomePaint();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(await waitUntil(() => ran === 1), true, "paint + delay releases the work");
+    await new Promise((resolve) => setTimeout(resolve, 40));
     assert.equal(ran, 1, "paint + delay releases the work exactly once");
   } finally {
     resetBootTimingsForTests();
@@ -382,8 +394,9 @@ test("without any Home paint the startup window still runs its work at the fallb
   try {
     let ran = 0;
     runAfterHomeStartupWindow(() => (ran += 1), { deps: ON, delayMs: 0, fallbackMs: 25 });
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    assert.equal(ran, 1);
+    assert.equal(await waitUntil(() => ran === 1), true, "the fallback releases the work");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(ran, 1, "the fallback releases the work exactly once");
   } finally {
     resetBootTimingsForTests();
   }

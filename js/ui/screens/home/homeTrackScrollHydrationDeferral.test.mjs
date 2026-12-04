@@ -22,6 +22,16 @@ const stripImportsAndExports = (source) =>
     .replace(/^import [^;]+;$/gm, "")
     .replace(/^export /gm, "");
 
+// Deferred hydration chains macrotasks after the scroll settle; fixed sleeps
+// are too tight when the whole suite keeps the event loop busy.
+async function waitUntil(predicate, { timeoutMs = 4000, stepMs = 5 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, stepMs));
+  }
+  return predicate();
+}
+
 function buildCombinedHarness({ constants = {}, useManualRaf = false } = {}) {
   const rafQueue = [];
   const nextRaf = (cb) => {
@@ -373,6 +383,7 @@ test("deferred scheduleHomeLazyImageHydration coalesces refreshIndex and viewpor
   });
 
   animating = false;
+  assert.equal(await waitUntil(() => hydrationRuns === 1), true, "first deferred run");
   await new Promise((r) => setTimeout(r, 40));
 
   assert.equal(
@@ -395,6 +406,7 @@ test("deferred scheduleHomeLazyImageHydration coalesces refreshIndex and viewpor
     viewportChanged: false
   });
   animating = false;
+  assert.equal(await waitUntil(() => hydrationRuns === 2), true, "second deferred run");
   await new Promise((r) => setTimeout(r, 40));
 
   assert.equal(hydrationRuns, 2);
