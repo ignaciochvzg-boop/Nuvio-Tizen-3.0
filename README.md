@@ -126,7 +126,7 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
    npm run package:tizen
    ```
 
-   genera el paquete `NuvioTV001_<versión>.wgt` (la versión sale de `package.json`).
+   genera el paquete `NuvioTV001_<versión>.wgt` (la versión sale de `package.json`). La versión del paquete es `X.Y.Z.R`: `X.Y.Z` de `package.json` y `R` la revisión de `fork.json` (p. ej. `1.5.2.1`). Apps2Samsung usa ese cuarto componente para detectar revisiones del fork; si necesitas la versión clásica de 3 componentes, añade `-- --no-four-part-version`.
 
 6. **Firmar** (reemplaza `<alias>` por el de tu certificado):
 
@@ -159,7 +159,7 @@ La app **no se auto-instala**: en Tizen 3.0 una app normal no puede instalar paq
 1. Descarga el `.wgt` **sin firmar** de la [última release del fork](https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0/releases/latest); el release publica también su `.sha256`.
 2. Fírmalo con tu propio certificado e instálalo igual que en [Instalación con Tizen Studio](#instalación-con-tizen-studio) (pasos 6 y 7): **mismo `package id` y mismo certificado de autor**, para que la actualización no borre sesión ni claves.
 
-Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.5.2-t1`). La revisión del fork vive en `fork.json` y se inyecta al compilar como `FORK_REVISION`.
+Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.5.2-t1`). La revisión del fork vive en `fork.json` y se inyecta al compilar como `FORK_REVISION`; además, el `.wgt` declara la versión de paquete `X.Y.Z.R` (p. ej. `1.5.2.1`) para que Apps2Samsung detecte una revisión nueva aunque la versión base no cambie. El aviso interno de la app sigue usando los tags `-tN`.
 
 <a id="claves"></a>
 

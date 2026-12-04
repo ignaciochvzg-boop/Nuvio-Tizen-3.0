@@ -59,6 +59,23 @@ function normalizeVersion(version) {
   return parts.slice(0, 3).join(".");
 }
 
+// Apps2Samsung solo compara la versión que declara config.xml; con tres
+// componentes, dos releases del fork con la misma versión base (v1.5.2-t1 y
+// v1.5.2-t2) parecen idénticas. `--four-part-version` añade la revisión de
+// fork.json como cuarto componente para que el catálogo detecte el cambio.
+async function readForkRevision() {
+  try {
+    const fork = JSON.parse(await readFile(path.join(rootDir, "fork.json"), "utf8"));
+    const revision = Number(fork?.revision);
+    return Number.isFinite(revision) && revision > 0 ? Math.trunc(revision) : 0;
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return 0;
+    }
+    throw error;
+  }
+}
+
 async function pathExists(filePath) {
   try {
     await access(filePath, fsConstants.F_OK);
@@ -500,7 +517,8 @@ function parseArgs(argv) {
       configuredIncludePluginService == null ? false : isTruthy(configuredIncludePluginService),
     signingProfile: process.env.TIZEN_SECURITY_PROFILE || "",
     tizenCli: process.env.TIZEN_CLI || "tizen",
-    serviceMetadataXml: String(process.env.TIZEN_SERVICE_METADATA_XML || "").trim()
+    serviceMetadataXml: String(process.env.TIZEN_SERVICE_METADATA_XML || "").trim(),
+    fourPartVersion: true
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -536,6 +554,10 @@ function parseArgs(argv) {
     } else if (arg === "--service-metadata") {
       options.serviceMetadataXml = String(argv[index + 1] || "").trim();
       index += 1;
+    } else if (arg === "--four-part-version") {
+      options.fourPartVersion = true;
+    } else if (arg === "--no-four-part-version") {
+      options.fourPartVersion = false;
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
@@ -949,7 +971,10 @@ async function packageTizen() {
   await assertDistExists();
 
   const { version: rawVersion } = await readAppMetadata();
-  const version = normalizeVersion(rawVersion);
+  const baseVersion = normalizeVersion(rawVersion);
+  const version = options.fourPartVersion
+    ? `${baseVersion}.${await readForkRevision()}`
+    : baseVersion;
   await stagePackage({ ...options, version });
 
   await mkdir(options.outDir, { recursive: true });
@@ -979,6 +1004,7 @@ async function packageTizen() {
   }
 
   console.log(`Tizen WGT created: ${outputPath}`);
+  console.log(`Tizen package version: ${version}`);
   console.log(`Tizen application id: ${options.appId}`);
   console.log(`Tizen package id: ${options.packageId}`);
   console.log(

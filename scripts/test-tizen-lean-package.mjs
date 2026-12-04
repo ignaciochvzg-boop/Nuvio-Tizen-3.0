@@ -52,6 +52,18 @@ test("paquete Tizen 3.0 lean", async (t) => {
     assert.ok(!configXml.includes(">Nuvio</author>"));
   });
 
+  await t.test("versión de paquete X.Y.Z.R", () => {
+    const { version } = JSON.parse(readFileSync(path.join(rootDir, "package.json"), "utf8"));
+    const fork = JSON.parse(readFileSync(path.join(rootDir, "fork.json"), "utf8"));
+    const revision = Number(fork?.revision) > 0 ? Math.trunc(Number(fork.revision)) : 0;
+    const [major, minor, patch] = String(version).split(".").map(Number);
+    const expected = `${major}.${minor}.${patch}.${revision}`;
+    const match = configXml.match(/<widget\b[^>]*\bversion="([^"]+)"/);
+    assert.ok(match, "config.xml no declara la versión del widget");
+    assert.equal(match[1], expected);
+    assert.equal(wgtName, `NuvioTV001_${expected}.wgt`);
+  });
+
   await t.test("traducciones intactas", () => {
     const distLocales = readdirSync(path.join(rootDir, "dist", "res", "i18n")).filter((n) =>
       n.endsWith(".json")
