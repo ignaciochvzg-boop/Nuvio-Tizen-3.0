@@ -6,7 +6,7 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 
 **Dispositivo de pruebas:** Samsung **UN58MU6120F** (2017, Tizen 3.0, Chromium 47, SoC de un solo núcleo).
 
-**Versión base:** 1.5.2 del proyecto original, integrada vía merge en `sync/1.5.2` (sync desde la base anterior 1.4.4) y verificada: cadena `test:android-parity` completa en verde y build OK (Chrome 47). Release `1.4.4` publicado con el `.wgt` firmado.
+**Versión base:** 1.5.2 del proyecto original, integrada vía merge en `sync/1.5.2` y verificada (build Chrome 47 y `test:android-parity` en verde). Sobre esa base, la fase **V1–V6** añade optimizaciones de rendimiento y calidad de imagen, probadas en la TV (release `v1.5.2-t1`).
 
 ## Estado: qué funciona y qué no
 
@@ -29,7 +29,7 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 
 ## Rendimiento medido (UN58MU6120F)
 
-> Cifras **medidas en 1.4.4** (versión base anterior; no se han re-medido tras el sync a 1.5.2).
+> Cifras **medidas en 1.4.4** (no se han vuelto a medir con números tras el sync a 1.5.2; las 8 pruebas de aceptación de V1–V6 se ejecutaron en la TV y pasaron sin regresión visible).
 
 | Métrica                                               | Resultado                                                     |
 | ----------------------------------------------------- | ------------------------------------------------------------- |
@@ -40,6 +40,41 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 | Reproducción                                          | 1080p en tiempo real, 35 min de buffer, 0 errores             |
 | Pósters / tarjetas del inicio                         | 204×314 / 212×322 (idéntico al original)                      |
 | Almacenamiento                                        | 159 KB en localStorage, 61 MB de heap, sin escrituras a disco |
+
+### Optimizaciones de rendimiento (V1–V6)
+
+Se controlan en **Ajustes → Rendimiento** y vienen **activadas por defecto**.
+Las mejoras que dependen del hardware solo se aplican en TVs restringidas
+(`isPerformanceConstrained`, Tizen 3.0 / 1 GB), de modo que el resto de equipos
+mantiene el comportamiento anterior:
+
+- **Métricas y ajustes (V1):** marcas de arranque (`home:first-paint`,
+  `player:first-frame`…) y overlay con latencia pulsación→pintado p50/p95 y
+  heap. Añade Optimizaciones de rendimiento, Calidad de imágenes y Efectos
+  visuales a Ajustes.
+- **Calidad en Equilibrada (V2):** backdrop de hero y ficha en `w780`, logo
+  `w300` y póster grande de ficha `w342`; las tarjetas siguen ligeras
+  (`w300`/`w185`) y el hero usa la imagen pequeña hasta que se queda en pantalla
+  (dwell de 300 ms), así el arranque no paga la imagen grande.
+- **Copia guardada del Inicio (V3):** snapshot por perfil
+  (`nuvio.homeSnapshot.v1`, ~150 KB, ~12 elementos por fila) que pinta el Inicio
+  antes de que respondan los addons, con refresco en segundo plano, escrituras
+  con debounce, filas progresivas y reintentos cada ~10 min.
+- **Ventana de arranque (V4):** tras el primer pintado, las filas de colección
+  pintan 30 elementos y el resto se completa en tiempo libre (sin tocar “Ver
+  todo”); los intervalos de modo ambiente y sync se pausan con la app oculta o
+  en navegación rápida.
+- **Efectos reducidos (V5a):** opción _Reducidos_ que quita blur y
+  `backdrop-filter` del foco, sustituye el halo por un contorno nítido y elimina
+  transiciones de tamaño/posición; el blur funcional de spoilers se conserva.
+- **Variables CSS (V5b):** la resolución estática no es equivalente (61
+  variables se publican en runtime y 12 no tienen valor estático), así que se
+  mantiene `css-vars-ponyfill`; el análisis reproducible queda en
+  `scripts/audit-css-vars.mjs`.
+
+Las 8 pruebas de aceptación (arranque, imágenes, snapshot, filas de 30, ventana
+de arranque, efectos reducidos, persistencia e instalación encima) se
+ejecutaron en la TV Tizen 3.0 y pasaron.
 
 ## Instalación
 
@@ -98,10 +133,10 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
 La app **no se auto-instala**: en Tizen 3.0 una app normal no puede instalar paquetes, y el `.wgt` firmado solo se instala en las TV incluidas en el DUID del certificado con el que se firmó. Por eso la app **avisa cuando sale una versión nueva** y te explica cómo actualizar.
 
 1. Cuando haya una versión nueva (p. ej. `v1.4.5-t1`), la TV muestra un aviso con tres opciones: **Cómo actualizar** (abre esta guía en un QR para escanear con el teléfono), **Más tarde** (se vuelve a avisar en la próxima comprobación) y **No avisar de esta versión**.
-2. En el PC, descarga el `.wgt` de la [última release del fork](https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0/releases/latest).
+2. En el PC, descarga el `.wgt` **sin firmar** de la [última release del fork](https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0/releases/latest). El fork publica `NuvioTV001_<versión>.wgt` sin firmar junto a su SHA-256: tendrás que firmarlo con tu propio certificado.
 3. Firma e instala igual que en [Instalación](#instalación) (pasos 6 y 7): **mismo `package id` y mismo certificado de autor**, para que la actualización no borre sesión ni claves.
 
-Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.4.4-t1`): el `config.xml` de Tizen solo admite versiones numéricas `x.y.z`, así que la revisión del fork vive aparte en `fork.json` (se inyecta al compilar como `FORK_REVISION`).
+Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.5.2-t1`): el `config.xml` de Tizen solo admite versiones numéricas `x.y.z`, así que la revisión del fork vive aparte en `fork.json` (se inyecta al compilar como `FORK_REVISION`).
 
 <a id="claves"></a>
 
@@ -141,6 +176,8 @@ Instalar un `.wgt` nuevo **encima** (mismo package id y mismo certificado) conse
 - Paquete lean para Tizen 3.0: sin EngineFS/Plugin service, sin QuickJS/WASM/plugin-worker (Chromium 47 no soporta WebAssembly).
 - Autor propio en `config.xml`; se conserva el package id (`NuvioTV001`) para que actualizar no borre sesión ni claves.
 - Prueba automática del contenido del paquete (`npm run test:tizen-lean`).
+- Optimizaciones de rendimiento V1–V6 (métricas, calidad de imagen, snapshot del Inicio, ventana de arranque de 30 elementos, efectos reducidos) descritas en [Optimizaciones de rendimiento](#optimizaciones-de-rendimiento-v1v6).
+- Los releases del fork publican el `.wgt` **sin firmar** (más su SHA-256): cada usuario lo firma con su propio certificado, así que el DUID de la TV es el suyo.
 - Ocultación de fuentes no reproducibles (Ajustes → Reproducción → «Ocultar fuentes no reproducibles»): _Básico_ aplica reglas sin red (contenedores `iso/rar/zip/…`, AV1, 4K en paneles sin UHD, sin enlace utilizable) y _Completo_ (por defecto) además verifica cada enlace visible con una petición ligera `Range: bytes=0-1` a la que se aborta la respuesta en cuanto llegan las cabeceras. **Nota:** algunos servicios de debrid contabilizan esa petición como un acceso; usa _Básico_ si tu proveedor la penaliza. Al final de la lista aparece «N fuentes ocultas — Mostrar» para revertir los falsos positivos.
 
 ## Limitaciones conocidas

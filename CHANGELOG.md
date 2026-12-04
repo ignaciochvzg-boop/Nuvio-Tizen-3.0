@@ -1,5 +1,12 @@
 ## Fork Tizen 3.0 — lean build
 
+### Rendimiento y calidad de imagen V1–V6 (1.5.2-t1)
+
+- Rendimiento estilo StremioK en Ajustes → Rendimiento (activado por defecto): métricas de arranque y overlay con p50/p95, copia guardada del Inicio por perfil (~150 KB, pintado inmediato y refresco en segundo plano), ventana de arranque de 30 elementos con restauración en tiempo libre, intervalos de modo ambiente/sync pausados con la app oculta, y efectos reducidos (sin blur de foco, outline nítido, sin transiciones de tamaño/posición)
+- Calidad de imágenes en modo Equilibrada solo para TVs restringidas: backdrop de hero/ficha en `w780`, logo `w300` y póster de ficha `w342`; las tarjetas y los equipos no restringidos mantienen sus tamaños
+- Variables CSS: la resolución estática se midió y no es equivalente (61 nombres publicados en runtime, 12 sin valor estático), así que se conserva `css-vars-ponyfill`; queda `scripts/audit-css-vars.mjs` como análisis reproducible
+- Release `v1.5.2-t1`: el `.wgt` se publica **sin firmar** con su SHA-256 para que cada usuario lo firme con su certificado; instalado encima conserva sesión, claves y progreso
+
 ### Cambios del fork
 
 - Paquete lean para Tizen 3.0: sin EngineFS/Plugin service, sin QuickJS/WASM/plugin-worker (Chromium 47 no soporta WebAssembly); el `.wgt` baja de 8.05 MB a 5.34 MB
