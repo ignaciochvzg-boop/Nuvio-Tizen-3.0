@@ -4,6 +4,7 @@
 import { I18n } from "../../../i18n/index.js";
 import { PerformanceSettingsStore } from "../../../data/local/performanceSettingsStore.js";
 import { syncPerfOverlay } from "../../../core/perf/perfTrace.js";
+import { applyPerformanceEffectsClass } from "../../../core/perf/performanceEffectsClass.js";
 
 const t = (key, params = {}, fallback = key) => I18n.t(key, params, { fallback });
 
@@ -12,6 +13,8 @@ export function registerPerformanceSettingsActions(screen) {
     PerformanceSettingsStore.set({
       optimizationsEnabled: !PerformanceSettingsStore.get().optimizationsEnabled
     });
+    // V5a: the reduced-effects stylesheet keys off this toggle too.
+    applyPerformanceEffectsClass();
   });
   screen.actionMap.set("performance:imageQuality", () => {
     screen.openOptionDialog({
@@ -38,6 +41,8 @@ export function registerPerformanceSettingsActions(screen) {
       returnFocusKey: "performance:visualEffects",
       onSelect: (option) => {
         PerformanceSettingsStore.set({ visualEffects: String(option.id) });
+        // V5a: css/tizen3-perf.css follows the selection without a restart.
+        applyPerformanceEffectsClass();
       }
     });
   });

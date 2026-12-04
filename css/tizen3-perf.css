@@ -1,0 +1,63 @@
+/* V5a — Tizen 3.0 reduced-effects pass (StremioK-inspired).
+   Loaded last: index.html links it after themes.css and the build appends it
+   after themes.css inside bundle.css. Active only when <html> carries
+   `tizen3` (added by the Tizen launch script in index.html) AND
+   `effects-reduced`, which js/core/perf/performanceEffectsClass.js toggles
+   only for a performance-constrained profile with "Optimizaciones de
+   rendimiento" on and "Efectos visuales" = Reduced (the default). Turning
+   the setting to Complete removes the class and restores the exact legacy
+   cascade - every rule below is an override, never a base rule.
+
+   What the pass does:
+   - no backdrop-filter anywhere (focus rings, opening panels, overlays);
+   - focus feedback is an outline instead of a (large) box-shadow;
+   - transitions never animate layout properties (width/height/left/top/
+     padding/flex-basis): the property list is narrowed to paint/composite
+     ones, which also neutralises any `transition: all`;
+   - will-change: auto on every element except the scrollers that actually
+     move (Home tracks, Home rows viewport, settings scrollers).
+
+   Functional blur that hides spoilers (Next-Up card, episode thumbnail) is
+   a `filter: blur()` on artwork, not a backdrop-filter, and stays. No rule
+   here touches scrolling or settleRowScroll. */
+
+html.tizen3.effects-reduced *,
+html.tizen3.effects-reduced *::before,
+html.tizen3.effects-reduced *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition-property:
+    opacity, transform, visibility, background-color, color, border-color !important;
+  will-change: auto !important;
+}
+
+/* The elements that actually scroll keep their promotion. */
+html.tizen3.effects-reduced .home-track,
+html.tizen3.effects-reduced .home-modern-rows-scroll,
+html.tizen3.effects-reduced .settings-content,
+html.tizen3.effects-reduced .settings-trakt-scroll-area,
+html.tizen3.effects-reduced .settings-dialog-list {
+  will-change: transform !important;
+}
+
+/* Focus: outline instead of box-shadow rings (the ring pseudo-elements lose
+   their inset shadow too, so the outline is the only feedback). */
+html.tizen3.effects-reduced .focused,
+html.tizen3.effects-reduced :focus {
+  box-shadow: none !important;
+  outline: 2px solid var(--focus-color, #fff) !important;
+}
+
+html.tizen3.effects-reduced .focused::before,
+html.tizen3.effects-reduced .focused::after,
+html.tizen3.effects-reduced :focus::before,
+html.tizen3.effects-reduced :focus::after {
+  box-shadow: none !important;
+}
+
+/* :focus-visible is unknown to Chromium 47 (Tizen 3.0), so it lives in its
+   own rule: an unknown pseudo-class would drop the whole selector list. */
+html.tizen3.effects-reduced :focus-visible {
+  box-shadow: none !important;
+  outline: 2px solid var(--focus-color, #fff) !important;
+}

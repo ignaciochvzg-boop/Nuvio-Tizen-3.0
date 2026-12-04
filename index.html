@@ -32,6 +32,9 @@
         }
 
         root.__NUVIO_PLATFORM__ = "tizen";
+        // V5a: identity hook for css/tizen3-perf.css (loaded last, active
+        // only with html.tizen3 + effects-reduced).
+        document.documentElement.classList.add("tizen3");
         var viewport = document.querySelector("meta[name='viewport']");
         if (!viewport) {
           viewport = document.createElement("meta");
@@ -51,6 +54,8 @@
     <link rel="stylesheet" href="css/layout.css?v=20260509s" />
     <link rel="stylesheet" href="css/components.css?v=20260531supporters2" />
     <link rel="stylesheet" href="css/themes.css?v=20260509s" />
+    <!-- V5a: reduced-effects overrides, must stay the last stylesheet. -->
+    <link rel="stylesheet" href="css/tizen3-perf.css?v=20261203v5a" />
   </head>
   <body>
     <script src="boot-guard.js"></script>

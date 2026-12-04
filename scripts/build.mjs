@@ -493,10 +493,17 @@ async function buildCSS() {
   const orderedFiles = ["base.css", "layout.css", ...componentFiles];
   const orderedSet = new Set([...orderedFiles, "components.css", BUNDLED_CSS_FILE]);
   const extraFiles = files
-    .filter((file) => file.endsWith(".css") && !orderedSet.has(file) && file !== "themes.css")
+    .filter(
+      (file) =>
+        file.endsWith(".css") &&
+        !orderedSet.has(file) &&
+        file !== "themes.css" &&
+        file !== "tizen3-perf.css"
+    )
     .sort();
-  const finalOrder = [...orderedFiles, ...extraFiles, "themes.css"].filter((file) =>
-    files.includes(file)
+  // V5a: the reduced-effects sheet goes after themes.css so its overrides win.
+  const finalOrder = [...orderedFiles, ...extraFiles, "themes.css", "tizen3-perf.css"].filter(
+    (file) => files.includes(file)
   );
 
   const remoteImports = [];

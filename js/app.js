@@ -29,6 +29,7 @@ import { renderAddonRemotePage } from "./bootstrap/renderAddonRemotePage.js";
 import { warmStreamingLibs } from "./runtime/loadStreamingLibs.js";
 import { runAfterFirstHomePaint } from "./runtime/startupScheduler.js";
 import { runAfterHomeStartupWindow } from "./ui/screens/home/homeCatalogResilience.js";
+import { applyPerformanceEffectsClass } from "./core/perf/performanceEffectsClass.js";
 import { Platform } from "./platform/index.js";
 import { TizenCapabilities } from "./platform/tizen/tizenCapabilities.js";
 import { PluginServiceClient } from "./platform/pluginServiceClient.js";
@@ -349,6 +350,9 @@ function applyPerformanceMode() {
   document.body.classList.toggle("legacy-webos38", legacyWebOs38);
   document.documentElement.classList.toggle("legacy-tizen", legacyTizen);
   document.body.classList.toggle("legacy-tizen", legacyTizen);
+  // V5a: css/tizen3-perf.css keys off html.tizen3.effects-reduced (see
+  // js/core/perf/performanceEffectsClass.js for the gate).
+  applyPerformanceEffectsClass();
   ["no-flex-gap", "no-css-grid", "no-aspect-ratio", "no-css-math", "no-backdrop-filter"].forEach(
     (className) => {
       document.body.classList.toggle(className, rootClasses.contains(className));
