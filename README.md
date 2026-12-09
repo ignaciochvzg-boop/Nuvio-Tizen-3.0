@@ -110,6 +110,43 @@ Las dependencias nuevas mantienen las licencias de sus proyectos: `cheerio`
 (MIT) y `crypto-js` (MIT). Los proveedores que añadas conservan la licencia que
 decida su autor; este fork no los redistribuye.
 
+### Ejemplo mínimo que funciona
+
+En [`examples/community-provider/`](examples/community-provider/) hay un
+repositorio completo listo para probar. Añade esta URL en **Ajustes →
+Proveedores de la comunidad (beta) → Añadir repositorio**:
+
+```
+https://raw.githubusercontent.com/ignaciochvzg-boop/Nuvio-Tizen-3.0/tizen3-lean/examples/community-provider/manifest.json
+```
+
+`manifest.json` es el contrato de Nuvio (sin campos extra obligatorios):
+
+```json
+{
+  "name": "Ejemplo Nuvio ES5",
+  "version": "1.0.0",
+  "scrapers": [
+    {
+      "id": "ejemplo",
+      "name": "Ejemplo",
+      "version": "1.0.0",
+      "filename": "provider.js",
+      "supportedTypes": ["movie", "series"],
+      "enabled": true
+    }
+  ]
+}
+```
+
+`filename` es relativo a la URL del manifiesto. El código se descarga **tal
+cual** y se ejecuta en Chrome 47, así que tiene que ser **ES5 puro** (sin
+`async/await`, funciones flecha, `?.`, `??`, plantillas, spread ni clases) y
+exponer `module.exports.getStreams(tmdbId, mediaType, season, episode)`
+devolviendo un array de objetos con `url`. La mayoría de repositorios públicos
+están escritos en JavaScript moderno y fallarán con `SyntaxError` en esta TV;
+hay que transpilarlos antes de publicarlos.
+
 ## Instalar con Apps2Samsung (sin Tizen Studio)
 
 [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) (licencia MIT) instala apps de Tizen en la TV desde Windows, Linux, macOS, Android o iPhone, sin abrir Tizen Studio. Créditos al proyecto [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung).
