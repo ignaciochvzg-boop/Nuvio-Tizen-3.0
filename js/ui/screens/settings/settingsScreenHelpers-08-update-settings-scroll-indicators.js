@@ -136,6 +136,7 @@ import { showAppUpdatePrompt } from "../../components/appUpdatePrompt.js";
 import { getScrollMax, getScrollPosition } from "./settingsScreenHelpers-07-normalize-tmdb-language-code.js";
 import { SECTION_META } from "./settingsScreenHelpers-03-clamp-subtitle-text-opacity.js";
 import { arePluginsSupported } from "./settingsScreenHelpers-04-row-icons.js";
+import { isPluginEs5Supported } from "../../../core/plugins-es5/pluginEs5Manager.js";
 
 function toggleIndicatorState(frame, container, backward, forward) {
   if (container._settingsCanScrollBackward !== backward) {
@@ -323,6 +324,9 @@ export function getVisibleSections(model) {
       return false;
     }
     if (section.id === "plugins" && !arePluginsSupported()) {
+      return false;
+    }
+    if (section.id === "community" && !isPluginEs5Supported()) {
       return false;
     }
     // Android keeps Fusion/stream presentation controls inside the advanced

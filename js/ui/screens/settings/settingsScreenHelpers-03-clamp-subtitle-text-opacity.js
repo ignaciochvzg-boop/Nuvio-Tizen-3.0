@@ -313,6 +313,13 @@ export const SECTION_META = [
     subtitle: "Add-ons, plugins, catalogs, and discovery sources"
   },
   {
+    id: "community",
+    labelKey: "settings.sections.community.label",
+    label: "Community providers",
+    subtitleKey: "settings.sections.community.subtitle",
+    subtitle: "Third-party ES5 stream providers for older Tizen TVs"
+  },
+  {
     id: "plugins",
     labelKey: "settings.sections.plugins.label",
     subtitleKey: "settings.sections.plugins.subtitle",
@@ -363,6 +370,7 @@ export const SECTION_ICONS = {
   appearance: "palette",
   layout: "grid_view",
   contentDiscovery: "explore",
+  community: "extension",
   plugins: "build",
   integration: "link",
   streams: "style",

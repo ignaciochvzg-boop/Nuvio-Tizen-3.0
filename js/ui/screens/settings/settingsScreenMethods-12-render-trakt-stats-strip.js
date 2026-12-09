@@ -1,6 +1,7 @@
 import { renderAmbientSection } from "./settingsAmbientSection.js";
 import { renderWatchPartySection } from "./settingsWatchPartySection.js";
 import { renderKeysSection } from "./settingsKeysSection.js";
+import { renderCommunitySection } from "./settingsCommunitySection.js";
 /* eslint-disable no-unused-vars */
 import * as internals from "./settingsScreenContext.js";
 
@@ -198,13 +199,18 @@ export function createSettingsScreenMethods12() {
       if (section.id === "ambient") return renderAmbientSection.call(this);
       if (section.id === "layout") return this.renderLayoutSection(model);
       if (section.id === "contentDiscovery") return this.renderContentDiscoverySection();
+      if (section.id === "community") return renderCommunitySection.call(this, model);
       if (section.id === "plugins") return this.renderPluginsSection(model);
       if (section.id === "integration") return this.renderIntegrationSection(model);
       if (section.id === "streams") return this.renderStreamsSection(model);
       if (section.id === "playback") return this.renderPlaybackSection(model);
       if (section.id === "trakt") return this.renderTrackingSection();
       if (section.id === "advanced") return this.renderAdvancedSection(model);
-      if (section.id === "keys") return renderKeysSection.call(this, SECTION_META.find((item) => item.id === "keys"));
+      if (section.id === "keys")
+        return renderKeysSection.call(
+          this,
+          SECTION_META.find((item) => item.id === "keys")
+        );
       return this.renderAboutSection(model);
     },
     async render({ refreshModel = true, skipUnchangedContent = false, cacheOnly = false } = {}) {

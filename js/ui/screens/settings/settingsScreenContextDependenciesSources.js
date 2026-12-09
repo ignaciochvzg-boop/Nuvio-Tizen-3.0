@@ -110,6 +110,8 @@ export { CW_DISPLAY_SNAPSHOT_KEY, CW_ENRICHMENT_CACHE_KEY } from "../home/homeCo
 
 export { I18n } from "../../../i18n/index.js";
 
+export { PluginEs5Manager, isPluginEs5Supported } from "../../../core/plugins-es5/pluginEs5Manager.js";
+
 export { isContentRtl } from "../../../core/util/contentTextDirection.js";
 
 export { PluginManager } from "../../../core/player/pluginManager.js";
