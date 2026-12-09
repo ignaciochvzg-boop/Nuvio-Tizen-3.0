@@ -4,6 +4,7 @@ import { addonRepository } from "./addonRepository.js";
 import { StreamApi } from "../remote/api/streamApi.js";
 import { MetaApi } from "../remote/api/metaApi.js";
 import { PluginManager } from "../../core/player/pluginManager.js";
+import { PluginEs5Manager } from "../../core/plugins-es5/pluginEs5Manager.js";
 import { mapPluginStreamGroup } from "../../core/player/pluginStreamMapping.js";
 import {
   cleanLocalPluginVideoId,
@@ -504,7 +505,9 @@ class StreamRepository {
                 const stampedGroup = Number.isFinite(Number(group?.requestDurationMs))
                   ? group
                   : { ...group, requestDurationMs: Date.now() - attemptStartedAt };
-                const checked = await prepareDebridGroup(stampedGroup, () => false, { present: false });
+                const checked = await prepareDebridGroup(stampedGroup, () => false, {
+                  present: false
+                });
                 if (
                   !acceptPluginChunks ||
                   this.localPluginSearchPaused ||
@@ -596,7 +599,10 @@ class StreamRepository {
 
   async getPluginStreams(type, videoId, options = {}) {
     const rawVideoId = String(videoId || "").trim();
-    if (!PluginManager.hasCompatibleScrapers(type)) {
+    const quickJsAvailable = PluginManager.hasCompatibleScrapers(type);
+    const communityAvailable =
+      PluginEs5Manager.isEnabled() && PluginEs5Manager.hasCompatibleProviders(type);
+    if (!quickJsAvailable && !communityAvailable) {
       return [];
     }
 
@@ -640,7 +646,19 @@ class StreamRepository {
       onGroup: (result) => options?.onPluginGroup?.(mapPluginStreamGroup(result))
     });
 
-    return pluginResults.map(mapPluginStreamGroup);
+    const communityResults = communityAvailable
+      ? await PluginEs5Manager.getStreams({
+          tmdbId: pluginRequest.tmdbId,
+          mediaType: pluginRequest.mediaType,
+          season: pluginEpisode.season,
+          episode: pluginEpisode.episode,
+          signal: options?.signal || null,
+          forceRefresh: options?.forceRefresh === true,
+          onGroup: (result) => options?.onPluginGroup?.(mapPluginStreamGroup(result))
+        })
+      : [];
+
+    return [...pluginResults, ...communityResults].map(mapPluginStreamGroup);
   }
 
   buildStreamUrl(baseUrl, type, videoId) {
