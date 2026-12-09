@@ -76,6 +76,40 @@ Las 8 pruebas de aceptación (arranque, imágenes, snapshot, filas de 30, ventan
 de arranque, efectos reducidos, persistencia e instalación encima) se
 ejecutaron en la TV Tizen 3.0 y pasaron.
 
+## Proveedores de la comunidad (beta)
+
+Esta función permite ejecutar **proveedores de streaming de la comunidad** en
+Tizen 3.0 sin QuickJS ni WebAssembly, mediante un worker clásico compatible con
+Chromium 47. Está **desactivada por defecto** y solo aparece en Ajustes cuando
+la TV no puede usar el runtime de plugins oficial (Tizen anterior a 5.0).
+
+- **No incluye ningún repositorio.** Añades tú la URL de un `manifest.json`
+  compatible con Nuvio (el mismo contrato que usa la app oficial: `scrapers[]`
+  con `id`, `name`, `version` y `filename`). El repositorio recibe un UUID local
+  y cada proveedor se identifica como `repositoryId:providerId`.
+- **Bajo tu responsabilidad.** Los proveedores son código de terceros, no forman
+  parte de Nuvio ni de este fork. Se ejecutan en la TV y pueden acceder a la
+  red. Añade solo repositorios que conozcas y revisa su licencia y origen.
+- **Aislamiento:** cada proveedor corre en su propio worker y se termina al
+  acabar. Un error, un bloqueo o un tiempo de espera (~6 s por proveedor,
+  configurable en código) devuelve una lista vacía sin detener a los demás.
+- **Red y formato:** las peticiones pasan por un puente XHR en el hilo de la
+  página (Chromium 47 no tiene `fetch`). El worker incluye `cheerio` y
+  `crypto-js` mediante `require`, igual que los proveedores publicados.
+- **Caché por sesión:** los resultados se guardan 10 minutos por perfil, título,
+  temporada, episodio y conjunto de proveedores activos.
+- **Filtro existente:** las fuentes comunitarias pasan por el mismo
+  `classifyStream`/`probeStreamUrl` que el resto; no se duplica esa lógica.
+- **Rendimiento:** el prototipo QuickJS/WASM medido en esta TV tardaba ~40–45 s
+  en scrapear y ~55–60 s hasta el primer resultado. El motor nativo ES5 de este
+  worker fue **entre 20 y 100 veces más rápido** en la misma prueba, según el
+  tamaño de la página; aun así el scraping en un SoC de un solo núcleo es lento
+  y la función es experimental.
+
+Las dependencias nuevas mantienen las licencias de sus proyectos: `cheerio`
+(MIT) y `crypto-js` (MIT). Los proveedores que añadas conservan la licencia que
+decida su autor; este fork no los redistribuye.
+
 ## Instalar con Apps2Samsung (sin Tizen Studio)
 
 [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung) (licencia MIT) instala apps de Tizen en la TV desde Windows, Linux, macOS, Android o iPhone, sin abrir Tizen Studio. Créditos al proyecto [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung).
@@ -206,8 +240,8 @@ Instalar un `.wgt` nuevo **encima** (mismo package id y mismo certificado) conse
 
 ## Limitaciones conocidas
 
-- **Torrents/P2P y plugins JS no existen en Tizen 3.0**: el paquete lean no incluye los servicios EngineFS/Plugin ni QuickJS/WASM (Chromium 47 no soporta WebAssembly).
-- **Plugins/scrapers de Nuvio (ejecución en la TV)**: se investigó ejecutar el runtime de plugins de Nuvio (QuickJS) dentro de la TV con un prototipo aislado. La carga del runtime y la memoria fueron aceptables, pero el tiempo de scraping (CPU) resultó demasiado alto para un uso práctico en Tizen 3.0 (~40–45 s de scrape y ~55–60 s hasta el primer resultado; medición de un solo prototipo, no exhaustiva). Por eso esta función no está disponible. Los addons HTTP (Stremio) sí funcionan con normalidad.
+- **Torrents/P2P y plugins JS de QuickJS no existen en Tizen 3.0**: el paquete lean no incluye los servicios EngineFS/Plugin ni QuickJS/WASM (Chromium 47 no soporta WebAssembly). Como alternativa experimental existe [Proveedores de la comunidad (beta)](#proveedores-de-la-comunidad-beta), desactivado por defecto y sin repositorios incluidos.
+- **Plugins/scrapers de Nuvio (ejecución QuickJS en la TV)**: se investigó ejecutar el runtime de plugins de Nuvio (QuickJS) dentro de la TV con un prototipo aislado. La carga del runtime y la memoria fueron aceptables, pero el tiempo de scraping (CPU) resultó demasiado alto para un uso práctico en Tizen 3.0 (~40–45 s de scrape y ~55–60 s hasta el primer resultado; medición de un solo prototipo, no exhaustiva). Por eso el runtime QuickJS sigue desactivado; la vía ES5 de la sección anterior es la única disponible. Los addons HTTP (Stremio) sí funcionan con normalidad.
 - **Debrid sin probar**: Real-Debrid y similares no se han probado en este equipo; no se afirma ni que funcionen ni que fallen.
 - **`crypto-js` está deprecado**: se mantiene por compatibilidad con Chromium 47, donde WebCrypto completo no está garantizado.
 - **No se auto-actualiza**: en Tizen 3.0 una app normal no puede instalar paquetes (la app avisa y explica cómo actualizar, ver [Actualizar](#actualizar)); además, el `.wgt` firmado solo se instala en las TV incluidas en el DUID del certificado con el que se firmó.
