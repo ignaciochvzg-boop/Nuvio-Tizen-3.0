@@ -14,6 +14,7 @@ import { writeRuntimeEnvScriptFile } from "./envProperties.mjs";
 import { buildI18nBundles } from "./buildI18nBundles.mjs";
 import { babelLegacyPass, verifyLegacySyntax } from "./babelLegacyPass.mjs";
 import { assSubtitleRuntimeSource } from "./assSubtitleRuntime.mjs";
+import { ES5_WORKER_POLYFILLS } from "../js/core/plugins-es5/es5WorkerPolyfills.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -673,6 +674,30 @@ async function buildPluginRuntimeAssets() {
   await buildQuickJsMvpWasm();
 }
 
+// Classic Web Worker for the Tizen 3.0 community providers (no QuickJS/WASM).
+// The ES5 polyfill banner mirrors the measured POC and must run before cheerio
+// evaluates; see js/core/plugins-es5/es5WorkerPolyfills.js and
+// .tizen-private/POC_QUICKJS.md.
+async function buildPluginEs5RuntimeAssets() {
+  console.log("building ES5 community provider worker...");
+  await mkdir(path.join(distDir, "assets", "runtime"), { recursive: true });
+  await build({
+    entryPoints: [path.join(rootDir, "js", "core", "plugins-es5", "pluginRuntimeEs5Worker.js")],
+    outfile: path.join(distDir, "assets", "runtime", "plugins-es5-worker.js"),
+    bundle: true,
+    platform: "browser",
+    format: "iife",
+    ...legacyScriptTarget,
+    banner: { js: `"use strict";\n${ES5_WORKER_POLYFILLS}` },
+    minify: !debugBundle,
+    legalComments: "none"
+  });
+  await cp(
+    path.join(rootDir, "node_modules", "cheerio", "LICENSE"),
+    path.join(distDir, "assets", "libs", "cheerio.LICENSE")
+  );
+}
+
 // The QuickJS WASM embedded in quickjs-emscripten needs sign-ext, non-trapping
 // float-to-int and bulk memory (Chrome 74/75), and passes i64 to its imports,
 // which needs wasm BigInt integration (Chrome 85). Older engines (Tizen 5.0-6.0,
@@ -934,6 +959,7 @@ async function runBuild() {
     ]);
     await buildAssSubtitleLibrary();
     await buildPluginRuntimeAssets();
+    await buildPluginEs5RuntimeAssets();
     await buildSubtitleAutoSyncWorker();
     await cp(
       path.join(rootDir, "node_modules", "libbitsub", "pkg", "libbitsub_bg.wasm"),

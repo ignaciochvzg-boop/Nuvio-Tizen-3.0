@@ -26,6 +26,7 @@ const TRANSFORM_FILES = [
   "assets/libs/ass.min.js",
   "assets/libs/quickjs-emscripten.global.js",
   "assets/runtime/plugin-worker.js",
+  "assets/runtime/plugins-es5-worker.js",
   "assets/runtime/subtitle-autosync-worker.js"
 ];
 
@@ -149,9 +150,13 @@ function findChrome47Issues(ast) {
       issues.push(typeIssue);
       return;
     }
-    if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression" ||
-        node.type === "ArrowFunctionExpression" || node.type === "ObjectMethod" ||
-        node.type === "ClassMethod") {
+    if (
+      node.type === "FunctionDeclaration" ||
+      node.type === "FunctionExpression" ||
+      node.type === "ArrowFunctionExpression" ||
+      node.type === "ObjectMethod" ||
+      node.type === "ClassMethod"
+    ) {
       if (node.async) issues.push("async function (Chrome 55)");
     }
     if (node.type === "ForOfStatement" && node.await) {
@@ -160,23 +165,33 @@ function findChrome47Issues(ast) {
     if (node.type === "LogicalExpression" && node.operator === "??") {
       issues.push("nullish coalescing ?? (Chrome 80)");
     }
-    if ((node.type === "BinaryExpression" || node.type === "AssignmentExpression") &&
-        node.operator === "**") {
+    if (
+      (node.type === "BinaryExpression" || node.type === "AssignmentExpression") &&
+      node.operator === "**"
+    ) {
       issues.push("exponentiation operator ** (Chrome 52)");
     }
-    if (node.type === "AssignmentExpression" &&
-        (node.operator === "&&=" || node.operator === "||=" || node.operator === "??=")) {
+    if (
+      node.type === "AssignmentExpression" &&
+      (node.operator === "&&=" || node.operator === "||=" || node.operator === "??=")
+    ) {
       issues.push("logical assignment (Chrome 85)");
     }
-    if (node.type === "ObjectExpression" &&
-        node.properties.some((property) => property && property.type === "SpreadElement")) {
+    if (
+      node.type === "ObjectExpression" &&
+      node.properties.some((property) => property && property.type === "SpreadElement")
+    ) {
       issues.push("object spread {...x} (Chrome 60)");
     }
     if (node.type === "RegExpLiteral") {
       issues.push(...regexChrome47Issues(node));
     }
-    if (node.type === "NumericLiteral" && node.extra && typeof node.extra.raw === "string" &&
-        node.extra.raw.includes("_")) {
+    if (
+      node.type === "NumericLiteral" &&
+      node.extra &&
+      typeof node.extra.raw === "string" &&
+      node.extra.raw.includes("_")
+    ) {
       issues.push("numeric separator 1_000 (Chrome 75)");
     }
   });
@@ -201,9 +216,7 @@ function hasUseStrict(body) {
   return Boolean(
     body &&
     body.directives &&
-    body.directives.some(
-      (directive) => directive.value && directive.value.value === "use strict"
-    )
+    body.directives.some((directive) => directive.value && directive.value.value === "use strict")
   );
 }
 
@@ -238,9 +251,7 @@ function findSloppyScopeIssues(ast) {
       case "ArrowFunctionExpression":
         childStrict =
           strict ||
-          (node.body && node.body.type === "BlockStatement"
-            ? hasUseStrict(node.body)
-            : false);
+          (node.body && node.body.type === "BlockStatement" ? hasUseStrict(node.body) : false);
         break;
       case "ClassDeclaration":
       case "ClassExpression":
@@ -251,9 +262,7 @@ function findSloppyScopeIssues(ast) {
         break;
       case "VariableDeclaration":
         if (!strict && (node.kind === "let" || node.kind === "const")) {
-          issues.push(
-            `${node.kind} in sloppy scope (Chrome 47 requires strict mode)`
-          );
+          issues.push(`${node.kind} in sloppy scope (Chrome 47 requires strict mode)`);
         }
         break;
       default:
@@ -294,9 +303,7 @@ export async function verifyLegacySyntax({ distDir }) {
       failures.push(`${relativePath}: parse error: ${error.message}`);
       continue;
     }
-    const issues = Array.from(
-      new Set([...findChrome47Issues(ast), ...findSloppyScopeIssues(ast)])
-    );
+    const issues = Array.from(new Set([...findChrome47Issues(ast), ...findSloppyScopeIssues(ast)]));
     for (const issue of issues) {
       failures.push(`${relativePath}: ${issue}`);
     }
