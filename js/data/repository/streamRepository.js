@@ -5,6 +5,7 @@ import { StreamApi } from "../remote/api/streamApi.js";
 import { MetaApi } from "../remote/api/metaApi.js";
 import { PluginManager } from "../../core/player/pluginManager.js";
 import { PluginEs5Manager } from "../../core/plugins-es5/pluginEs5Manager.js";
+import { PluginNativeRuntime } from "../../core/plugins-es5/pluginUserRuntime.js";
 import { mapPluginStreamGroup } from "../../core/player/pluginStreamMapping.js";
 import {
   cleanLocalPluginVideoId,
@@ -599,10 +600,15 @@ class StreamRepository {
 
   async getPluginStreams(type, videoId, options = {}) {
     const rawVideoId = String(videoId || "").trim();
-    const quickJsAvailable = PluginManager.hasCompatibleScrapers(type);
+    // On Tizen 3.0 the QuickJS/WASM runtime cannot start; the native layer runs
+    // the same user scrapers in a classic worker. When QuickJS is available it
+    // keeps being the only owner of those scrapers to avoid double execution.
+    const nativeActive = PluginNativeRuntime.isActive();
+    const quickJsAvailable = !nativeActive && PluginManager.hasCompatibleScrapers(type);
+    const nativeAvailable = nativeActive && PluginNativeRuntime.hasCompatibleProviders(type);
     const communityAvailable =
       PluginEs5Manager.isEnabled() && PluginEs5Manager.hasCompatibleProviders(type);
-    if (!quickJsAvailable && !communityAvailable) {
+    if (!quickJsAvailable && !nativeAvailable && !communityAvailable) {
       return [];
     }
 
@@ -635,16 +641,30 @@ class StreamRepository {
       options?.episode ?? null
     );
 
-    const pluginResults = await PluginManager.executeScrapersStreaming({
-      tmdbId: pluginRequest.tmdbId,
-      mediaType: pluginRequest.mediaType,
-      season: pluginEpisode.season,
-      episode: pluginEpisode.episode,
-      signal: options?.signal || null,
-      priorityBingeGroup: options?.priorityBingeGroup || null,
-      preferredPluginOnly: options?.preferredPluginOnly === true,
-      onGroup: (result) => options?.onPluginGroup?.(mapPluginStreamGroup(result))
-    });
+    const pluginResults = quickJsAvailable
+      ? await PluginManager.executeScrapersStreaming({
+          tmdbId: pluginRequest.tmdbId,
+          mediaType: pluginRequest.mediaType,
+          season: pluginEpisode.season,
+          episode: pluginEpisode.episode,
+          signal: options?.signal || null,
+          priorityBingeGroup: options?.priorityBingeGroup || null,
+          preferredPluginOnly: options?.preferredPluginOnly === true,
+          onGroup: (result) => options?.onPluginGroup?.(mapPluginStreamGroup(result))
+        })
+      : [];
+
+    const nativeResults = nativeAvailable
+      ? await PluginNativeRuntime.getStreams({
+          tmdbId: pluginRequest.tmdbId,
+          mediaType: pluginRequest.mediaType,
+          season: pluginEpisode.season,
+          episode: pluginEpisode.episode,
+          signal: options?.signal || null,
+          forceRefresh: options?.forceRefresh === true,
+          onGroup: (result) => options?.onPluginGroup?.(mapPluginStreamGroup(result))
+        })
+      : [];
 
     const communityResults = communityAvailable
       ? await PluginEs5Manager.getStreams({
@@ -658,7 +678,7 @@ class StreamRepository {
         })
       : [];
 
-    return [...pluginResults, ...communityResults].map(mapPluginStreamGroup);
+    return [...pluginResults, ...nativeResults, ...communityResults].map(mapPluginStreamGroup);
   }
 
   buildStreamUrl(baseUrl, type, videoId) {

@@ -8,8 +8,9 @@
  */
 import { performEs5XhrFetch, ES5_BRIDGE_TIMEOUT_MS } from "./pluginRuntimeEs5Bridge.js";
 import { jsPluginMediaType } from "../player/pluginModels.js";
+import { ProviderTranspiler, isProviderCompileError } from "./pluginTranspiler.js";
 
-export const ES5_PROVIDER_TIMEOUT_MS = 6000;
+export const ES5_PROVIDER_TIMEOUT_MS = 8000;
 export const ES5_PROVIDER_MAX_CONCURRENT = 2;
 export const ES5_PROVIDER_MAX_RESULTS = 150;
 export const ES5_CODE_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -33,7 +34,7 @@ function defaultWorkerFactory() {
   return new Worker(workerUrl());
 }
 
-async function defaultFetchProviderCode(provider) {
+export async function fetchProviderCodeViaBridge(provider) {
   const url = String(provider?.codeUrl || "").trim();
   if (!url) throw new Error("Provider code URL is missing");
   const response = await performEs5XhrFetch(
@@ -71,8 +72,9 @@ function cloneGroup(group) {
 
 export function createEs5Runtime({
   createWorker = defaultWorkerFactory,
-  fetchProviderCode = defaultFetchProviderCode,
+  fetchProviderCode = fetchProviderCodeViaBridge,
   mapResult = (result) => result,
+  transpileProvider = (code, options) => ProviderTranspiler.transpile(code, options),
   timeoutMs = ES5_PROVIDER_TIMEOUT_MS,
   maxConcurrent = ES5_PROVIDER_MAX_CONCURRENT,
   codeCacheTtlMs = ES5_CODE_CACHE_TTL_MS,
@@ -194,7 +196,10 @@ export function createEs5Runtime({
           return;
         }
         if (message.type === "error") {
-          finish(reject, new Error(String(message.error || "Provider execution failed")));
+          const error = new Error(String(message.error || "Provider execution failed"));
+          error.name = String(message.errorName || "Error");
+          error.phase = String(message.phase || "runtime");
+          finish(reject, error);
         }
       };
       worker.onerror = (event) => {
@@ -233,13 +238,45 @@ export function createEs5Runtime({
           args.episode
         )
       };
-      const rawResults = await runProviderInWorker({
-        code,
-        provider,
-        args: providerArgs,
-        settings: provider.settings || {},
-        signal
-      });
+      let rawResults;
+      try {
+        rawResults = await runProviderInWorker({
+          code,
+          provider,
+          args: providerArgs,
+          settings: provider.settings || {},
+          signal
+        });
+      } catch (error) {
+        // Layer 2 (BB1): the worker reports compile-phase SyntaxErrors with a
+        // marker. Only those can be fixed by lowering the source to ES5; the
+        // transpiled copy is cached by provider id + manifest version.
+        if (!isProviderCompileError(error) || typeof transpileProvider !== "function") {
+          throw error;
+        }
+        const transpiled = await transpileProvider(code, {
+          id: provider.id,
+          version: provider.version || "1",
+          logger
+        });
+        if (!transpiled?.code || signal?.aborted) throw error;
+        try {
+          logger?.info?.(
+            `[es5] provider ${provider?.name || provider?.id || "unknown"} ran from ${
+              transpiled.fromCache ? "transpiled cache" : "on-device transpile"
+            }`
+          );
+        } catch (_) {
+          // Logging must not break the retry.
+        }
+        rawResults = await runProviderInWorker({
+          code: transpiled.code,
+          provider,
+          args: providerArgs,
+          settings: provider.settings || {},
+          signal
+        });
+      }
       if (signal?.aborted) return null;
       const streams = [];
       (Array.isArray(rawResults) ? rawResults : [])

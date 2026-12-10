@@ -212,17 +212,36 @@ function runProvider(data) {
     var code = String(data.code || "");
     if (!code.trim()) throw new Error("Provider code is empty");
     var providerModule = { exports: {} };
-    var factory = new Function(
-      "require",
-      "module",
-      "exports",
-      "global",
-      "self",
-      "window",
-      "fetch",
-      "console",
-      code + "\n//# sourceURL=nuvio-es5-provider-" + providerName.replace(/[^\w.-]+/g, "_") + ".js"
-    );
+    var factory;
+    try {
+      factory = new Function(
+        "require",
+        "module",
+        "exports",
+        "global",
+        "self",
+        "window",
+        "fetch",
+        "console",
+        code +
+          "\n//# sourceURL=nuvio-es5-provider-" +
+          providerName.replace(/[^\w.-]+/g, "_") +
+          ".js"
+      );
+    } catch (compileError) {
+      // The page runtime uses this marker to decide whether an on-device
+      // transpile can help (BB1 layer 2). A runtime SyntaxError, like an
+      // unsupported RegExp flag, is not a compile error.
+      post({
+        type: "error",
+        requestId: requestId,
+        error: errorText(compileError),
+        errorName: String((compileError && compileError.name) || "SyntaxError"),
+        phase: "compile",
+        durationMs: Date.now() - startedAt
+      });
+      return Promise.resolve();
+    }
     factory(
       requireModule,
       providerModule,
@@ -256,6 +275,8 @@ function runProvider(data) {
       type: "error",
       requestId: requestId,
       error: errorText(error),
+      errorName: String((error && error.name) || "Error"),
+      phase: "runtime",
       durationMs: Date.now() - startedAt
     });
     return Promise.resolve();

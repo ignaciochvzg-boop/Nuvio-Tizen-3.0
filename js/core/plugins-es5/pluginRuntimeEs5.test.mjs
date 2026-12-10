@@ -180,3 +180,100 @@ test("provider code is cached between runs", async () => {
   await runtime.getStreams({ providers: [target], args });
   assert.equal(downloads, 2);
 });
+
+test("a compile-phase SyntaxError is retried once with the transpiled source", async () => {
+  const calls = [];
+  let created = 0;
+  const runtime = createEs5Runtime({
+    createWorker: () => {
+      created += 1;
+      const first = created === 1;
+      return fakeWorker((message, worker) => {
+        if (message.type !== "run") return;
+        if (first) {
+          worker.onmessage({
+            data: {
+              type: "error",
+              error: "Unexpected token '>'",
+              errorName: "SyntaxError",
+              phase: "compile"
+            }
+          });
+        } else {
+          assert.ok(message.code.includes("var getStreams"), "the retry must run transpiled code");
+          worker.onmessage({
+            data: { type: "done", results: [{ name: "ok", url: "https://v/1" }] }
+          });
+        }
+      });
+    },
+    fetchProviderCode: async () => "const getStreams = async () => [];",
+    transpileProvider: async (code, options) => {
+      calls.push({ code, options });
+      return { code: "var getStreams = function () { return []; };", fromCache: false };
+    },
+    mapResult: (result) => result,
+    logger: { info: () => {}, warn: () => {} }
+  });
+
+  const groups = await runtime.getStreams({ providers: [provider("repo:modern")], args });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.id, "repo:modern");
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].streams[0].name, "ok");
+  assert.equal(created, 2);
+});
+
+test("a runtime error is isolated without trying to transpile", async () => {
+  let transpiled = 0;
+  const runtime = createEs5Runtime({
+    createWorker: () =>
+      fakeWorker((message, worker) => {
+        if (message.type === "run") {
+          worker.onmessage({
+            data: {
+              type: "error",
+              error: "getStreams is not a function",
+              errorName: "TypeError",
+              phase: "runtime"
+            }
+          });
+        }
+      }),
+    fetchProviderCode: async () => "module.exports = {};",
+    transpileProvider: async () => {
+      transpiled += 1;
+      return { code: "module.exports = {};", fromCache: false };
+    },
+    logger: { warn: () => {} }
+  });
+
+  const groups = await runtime.getStreams({ providers: [provider("repo:runtime")], args });
+  assert.deepEqual(groups, []);
+  assert.equal(transpiled, 0);
+});
+
+test("a provider that fails again after transpiling stays isolated", async () => {
+  let created = 0;
+  const runtime = createEs5Runtime({
+    createWorker: () => {
+      created += 1;
+      return fakeWorker((message, worker) => {
+        if (message.type !== "run") return;
+        worker.onmessage({
+          data: {
+            type: "error",
+            error: "still broken",
+            errorName: "SyntaxError",
+            phase: created === 1 ? "compile" : "runtime"
+          }
+        });
+      });
+    },
+    fetchProviderCode: async () => "const broken = ;",
+    transpileProvider: async () => ({ code: "var broken = ;", fromCache: false }),
+    logger: { warn: () => {} }
+  });
+  const groups = await runtime.getStreams({ providers: [provider("repo:still-broken")], args });
+  assert.deepEqual(groups, []);
+});

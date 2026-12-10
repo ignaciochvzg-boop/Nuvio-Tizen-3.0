@@ -48,3 +48,21 @@ test("the ES2017+ built-ins used by the legacy bundle exist", () => {
     "x  |  x"
   );
 });
+
+test("URLSearchParams and string helpers are available to providers", () => {
+  const context = legacyContext();
+  assert.equal(
+    vm.runInContext("new URLSearchParams('a=1&b=two+words').get('b')", context),
+    "two words"
+  );
+  assert.equal(vm.runInContext("new URLSearchParams({ a: 1 }).toString()", context), "a=1");
+  assert.equal(vm.runInContext("'a1b2'.replaceAll(/[0-9]/g, '#')", context), "a#b#");
+  assert.equal(vm.runInContext("'abc'.at(-1)", context), "c");
+  assert.equal(vm.runInContext("JSON.stringify([...'a1'.matchAll(/\\d/g)].length)", context), "1");
+  return Promise.resolve(
+    vm.runInContext(
+      "Promise.allSettled([Promise.resolve(1), Promise.reject(new Error('x'))]).then(r => r.length)",
+      context
+    )
+  ).then((length) => assert.equal(length, 2));
+});

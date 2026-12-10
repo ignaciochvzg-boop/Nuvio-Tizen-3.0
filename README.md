@@ -91,11 +91,27 @@ la TV no puede usar el runtime de plugins oficial (Tizen anterior a 5.0).
   parte de Nuvio ni de este fork. Se ejecutan en la TV y pueden acceder a la
   red. Añade solo repositorios que conozcas y revisa su licencia y origen.
 - **Aislamiento:** cada proveedor corre en su propio worker y se termina al
-  acabar. Un error, un bloqueo o un tiempo de espera (~6 s por proveedor,
+  acabar. Un error, un bloqueo o un tiempo de espera (~8 s por proveedor,
   configurable en código) devuelve una lista vacía sin detener a los demás.
+- **Tus plugins de siempre, sin tocar pantallas:** cuando la TV no puede
+  arrancar QuickJS/WASM, esta capa ejecuta también los replays/scrapers que ya
+  tengas añadidos en tu cuenta (Ajustes → Plugins) con las mismas reglas de
+  activación, tipos soportados, grupos por repositorio y ajustes por scraper.
+  No se añade ningún plugin por defecto y no hay que volver a darlos de alta.
+- **Transpilación en la TV (capa 2):** si un proveedor usa sintaxis moderna
+  (`async`, `const`/`let` en ámbito no estricto, destructuración, parámetros por
+  defecto…), el worker lo detecta como error de compilación, lo baja a ES5 con
+  Babel (asset local, se carga solo la primera vez) y lo ejecuta de nuevo. La
+  copia transpilada se guarda en `localStorage` por id + versión + hash y se
+  reutiliza tras reiniciar la app. Un proveedor que siga fallando no afecta a
+  los demás.
 - **Red y formato:** las peticiones pasan por un puente XHR en el hilo de la
   página (Chromium 47 no tiene `fetch`). El worker incluye `cheerio` y
   `crypto-js` mediante `require`, igual que los proveedores publicados.
+- **Addons HTTP:** un adaptador tolerante lee respuestas con BOM, prefijo XSSI,
+  aviso HTML o comas finales, acepta arrays sueltos y envoltorios `data`, y
+  normaliza manifiestos, catálogos, metadatos, fuentes y subtítulos. Un addon
+  con una respuesta rota falla solo él; los demás siguen cargando.
 - **Caché por sesión:** los resultados se guardan 10 minutos por perfil, título,
   temporada, episodio y conjunto de proveedores activos.
 - **Filtro existente:** las fuentes comunitarias pasan por el mismo
@@ -139,13 +155,22 @@ https://raw.githubusercontent.com/ignaciochvzg-boop/Nuvio-Tizen-3.0/tizen3-lean/
 }
 ```
 
-`filename` es relativo a la URL del manifiesto. El código se descarga **tal
-cual** y se ejecuta en Chrome 47, así que tiene que ser **ES5 puro** (sin
-`async/await`, funciones flecha, `?.`, `??`, plantillas, spread ni clases) y
-exponer `module.exports.getStreams(tmdbId, mediaType, season, episode)`
-devolviendo un array de objetos con `url`. La mayoría de repositorios públicos
-están escritos en JavaScript moderno y fallarán con `SyntaxError` en esta TV;
-hay que transpilarlos antes de publicarlos.
+`filename` es relativo a la URL del manifiesto. El código se ejecuta en Chrome
+47 y debe exponer
+`module.exports.getStreams(tmdbId, mediaType, season, episode)` devolviendo un
+array de objetos con `url`. Si está en **ES5 puro** (sin `async/await`,
+funciones flecha, `?.`, `??`, plantillas, spread ni clases) corre directamente;
+si usa sintaxis moderna se transpila en la TV y se cachea la copia ES5 (más
+lento la primera vez, igual de rápido después). Aun así, ES5 puro sigue siendo
+lo recomendado: evita depender del transpilador y arranca antes.
+
+Validado con repositorios públicos reales (All-in-One, Michat88, MoOnCrOwN,
+Yoru y Spidey): sus manifiestos se aceptan sin cambios y una muestra de 58
+proveedores se ejecutó o transpiló a Chrome 47 sin errores de compilación
+(3 ya eran ES5; 54 se rebajaron en 4–116 ms cada uno, 2,5–60 KB). Los addons
+Cinemeta, OpenSubtitles v3 y Torrentio también se leyeron con el adaptador
+tolerante (50 catálogos, 500 fuentes y 26 subtítulos en las respuestas de
+prueba).
 
 ## Instalar con Apps2Samsung (sin Tizen Studio)
 
@@ -277,7 +302,7 @@ Instalar un `.wgt` nuevo **encima** (mismo package id y mismo certificado) conse
 
 ## Limitaciones conocidas
 
-- **Torrents/P2P y plugins JS de QuickJS no existen en Tizen 3.0**: el paquete lean no incluye los servicios EngineFS/Plugin ni QuickJS/WASM (Chromium 47 no soporta WebAssembly). Como alternativa experimental existe [Proveedores de la comunidad (beta)](#proveedores-de-la-comunidad-beta), desactivado por defecto y sin repositorios incluidos.
+- **Torrents/P2P y plugins JS de QuickJS no existen en Tizen 3.0**: el paquete lean no incluye los servicios EngineFS/Plugin ni QuickJS/WASM (Chromium 47 no soporta WebAssembly). Como alternativa experimental existe [Proveedores de la comunidad (beta)](#proveedores-de-la-comunidad-beta), desactivado por defecto y sin repositorios incluidos; además, esa misma capa nativa ejecuta los scrapers que ya tengas añadidos en tu cuenta (sin duplicarlos ni activarlos por defecto) y transpila a ES5 los que usen sintaxis moderna.
 - **Plugins/scrapers de Nuvio (ejecución QuickJS en la TV)**: se investigó ejecutar el runtime de plugins de Nuvio (QuickJS) dentro de la TV con un prototipo aislado. La carga del runtime y la memoria fueron aceptables, pero el tiempo de scraping (CPU) resultó demasiado alto para un uso práctico en Tizen 3.0 (~40–45 s de scrape y ~55–60 s hasta el primer resultado; medición de un solo prototipo, no exhaustiva). Por eso el runtime QuickJS sigue desactivado; la vía ES5 de la sección anterior es la única disponible. Los addons HTTP (Stremio) sí funcionan con normalidad.
 - **Debrid sin probar**: Real-Debrid y similares no se han probado en este equipo; no se afirma ni que funcionen ni que fallen.
 - **`crypto-js` está deprecado**: se mantiene por compatibilidad con Chromium 47, donde WebCrypto completo no está garantizado.

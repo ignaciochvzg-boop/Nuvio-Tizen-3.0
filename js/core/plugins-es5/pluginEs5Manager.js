@@ -15,7 +15,7 @@ import { buildEs5CacheKey, createEs5StreamCache } from "./pluginEs5Cache.js";
 import { createEs5Runtime } from "./pluginRuntimeEs5.js";
 
 export const ES5_PLUGIN_MAX_CONCURRENT = 2;
-export const ES5_PLUGIN_PROVIDER_TIMEOUT_MS = 6000;
+export const ES5_PLUGIN_PROVIDER_TIMEOUT_MS = 8000;
 
 export function isPluginEs5Supported(runtime = globalThis) {
   try {

@@ -132,6 +132,60 @@ export const ES5_WORKER_POLYFILLS = String.raw`(function () {
   if (typeof SP.trimEnd !== "function") {
     SP.trimEnd = function () { return String(this).replace(/\s+$/, ""); };
   }
+  if (typeof SP.replaceAll !== "function") {
+    SP.replaceAll = function (search, replacement) {
+      var value = String(this);
+      if (search instanceof NativeRegExp) {
+        var flags = String(search.flags || "");
+        if (flags.indexOf("g") === -1) flags += "g";
+        return value.replace(new NativeRegExp(search.source, flags), replacement);
+      }
+      return value.split(String(search)).join(String(replacement));
+    };
+  }
+  if (typeof SP.at !== "function") {
+    SP.at = function (index) {
+      var value = String(this);
+      var i = Math.trunc(Number(index) || 0);
+      if (i < 0) i += value.length;
+      return i >= 0 && i < value.length ? value.charAt(i) : undefined;
+    };
+  }
+  if (typeof AP.at !== "function") {
+    AP.at = function (index) {
+      var i = Math.trunc(Number(index) || 0);
+      if (i < 0) i += this.length;
+      return i >= 0 && i < this.length ? this[i] : undefined;
+    };
+  }
+  if (typeof SP.matchAll !== "function") {
+    SP.matchAll = function (regexp) {
+      var source = regexp && regexp.source !== undefined ? regexp.source : String(regexp);
+      var flags = regexp && typeof regexp.flags === "string" ? regexp.flags : "";
+      if (flags.indexOf("g") === -1) flags += "g";
+      var regex = new NativeRegExp(source, flags);
+      var text = String(this);
+      var matches = [];
+      var match;
+      while ((match = regex.exec(text)) !== null) {
+        matches.push(match);
+        if (match[0] === "") regex.lastIndex += 1;
+      }
+      return matches;
+    };
+  }
+  if (typeof Promise !== "undefined" && !Promise.allSettled) {
+    Promise.allSettled = function (iterable) {
+      return Promise.all(
+        Array.prototype.map.call(iterable, function (entry) {
+          return Promise.resolve(entry).then(
+            function (value) { return { status: "fulfilled", value: value }; },
+            function (reason) { return { status: "rejected", reason: reason }; }
+          );
+        })
+      );
+    };
+  }
   if (typeof Promise !== "undefined" && !Promise.prototype.finally) {
     Promise.prototype.finally = function (callback) {
       var Constructor = this.constructor;
@@ -150,4 +204,89 @@ export const ES5_WORKER_POLYFILLS = String.raw`(function () {
     root.queueMicrotask = function (callback) { Promise.resolve().then(callback); };
   }
   if (typeof root.globalThis === "undefined") root.globalThis = root;
+  if (typeof root.structuredClone !== "function") {
+    root.structuredClone = function (value) { return JSON.parse(JSON.stringify(value)); };
+  }
+  if (root.crypto && typeof root.crypto.getRandomValues === "function" && !root.crypto.randomUUID) {
+    root.crypto.randomUUID = function () {
+      var bytes = new Uint8Array(16);
+      root.crypto.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      var hex = [];
+      for (var h = 0; h < bytes.length; h += 1) {
+        hex.push((bytes[h] + 0x100).toString(16).slice(1));
+      }
+      return (
+        hex.slice(0, 4).join("") + "-" + hex.slice(4, 6).join("") + "-" +
+        hex.slice(6, 8).join("") + "-" + hex.slice(8, 10).join("") + "-" +
+        hex.slice(10, 16).join("")
+      );
+    };
+  }
+  if (typeof root.URLSearchParams !== "function") {
+    var UrlSearchParams = function (init) {
+      this._entries = [];
+      if (!init) return;
+      if (typeof init === "string") {
+        var source = init.charAt(0) === "?" ? init.slice(1) : init;
+        if (!source) return;
+        var parts = source.split("&");
+        for (var p = 0; p < parts.length; p += 1) {
+          if (!parts[p]) continue;
+          var eq = parts[p].indexOf("=");
+          var key = eq === -1 ? parts[p] : parts[p].slice(0, eq);
+          var val = eq === -1 ? "" : parts[p].slice(eq + 1);
+          this.append(decodeURIComponent(key.replace(/\+/g, " ")), decodeURIComponent(val.replace(/\+/g, " ")));
+        }
+        return;
+      }
+      var entries = init._entries || (typeof init.length === "number" ? init : Object.keys(init).map(function (key) {
+        return [key, init[key]];
+      }));
+      for (var e = 0; e < entries.length; e += 1) {
+        this.append(entries[e][0], entries[e][1]);
+      }
+    };
+    UrlSearchParams.prototype.append = function (key, value) {
+      this._entries.push([String(key), String(value)]);
+    };
+    UrlSearchParams.prototype.set = function (key, value) {
+      this["delete"](key);
+      this.append(key, value);
+    };
+    UrlSearchParams.prototype["delete"] = function (key) {
+      var target = String(key);
+      this._entries = this._entries.filter(function (entry) { return entry[0] !== target; });
+    };
+    UrlSearchParams.prototype.get = function (key) {
+      var target = String(key);
+      for (var i = 0; i < this._entries.length; i += 1) {
+        if (this._entries[i][0] === target) return this._entries[i][1];
+      }
+      return null;
+    };
+    UrlSearchParams.prototype.getAll = function (key) {
+      var target = String(key);
+      return this._entries
+        .filter(function (entry) { return entry[0] === target; })
+        .map(function (entry) { return entry[1]; });
+    };
+    UrlSearchParams.prototype.has = function (key) {
+      return this.get(key) !== null;
+    };
+    UrlSearchParams.prototype.forEach = function (callback, thisArg) {
+      for (var i = 0; i < this._entries.length; i += 1) {
+        callback.call(thisArg, this._entries[i][1], this._entries[i][0], this);
+      }
+    };
+    UrlSearchParams.prototype.toString = function () {
+      return this._entries
+        .map(function (entry) {
+          return encodeURIComponent(entry[0]) + "=" + encodeURIComponent(entry[1]);
+        })
+        .join("&");
+    };
+    root.URLSearchParams = UrlSearchParams;
+  }
 })();`;

@@ -1,4 +1,8 @@
-## Fork Tizen 3.0 — lean build
+## Fork Tizen 3.0 - lean build
+
+### Plugins de la cuenta, transpilación en TV y addons tolerantes (1.5.2-t3)
+
+- Los scrapers que el usuario ya tiene en su cuenta se ejecutan en la capa nativa ES5 cuando QuickJS no arranca (Tizen 3.0): mismo aislamiento por proveedor, timeout de 8 s, grupos por repositorio y caché de sesión, sin añadir ni activar nada por defecto; si un proveedor falla al compilar, se transpila a Chrome 47 en la TV con Babel local y se cachea por id+versión+hash (probado con 5 repositorios públicos, 58 proveedores y respuestas reales de Cinemeta/OpenSubtitles/Torrentio), y los addons leen JSON tolerante (BOM/XSSI/HTML/comas finales, arrays sueltos, envoltorios `data`) normalizando manifiestos, catálogos, metadatos, fuentes y subtítulos sin que un addon roto tumbe a los demás
 
 ### Rendimiento y calidad de imagen V1–V6 (1.5.2-t1)
 

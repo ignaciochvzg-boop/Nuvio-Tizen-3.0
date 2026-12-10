@@ -696,6 +696,17 @@ async function buildPluginEs5RuntimeAssets() {
     path.join(rootDir, "node_modules", "cheerio", "LICENSE"),
     path.join(distDir, "assets", "libs", "cheerio.LICENSE")
   );
+  // BB1 layer 2: Babel standalone is shipped locally and only injected when a
+  // provider fails to compile as ES5. Its minified distribution is already
+  // parseable by Chromium 47 (checked by verifyLegacySyntax below).
+  await cp(
+    path.join(rootDir, "node_modules", "@babel", "standalone", "babel.min.js"),
+    path.join(distDir, "assets", "runtime", "babel-standalone.js")
+  );
+  await cp(
+    path.join(rootDir, "node_modules", "@babel", "standalone", "LICENSE"),
+    path.join(distDir, "assets", "libs", "babel-standalone.LICENSE")
+  );
 }
 
 // The QuickJS WASM embedded in quickjs-emscripten needs sign-ext, non-trapping
