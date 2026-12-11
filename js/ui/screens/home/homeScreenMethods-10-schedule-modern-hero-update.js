@@ -8,7 +8,14 @@ const MODERN_TV_HERO_BROWSE_WINDOW_MS = 1400;
 const MODERN_TV_HERO_BROWSE_SETTLE_DELAY_MS = 520;
 
 export function createHomeScreenMethods10() {
-  const { MODERN_HOME_CONSTANTS, shouldEnrichModernHero, preloadHeroAssets, buildHeroIdentity } = internals;
+  const {
+    MODERN_HOME_CONSTANTS,
+    shouldEnrichModernHero,
+    preloadHeroAssets,
+    preloadHeroBackdrop,
+    buildModernHeroPresentation,
+    buildHeroIdentity
+  } = internals;
 
   return {
     scheduleModernHeroUpdate(node, { deferUntilVerticalSettle = false, immediate = false } = {}) {
@@ -48,6 +55,44 @@ export function createHomeScreenMethods10() {
       const pacesAgainstTvInput = Boolean(tvProfile?.isTvRuntime && !tvProfile.isLegacyTvRuntime && !immediate);
       const inputPaceAt = Number(this.lastHomeInputAt || 0);
       const targetTrack = node?.closest?.(".home-track, .home-grid-track") || null;
+      // CC3: mientras el foco está en esta tarjeta, adelanta en segundo plano
+      // el w780 de la tarjeta vecina hacia la que se avanza. Así un
+      // desplazamiento rápido no espera a que la imagen pesada empiece a
+      // descargarse justo al seleccionar el siguiente título; nunca se vuelve
+      // a la imagen ligera.
+      const trackCards = Array.from(targetTrack?.querySelectorAll?.(".focusable") || []);
+      const trackIndex = trackCards.indexOf(node);
+      let navStep = 1;
+      if (trackIndex >= 0 && this.lastHeroPreviewTrack === targetTrack && Number.isInteger(this.lastHeroPreviewIndex)) {
+        const delta = trackIndex - this.lastHeroPreviewIndex;
+        if (delta !== 0) {
+          navStep = delta > 0 ? 1 : -1;
+        }
+      }
+      this.lastHeroPreviewTrack = targetTrack;
+      this.lastHeroPreviewIndex = trackIndex;
+      if (trackIndex >= 0 && trackCards.length > 1) {
+        const neighborNode = trackCards[trackIndex + navStep] || null;
+        if (neighborNode && neighborNode !== node) {
+          this.heroAdjacentPreloadTimer = setTimeout(() => {
+            this.heroAdjacentPreloadTimer = null;
+            if (Number(this.heroFocusToken || 0) !== focusToken) {
+              return;
+            }
+            if (this.getCurrentFocusedNode() !== node) {
+              return;
+            }
+            const neighborHero = this.getNodeHeroSource(neighborNode);
+            if (!neighborHero) {
+              return;
+            }
+            const preview = buildModernHeroPresentation(neighborHero, this.layoutPrefs);
+            if (preview?.backdrop) {
+              void preloadHeroBackdrop(preview.backdrop);
+            }
+          }, 0);
+        }
+      }
       const isCameraScrollActive = () => {
         if (
           typeof this.isModernHydrationScrollActive === "function"

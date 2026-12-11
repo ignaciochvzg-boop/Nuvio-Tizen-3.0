@@ -715,6 +715,10 @@ export function createHomeScreenMethods04() {
         clearTimeout(this.heroBackdropPreloadTimer);
         this.heroBackdropPreloadTimer = null;
       }
+      if (this.heroAdjacentPreloadTimer) {
+        clearTimeout(this.heroAdjacentPreloadTimer);
+        this.heroAdjacentPreloadTimer = null;
+      }
       if (this.heroEnrichDwellTimer) {
         clearTimeout(this.heroEnrichDwellTimer);
         this.heroEnrichDwellTimer = null;

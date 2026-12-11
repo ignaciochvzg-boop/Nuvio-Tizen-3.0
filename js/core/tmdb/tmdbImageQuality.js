@@ -6,12 +6,13 @@
 // dispositivos normales conservan los tamaños upstream que pinnean los
 // tests de paridad.
 //
-// El héroe pinta primero la imagen ligera de la lista (catálogo, capada a
-// w300) y solo cambia a w780 cuando se cumple el dwell de enriquecimiento
-// (300 ms en perfiles restringidos, tvPerformancePolicy.getHeroEnrichDwellMs):
-// el upgrade vive en applyHeroBackdropQuality, que exige el flag
-// heroMetaEnriched que el commit de enriquecimiento pone
-// (homeScreenMethods-11-enrich-current-hero-async.js).
+// CC1-CC2: el héroe y la ficha piden el w780 final desde el primer momento.
+// Antes V2 pintaba la imagen ligera del catálogo (capada a w300) y la cambiaba
+// a w780 tras el dwell de enriquecimiento (heroMetaEnriched), lo que producía
+// un salto de calidad visible. Ahora applyHeroBackdropQuality sube la lista en
+// el primer pintado y el commit de enriquecimiento
+// (homeScreenMethods-11-enrich-current-hero-async.js) solo refresca metadatos:
+// vuelve a resolver la misma URL, así que el swap es un no-op.
 import { getTvRuntimePerformanceProfile } from "../../platform/tvRuntimePerformance.js";
 import { PerformanceSettingsStore } from "../../data/local/performanceSettingsStore.js";
 import { normalizeTmdbBackdropUrl } from "./tmdbImageUrl.js";
@@ -46,11 +47,11 @@ export function resizeTmdbImageUrl(value, size) {
   return normalized.replace(/\/t\/p\/[^/?#]+\//i, `/t/p/${size}/`);
 }
 
-// Pure: tras el enriquecimiento del héroe (post-dwell) sube todos los
-// candidatos de fondo a w780. Sin flag heroMetaEnriched devuelve la lista
-// intacta: el primer pintado sigue siendo la imagen ligera del catálogo.
+// CC2: con el boost activo el héroe pide directamente el fondo final (w780);
+// no hay paso intermedio de imagen ligera. El flag heroMetaEnriched ya solo
+// indica que los metadatos se enriquecieron, no cambia la URL de la imagen.
 export function applyHeroBackdropQuality(sources, item, deps) {
-  if (!item?.heroMetaEnriched || !isTmdbImageQualityBoostEnabled(deps)) {
+  if (!isTmdbImageQualityBoostEnabled(deps)) {
     return sources;
   }
   return sources.map((source) => resizeTmdbImageUrl(source, TMDB_QUALITY_BOOST_SIZES.backdrop));
@@ -63,6 +64,31 @@ export function normalizeDetailBackdropUrl(value, deps) {
     return resizeTmdbImageUrl(value, TMDB_QUALITY_BOOST_SIZES.backdrop);
   }
   return normalizeTmdbBackdropUrl(value);
+}
+
+// CC2: la ficha resuelve su fondo con una sola petición, ya en w780 con el
+// boost activo. Antes el candidato final (póster suelto) se devolvía intacto y
+// podía pintarse una copia ligera antes de que llegara el fondo definitivo.
+// Sin boost se conserva la excepción upstream para ese último candidato.
+export function resolveDetailBackdropUrl(meta = {}, deps) {
+  const candidates = [
+    meta?.background,
+    meta?.backdrop,
+    meta?.backdropUrl,
+    meta?.landscapePoster,
+    meta?.poster
+  ];
+  for (const [index, candidate] of candidates.entries()) {
+    const value = String(candidate || "").trim();
+    if (!value) {
+      continue;
+    }
+    if (index === candidates.length - 1 && !isTmdbImageQualityBoostEnabled(deps)) {
+      return value;
+    }
+    return normalizeDetailBackdropUrl(value, deps);
+  }
+  return "";
 }
 
 // Enrichment de la obra principal: logo de título w154 → w300 (resto de

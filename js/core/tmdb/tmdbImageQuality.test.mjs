@@ -6,6 +6,7 @@ import {
   resizeTmdbImageUrl,
   applyHeroBackdropQuality,
   normalizeDetailBackdropUrl,
+  resolveDetailBackdropUrl,
   boostTmdbLogoForQuality,
   boostTmdbPosterForQuality
 } from "./tmdbImageQuality.js";
@@ -65,20 +66,22 @@ test("resizeTmdbImageUrl rewrites only image.tmdb.org size segments", () => {
   assert.equal(resizeTmdbImageUrl(null, "w780"), "");
 });
 
-test("hero backdrop stays light until the enrich commit carries heroMetaEnriched", () => {
+test("hero backdrop requests w780 on first paint and after enrichment (no two-step)", () => {
   const sources = [
     "https://image.tmdb.org/t/p/w300/light.jpg",
     "https://cdn.example.com/fallback.jpg"
   ];
-  // First paint (no enrich flag): even with the boost on, the light list wins.
-  assert.deepEqual(applyHeroBackdropQuality(sources, { heroMetaEnriching: false }, ON), sources);
-  // Post-dwell enrich commit: TMDB candidates upgrade to w780, others stay.
-  const enriched = applyHeroBackdropQuality(sources, { heroMetaEnriched: true }, ON);
-  assert.deepEqual(enriched, [
+  const expected = [
     "https://image.tmdb.org/t/p/w780/light.jpg",
     "https://cdn.example.com/fallback.jpg"
-  ]);
-  // Enriched but boost off (FAST mode or normal device): unchanged.
+  ];
+  // First paint: the final w780 URL, never the light w300 copy.
+  assert.deepEqual(applyHeroBackdropQuality(sources, { heroMetaEnriching: false }, ON), expected);
+  // The enrich commit resolves the same URL: the swap is a no-op.
+  const enriched = applyHeroBackdropQuality(sources, { heroMetaEnriched: true }, ON);
+  assert.deepEqual(enriched, expected);
+  assert.deepEqual(enriched, applyHeroBackdropQuality(sources, { heroMetaEnriching: false }, ON));
+  // Boost off (FAST mode or normal device): unchanged, upstream sizes.
   assert.deepEqual(
     applyHeroBackdropQuality(sources, { heroMetaEnriched: true }, OFF_FAST),
     sources
@@ -87,10 +90,10 @@ test("hero backdrop stays light until the enrich commit carries heroMetaEnriched
     applyHeroBackdropQuality(sources, { heroMetaEnriched: true }, OFF_NOT_CONSTRAINED),
     sources
   );
-  assert.deepEqual(applyHeroBackdropQuality(sources, null, ON), sources);
+  assert.deepEqual(applyHeroBackdropQuality(sources, null, ON), expected);
 });
 
-test("detail backdrop: w780 with boost, upstream w300 cap without it", () => {
+test("detail backdrop resolves to the final w780 URL on the first request", () => {
   const original = "https://image.tmdb.org/t/p/original/bd.jpg";
   const alreadyCapped = "https://image.tmdb.org/t/p/w300/bd.jpg";
   assert.equal(normalizeDetailBackdropUrl(original, ON), "https://image.tmdb.org/t/p/w780/bd.jpg");
@@ -115,6 +118,30 @@ test("detail backdrop: w780 with boost, upstream w300 cap without it", () => {
     normalizeDetailBackdropUrl("https://cdn.example.com/bg.jpg", OFF_FAST),
     "https://cdn.example.com/bg.jpg"
   );
+});
+
+test("resolveDetailBackdropUrl asks for one final-size URL, including a poster-only fallback", () => {
+  const metaWithBackdrop = { background: "https://image.tmdb.org/t/p/w300/bd.jpg" };
+  assert.equal(
+    resolveDetailBackdropUrl(metaWithBackdrop, ON),
+    "https://image.tmdb.org/t/p/w780/bd.jpg"
+  );
+  // Idempotent: the metadata refresh after load resolves the same URL again.
+  assert.equal(
+    resolveDetailBackdropUrl(metaWithBackdrop, ON),
+    resolveDetailBackdropUrl(metaWithBackdrop, ON)
+  );
+
+  // Poster-only meta: with the boost on it is requested at w780 straight away,
+  // so the detail never paints a smaller copy and then swaps.
+  const posterOnly = { poster: "https://image.tmdb.org/t/p/w185/po.jpg" };
+  assert.equal(resolveDetailBackdropUrl(posterOnly, ON), "https://image.tmdb.org/t/p/w780/po.jpg");
+  // Without the boost the upstream fallback keeps the bare poster untouched.
+  assert.equal(
+    resolveDetailBackdropUrl(posterOnly, OFF_FAST),
+    "https://image.tmdb.org/t/p/w185/po.jpg"
+  );
+  assert.equal(resolveDetailBackdropUrl({}, ON), "");
 });
 
 test("enrichment logo and poster boost only with the quality gate on", () => {

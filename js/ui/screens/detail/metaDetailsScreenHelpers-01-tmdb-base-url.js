@@ -24,7 +24,7 @@ import { TmdbService } from "../../../core/tmdb/tmdbService.js";
 
 import { TmdbMetadataService } from "../../../core/tmdb/tmdbMetadataService.js";
 
-import { normalizeDetailBackdropUrl } from "../../../core/tmdb/tmdbImageQuality.js";
+import { resolveDetailBackdropUrl } from "../../../core/tmdb/tmdbImageQuality.js";
 
 import { LayoutPreferences } from "../../../data/local/layoutPreferences.js";
 
@@ -143,17 +143,7 @@ export function detailImageLoadingMode() {
   return "lazy";
 }
 
-export function resolveDetailBackdropUrl(meta = {}) {
-  const candidates = [meta?.background, meta?.backdrop, meta?.backdropUrl, meta?.landscapePoster, meta?.poster];
-  for (const [index, candidate] of candidates.entries()) {
-    const value = String(candidate || "").trim();
-    if (!value) {
-      continue;
-    }
-    return index < candidates.length - 1 ? normalizeDetailBackdropUrl(value) : value;
-  }
-  return "";
-}
+export { resolveDetailBackdropUrl };
 
 export function firstNonNegativeInt(values = []) {
   for (const value of values) {

@@ -7,7 +7,7 @@ import { applyHeroBackdropQuality } from "../../../core/tmdb/tmdbImageQuality.js
  * @param {import("./homeTypes.js").HomeMediaSourceLike | null | undefined} item
  * @returns {string[]}
  */
-export function buildHeroBackdropSources(item = null) {
+export function buildHeroBackdropSources(item = null, deps = undefined) {
   const sources = uniqueNonEmptyValues([
     normalizeTmdbBackdropUrl(item?.background),
     normalizeTmdbBackdropUrl(item?.backdrop),
@@ -17,8 +17,9 @@ export function buildHeroBackdropSources(item = null) {
     item?.thumbnail,
     item?.episodeThumbnail
   ]);
-  // V2: solo tras el enriquecimiento (post-dwell) el héroe sube a w780.
-  return applyHeroBackdropQuality(sources, item);
+  // CC2: el héroe pide el w780 final en el primer pintado, sin imagen ligera
+  // intermedia. El commit de enriquecimiento reutiliza la misma URL.
+  return applyHeroBackdropQuality(sources, item, deps);
 }
 
 export function encodeHeroBackdropFallbacks(sources = []) {
