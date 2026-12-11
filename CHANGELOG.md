@@ -1,5 +1,9 @@
 ## Fork Tizen 3.0 - lean build
 
+### Login por QR con el servicio oficial de Nuvio de fábrica (1.5.2-t5)
+
+- `local.example.properties` incluye las credenciales públicas del backend oficial de Nuvio que distribuye la app original (`NuvioTV-Tizen-1.5.7.wgt` → `nuvio.env.js`), así que el login por QR funciona sin crear ni configurar un proyecto Supabase propio; el fork sigue siendo la misma app adaptada a Tizen 3.0, no un servicio aparte
+
 ### Hero y ficha sin transición de calidad (1.5.2-t4)
 
 - El backdrop del hero y de la ficha se pide directamente en `w780` desde el primer pintado (con Optimizaciones + Calidad Equilibrada en TV restringida); se elimina el paso imagen ligera → `w780` tras el dwell, que se veía como parpadeo, y el hero precarga en segundo plano el `w780` de la tarjeta vecina para que el cambio de título no espere a la descarga

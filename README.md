@@ -203,13 +203,17 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
 1. **TV — Developer Mode**: instala la app **«Developer Mode»** desde la tienda de la TV, introduce la IP de tu PC, actívalo y **reinicia la TV**.
 2. **Conectar**: `sdb connect <IP-DE-LA-TV>`.
 3. **Certificado**: en Tizen Studio abre _Certificate Manager_ → _+_ → **Author** (alias y contraseña; anótalos). Es el que permite instalar en modo desarrollador.
-4. **Configuración de claves (`local.properties`)** — recomendado antes de compilar:
+4. **Configuración de claves (`local.properties`)** — opcional:
+
+   `local.example.properties` ya trae las credenciales públicas del servicio oficial de Nuvio (`NUVIO_SUPABASE_URL`, `NUVIO_SUPABASE_ANON_KEY` y el `NUVIO_SUPABASE_FALLBACK_URL`), las mismas que distribuye la app oficial en su `.wgt` (`nuvio.env.js`). Por eso el login por QR funciona de fábrica sin configurar nada: el QR conecta con la cuenta de Nuvio del usuario, igual que en la app original.
+
+   Si quieres cambiar claves o añadir integraciones opcionales (TMDB, Trakt, Simkl, Premiumize), copia el ejemplo y edítalo; **no subas nunca `local.properties` al repositorio**:
 
    ```bash
    cp local.example.properties local.properties
    ```
 
-   Rellena `local.properties` con tus propias claves y **no la subas nunca al repositorio**. Sin `NUVIO_SUPABASE_URL`, `NUVIO_SUPABASE_ANON_KEY` y `TMDB_API_KEY` la app compila igual, pero **sin login por QR ni metadatos TMDB** (el build avisa con `WARNING: using local.example.properties as fallback`). Si prefieres que el build falle cuando falten claves:
+   El build usa `local.properties` si existe y, si no, `local.example.properties` (avisa con `WARNING: using local.example.properties as fallback`). Si prefieres que falle cuando falten claves:
 
    ```bash
    NUVIO_REQUIRE_LOCAL_PROPERTIES=1 npm run package:tizen
@@ -261,12 +265,12 @@ Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.5.2-t1`
 
 ## Claves y servicios
 
-**Las claves las pones tú**: este fork no incluye ni inventa claves de Supabase, TMDB, Trakt, Simkl ni Premiumize. Hay dos vías:
+**Supabase viene configurado de fábrica**: el login por QR usa el servicio oficial de Nuvio (la cuenta del usuario en Nuvio), no un backend propio de este fork. `local.example.properties` incluye las mismas credenciales públicas que la app oficial distribuye en su `.wgt` (`nuvio.env.js` del release público `NuvioTV-Tizen-1.5.7.wgt`), así que no hace falta crear ningún proyecto de Supabase. Las claves de TMDB, Trakt, Simkl y Premiumize son opcionales y las pones tú. Hay dos vías:
 
 **(a) En la compilación** (para el paquete `.wgt`):
 
 1. `cp local.example.properties local.properties`
-2. Rellena los valores: `TMDB_API_KEY`, `TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET`, `SIMKL_CLIENT_ID`, `PREMIUMIZE_CLIENT_ID`, `NUVIO_SUPABASE_URL`, `NUVIO_SUPABASE_ANON_KEY`.
+2. Rellena los valores opcionales: `TMDB_API_KEY`, `TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET`, `SIMKL_CLIENT_ID`, `PREMIUMIZE_CLIENT_ID`.
 3. Compila con `npm run package:tizen`. Con `NUVIO_REQUIRE_LOCAL_PROPERTIES=1` el build **falla** si faltan.
 
 **(b) En la app** — Ajustes → **Claves y servicios**: edita cada clave (el valor se muestra enmascarado) y guarda. Al guardar, la app ofrece **Reiniciar ahora**: los bundles leen las claves al arrancar, así que el cambio aplica con un reinicio. Las claves se guardan en `localStorage`, así que **sobreviven a las actualizaciones** (y entran en la copia de seguridad automática, ver más abajo).
@@ -277,7 +281,7 @@ Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.5.2-t1`
 - **Trakt**: crea tu propia aplicación en [trakt.tv/oauth/applications](https://trakt.tv/oauth/applications) y copia el `client id` y el `client secret`.
 - **Simkl**: registra una aplicación en el [panel de desarrolladores de Simkl](https://simkl.com/settings/developer/) y copia el `client id`.
 - **Premiumize**: el application client id de tu cuenta de Premiumize (sección API).
-- **Supabase** (necesario para el inicio de sesión por QR y la sincronización): requiere un proyecto con el esquema y las funciones RPC que usa la app (`auth/v1`, `rest/v1/rpc/poll_tv_login_session`, `functions/v1/tv-logins-exchange`). **El fork no lo provee**: en este repositorio no hay SQL ni migraciones de Supabase, así que necesitas tu propio proyecto compatible con esos endpoints.
+- **Supabase / login por QR**: no necesitas proyecto ni claves propias. El fork usa el servicio oficial de Nuvio (`https://api.nuvio.tv`, con `https://api-two.nuvioapp.space` como respaldo) con las mismas credenciales públicas de la app oficial, ya incluidas en `local.example.properties`; el QR vincula la cuenta real de Nuvio del usuario (`auth/v1`, `rest/v1/rpc/poll_tv_login_session`, `functions/v1/tv-logins-exchange`).
 
 ### Actualizar conserva la sesión y las claves
 
