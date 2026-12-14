@@ -16,17 +16,17 @@
 //      optional hooks with a fallback).
 //
 // Measured truth: static resolution covers the static subset but not the
-// runtime-published variables, so V5b is NOT applied and css-vars-ponyfill +
-// legacy-css-vars.js stay in the boot (see .tizen-private/BLOQUEOS.md, V5b).
-// This test keeps the evidence reproducible and guards the decision: if a
-// future change resolves the runtime variables (and updates this test plus
-// the boot scripts consciously), the assertions will need updating.
+// runtime-published variables. FASE 1 therefore applies the hybrid: the build
+// freezes the static :root subset, legacy-css-vars.js resolves the remaining
+// dynamic subset itself and css-vars-ponyfill is kept only as a lazy fallback.
+// This test keeps the measurement reproducible and guards the new decision.
+// If a future change removes the dynamic writers, update these assertions.
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { auditSources } from "./audit-css-vars.mjs";
+import { auditSources, scanThemeNames } from "./audit-css-vars.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -167,15 +167,58 @@ console.log(
 );
 console.log(
   `  runtime writers: ${report.totals.jsWriteNames} JS setProperty names ` +
-    `(${report.totals.jsWrites} calls) + ${report.totals.themeNames} ThemeManager names`
+    `(${report.totals.jsWrites} calls) + ${report.totals.themeNames} theme-module names`
 );
 for (const blocker of blockers) console.log(`  blocker: ${blocker}`);
 assert.ok(blockers.length >= 2, "the measurement must keep finding runtime-published variables");
 assert.equal(blockers.length > 0, true, "static resolution is NOT equivalent; V5b stays unapplied");
 
-// --- 3. the decision guard: the ponyfill must still be wired --------------
+// --- 3. FASE 1 guard: static subset frozen, dynamic subset at runtime, ------
+//        ponyfill loaded lazily only if a sheet still needs it.
 const index = await readFile(path.join(rootDir, "index.html"), "utf8");
-assert.match(index, /assets\/libs\/css-vars-ponyfill\.min\.js/, "css-vars-ponyfill stays in boot");
-assert.match(index, /assets\/runtime\/legacy-css-vars\.js/, "legacy-css-vars.js stays after it");
+const runtime = await readFile(path.join(rootDir, "assets/runtime/legacy-css-vars.js"), "utf8");
+const buildScript = await readFile(path.join(rootDir, "scripts/build.mjs"), "utf8");
+assert.match(
+  buildScript,
+  /function freezeStaticCssVariables/,
+  "the build must freeze the static :root subset"
+);
+assert.match(
+  runtime,
+  /assets\/libs\/css-vars-ponyfill\.min\.js/,
+  "legacy-css-vars keeps the ponyfill as a lazy fallback"
+);
+assert.match(runtime, /function loadPonyfillFallback/, "the fallback loader is wired");
+assert.doesNotMatch(
+  index,
+  /<script[^>]+src="assets\/libs\/css-vars-ponyfill\.min\.js"/,
+  "css-vars-ponyfill is no longer on the boot path"
+);
+assert.match(
+  index,
+  /assets\/runtime\/legacy-css-vars\.js/,
+  "legacy-css-vars.js drives the substitution"
+);
+// Theme palettes live in js/ui/theme/themeColors.js; the build must take the
+// runtime-name set from every JS file, never from themeManager.js alone, or a
+// theme colour would be frozen and stop changing with the theme.
+assert.match(
+  buildScript,
+  /for \(const name of scanThemeNames\(text\)\) names\.add\(name\);/,
+  "the build must scan every JS file for runtime CSS-variable names"
+);
+assert.doesNotMatch(
+  buildScript,
+  /themeManager\\\.js\$/,
+  "the build must not restrict the scan to themeManager.js"
+);
+const themeColors = await readFile(path.join(rootDir, "js/ui/theme/themeColors.js"), "utf8");
+assert.ok(
+  scanThemeNames(themeColors).has("--secondary-variant"),
+  "theme palettes declare --secondary-variant; it must stay dynamic"
+);
 
-console.log("  verdict: NOT equivalent -> css-vars-ponyfill kept (BLOQUEOS.md, V5b)");
+console.log(
+  "  verdict: static tokens frozen at build; runtime resolves the dynamic subset; " +
+    "ponyfill is lazy fallback"
+);

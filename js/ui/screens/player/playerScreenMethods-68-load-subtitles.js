@@ -1,6 +1,12 @@
 /* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 import { computeOpenSubtitlesHash } from "../../../core/player/openSubtitlesHash.js";
+import { raceWithTimeout } from "./subtitleLookupTimeout.js";
+
+// El hash y la busqueda del addon son opcionales: con timeout el reproductor
+// conserva las pistas integradas/sidecar y deja de mostrar "cargando".
+const SUBTITLE_HASH_TIMEOUT_MS = 4000;
+const SUBTITLE_LOOKUP_TIMEOUT_MS = 8000;
 
 export function createPlayerScreenMethods68() {
   const {
@@ -18,6 +24,7 @@ export function createPlayerScreenMethods68() {
       const requestToken = (this.subtitleLoadToken || 0) + 1;
       this.subtitleLoadToken = requestToken;
       this.subtitleLoading = true;
+      this.subtitleLookupUnavailable = false;
 
       const sidecarSubtitles = this.collectStreamSidecarSubtitles();
       let subtitleLookup = this.buildSubtitleLookupContext();
@@ -33,10 +40,19 @@ export function createPlayerScreenMethods68() {
         !this.isCurrentSourceLikelyHls?.(playbackUrl, currentCandidate) &&
         !this.isCurrentSourceLikelyDash?.(playbackUrl, currentCandidate)
       ) {
-        const computed = await computeOpenSubtitlesHash(
-          playbackUrl,
-          typeof this.getCurrentStreamRequestHeaders === "function" ? this.getCurrentStreamRequestHeaders(currentCandidate) : {}
-        );
+        let computed = null;
+        try {
+          computed = await raceWithTimeout(
+            computeOpenSubtitlesHash(
+              playbackUrl,
+              typeof this.getCurrentStreamRequestHeaders === "function" ? this.getCurrentStreamRequestHeaders(currentCandidate) : {}
+            ),
+            SUBTITLE_HASH_TIMEOUT_MS,
+            "OpenSubtitles hash"
+          );
+        } catch (error) {
+          console.warn("OpenSubtitles hash unavailable", error?.message || error);
+        }
         if (requestToken === this.subtitleLoadToken && computed) {
           this.subtitleLookupHash = { url: playbackUrl, ...computed };
           subtitleLookup = this.buildSubtitleLookupContext();
@@ -53,11 +69,8 @@ export function createPlayerScreenMethods68() {
 
         try {
           if (subtitleLookup.id && subtitleLookup.type) {
-            repositorySubtitles = await subtitleRepository.getSubtitles(
-              subtitleLookup.type,
-              subtitleLookup.id,
-              subtitleLookup.videoId || null,
-              {
+            repositorySubtitles = await raceWithTimeout(
+              subtitleRepository.getSubtitles(subtitleLookup.type, subtitleLookup.id, subtitleLookup.videoId || null, {
                 season: subtitleLookup.season,
                 episode: subtitleLookup.episode,
                 title: subtitleLookup.title,
@@ -65,10 +78,13 @@ export function createPlayerScreenMethods68() {
                 videoHash: subtitleLookup.videoHash || null,
                 videoSize: subtitleLookup.videoSize || null,
                 filename: subtitleLookup.filename || null
-              }
+              }),
+              SUBTITLE_LOOKUP_TIMEOUT_MS,
+              "Subtitle lookup"
             );
           }
         } catch (error) {
+          this.subtitleLookupUnavailable = true;
           console.error("Subtitle fetch failed", error);
         }
 

@@ -1,11 +1,27 @@
 (function initLegacyCssVars(window, document) {
   "use strict";
 
-  // Chromium 47 (Tizen 3.0) has no CSS custom properties (Chrome 49), so
-  // css-vars-ponyfill rewrites every var() rule with literal values. The
-  // ponyfill no-ops on browsers with native support (onlyLegacy default),
-  // so this file is safe to load everywhere.
-  //
+  // Chromium 47 (Tizen 3.0) has no CSS custom properties (Chrome 49), so the
+  // var() calls in bundle.css need literal values before paint. FASE 1 makes
+  // this file the driver: it resolves the dynamic subset itself (theme colours
+  // and JS-published values) and loads css-vars-ponyfill lazily only when a
+  // sheet still has residual var() after the fast pass. Modern engines (Tizen
+  // 4+) support custom properties and are left completely untouched.
+  var PONYFILL_SRC = "assets/libs/css-vars-ponyfill.min.js";
+  var nativeCustomProperties = false;
+  try {
+    nativeCustomProperties = !!(
+      window.CSS &&
+      window.CSS.supports &&
+      window.CSS.supports("(--nuvio-probe: 0)")
+    );
+  } catch (ignoredProbe) {
+    nativeCustomProperties = false;
+  }
+  if (nativeCustomProperties) {
+    return;
+  }
+
   // The ponyfill's own transform (parseCss + transformCss + stringifyCss over
   // the 1 MB bundle) costs ~58 s on the TV's 2017 SoC. Its onSuccess hook
   // receives each sheet's text before any parsing happens, so this file
@@ -26,9 +42,6 @@
   //     does with the ponyfill's output anyway (var() is unknown there).
   //   * The source sheet is never disabled, so @import rules keep working
   //     natively and fixKeyframes never runs (no sheet swap, animations safe).
-  if (typeof window.cssVars !== "function") {
-    return;
-  }
 
   var themeVariables = {};
   var rootValues = {};
@@ -41,6 +54,8 @@
   // same out node.
   var nextOutGroup = 1000;
   var outNodeByGroup = {};
+  var fallbackActive = false;
+  var ponyfillLoading = false;
 
   function markProgress(tag) {
     // Out-of-band progress marker (see markBootStage in js/app.js): readable
@@ -636,6 +651,91 @@
     }
   }
 
+  // FASE 1: fast pass without ponyfill. Returns true when a sheet still has
+  // residual var() after the transform (then the lazy ponyfill fallback runs).
+  function runFastPass() {
+    var needsFallback = false;
+    var sheets = document.styleSheets;
+    for (var i = 0; i < sheets.length; i++) {
+      try {
+        var sheet = sheets[i];
+        var node = sheet.ownerNode;
+        if (!node || node.getAttribute("data-cssvars") === "out") continue;
+        var text = readStyleSheetText(sheet);
+        if (!text || !CSS_VAR_FUNC.test(text)) continue;
+        var out = transformSheetText(text, sheet.href || window.location.href);
+        if (PONYFILL_REGEX_VARS.test(out)) {
+          needsFallback = true;
+          continue;
+        }
+        ensureOutNode(node, out);
+      } catch (error) {
+        needsFallback = true;
+      }
+    }
+    return needsFallback;
+  }
+
+  function runPonyfill() {
+    try {
+      window.cssVars({
+        watch: true,
+        variables: themeVariables,
+        onSuccess: fastOnSuccess,
+        onComplete: function (cssText, outNodes, job, ms) {
+          markProgress(
+            "cssvars-fallback-done in " +
+              Math.round(ms) +
+              "ms hook " +
+              Math.round(hookMs) +
+              "ms"
+          );
+        }
+      });
+    } catch (error) {
+      markProgress("cssvars-fallback-error");
+    }
+  }
+
+  function loadPonyfillFallback() {
+    if (fallbackActive) return;
+    fallbackActive = true;
+    markProgress("cssvars-fallback-load");
+    if (typeof window.cssVars === "function") {
+      runPonyfill();
+      return;
+    }
+    if (ponyfillLoading) return;
+    ponyfillLoading = true;
+    var script = document.createElement("script");
+    script.src = PONYFILL_SRC;
+    script.onload = function () {
+      ponyfillLoading = false;
+      if (typeof window.cssVars === "function") runPonyfill();
+    };
+    script.onerror = function () {
+      ponyfillLoading = false;
+      markProgress("cssvars-fallback-failed");
+    };
+    document.head.appendChild(script);
+  }
+
+  function applyCssVars(label) {
+    refreshScopedVariables();
+    hookMs = 0;
+    var startedAt = nowMs();
+    if (fallbackActive) {
+      hookMs = 0;
+      if (typeof window.cssVars === "function") runPonyfill();
+      return;
+    }
+    var needsFallback = runFastPass();
+    markProgress(
+      label + " in " + Math.round(nowMs() - startedAt) + "ms hook " + Math.round(hookMs) + "ms"
+    );
+    if (needsFallback) loadPonyfillFallback();
+  }
+
   function scheduleTransform() {
     if (rerunTimer !== null) {
       window.clearTimeout(rerunTimer);
@@ -644,54 +744,34 @@
       rerunTimer = null;
       transformRuns += 1;
       markProgress("cssvars-rerun#" + transformRuns + "-begin");
-      refreshScopedVariables();
-      hookMs = 0;
-      try {
-        window.cssVars({
-          watch: true,
-          variables: themeVariables,
-          onSuccess: fastOnSuccess,
-          onComplete: function (cssText, outNodes, job, ms) {
-            markProgress(
-              "cssvars-rerun#" +
-                transformRuns +
-                "-done in " +
-                Math.round(ms) +
-                "ms hook " +
-                Math.round(hookMs) +
-                "ms"
-            );
-          }
-        });
-      } catch (error) {
-        // Theming must never break the UI.
-        markProgress("cssvars-rerun#" + transformRuns + "-error");
-      }
+      applyCssVars("cssvars-rerun#" + transformRuns + "-fast");
     }, 150);
   }
 
-  refreshScopedVariables();
   transformRuns += 1;
   markProgress("cssvars#1-begin");
-  hookMs = 0;
-  try {
-    window.cssVars({
-      watch: true,
-      variables: themeVariables,
-      onSuccess: fastOnSuccess,
-      onComplete: function (cssText, outNodes, job, ms) {
-        markProgress(
-          "cssvars#1-done in " +
-            Math.round(ms) +
-            "ms hook " +
-            Math.round(hookMs) +
-            "ms"
-        );
-      }
-    });
-  } catch (error) {
-    markProgress("cssvars#1-error");
-    return;
+  applyCssVars("cssvars#1-fast");
+
+  // FASE 1: screens and modals can append <style>/<link> after boot; process
+  // them with the same fast pass instead of a full ponyfill run.
+  if (window.MutationObserver) {
+    try {
+      var cssObserver = new MutationObserver(function (mutations) {
+        for (var i = 0; i < mutations.length; i++) {
+          var added = mutations[i].addedNodes || [];
+          for (var j = 0; j < added.length; j++) {
+            var addedNode = added[j];
+            if (!addedNode || addedNode.nodeType !== 1) continue;
+            var tag = addedNode.nodeName ? addedNode.nodeName.toLowerCase() : "";
+            if (tag === "style" || tag === "link") {
+              scheduleTransform();
+              return;
+            }
+          }
+        }
+      });
+      cssObserver.observe(document.head || document.documentElement, { childList: true });
+    } catch (ignoredObserver) {}
   }
 
   // ThemeManager pushes palette values through setProperty("--x", ...) on the

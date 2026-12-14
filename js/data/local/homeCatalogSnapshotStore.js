@@ -8,13 +8,22 @@ const DATABASE_NAME = "nuvio_home_catalog_cache";
 const DATABASE_VERSION = 1;
 const STORE_NAME = "snapshots";
 // Bump this whenever the compact row shape changes, or when the artwork URLs
-// it stores are normalized differently; old records are ignored and deleted on
-// read instead of being interpreted as the new shape.
+// it stores are normalized differently; old records are ignored on read
+// instead of being interpreted as the new shape.
 const SNAPSHOT_VERSION = 3;
 const SNAPSHOT_TTL_MS = 12 * 60 * 60 * 1000;
+// FASE 3: stale-while-revalidate. Between the TTL and this hard cap the rows
+// are still painted so a cold start without network keeps Home usable; the
+// normal Home load revalidates every row in parallel and replaces what it
+// gets. Past the cap the record is dropped instead of serving an ancient
+// catalog.
+const SNAPSHOT_STALE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_ROWS = 40;
 const MAX_ITEMS_PER_ROW = 60;
 const MAX_RECORDS = 8;
+// FASE 5: un unico perfil no puede acaparar el presupuesto global cambiando de
+// cuenta/addons; se conservan las dos instantaneas mas recientes de cada uno.
+const MAX_RECORDS_PER_PROFILE = 2;
 
 let databasePromise = null;
 
@@ -174,13 +183,27 @@ export function compactHomeCatalogRows(rows = [], { maxItemsPerRow } = {}) {
     .filter(Boolean);
 }
 
+function hasHomeCatalogSnapshotShape(record) {
+  return Boolean(record && Array.isArray(record.rows) && Number(record.savedAt || 0) > 0);
+}
+
 export function isHomeCatalogSnapshotFresh(record, now = Date.now()) {
   return Boolean(
-    record &&
+    hasHomeCatalogSnapshotShape(record) &&
     Number(record.version || 0) === SNAPSHOT_VERSION &&
-    Array.isArray(record.rows) &&
-    Number(record.savedAt || 0) > 0 &&
     now - Number(record.savedAt) <= SNAPSHOT_TTL_MS
+  );
+}
+
+/**
+ * SWR eligibility: a record of the current schema can still paint after the
+ * TTL, while Home revalidates in the background, until the hard cap.
+ */
+export function isHomeCatalogSnapshotReusable(record, now = Date.now()) {
+  return Boolean(
+    hasHomeCatalogSnapshotShape(record) &&
+    Number(record.version || 0) === SNAPSHOT_VERSION &&
+    now - Number(record.savedAt) <= SNAPSHOT_STALE_MAX_AGE_MS
   );
 }
 
@@ -204,14 +227,34 @@ async function trimRecords() {
     });
   });
   const records = result.ok && Array.isArray(result.value) ? result.value : [];
-  if (records.length <= MAX_RECORDS) return;
-  const oldest = records
-    .map((record) => ({ key: record?.key, savedAt: Number(record?.savedAt || 0) }))
-    .filter((record) => record.key)
-    .sort((left, right) => left.savedAt - right.savedAt)
-    .slice(0, records.length - MAX_RECORDS);
-  for (const record of oldest) {
-    await transaction("readwrite", (store) => store.delete(record.key));
+  if (!records.length) return;
+  const toDelete = new Map();
+  const byProfile = new Map();
+  records.forEach((record) => {
+    if (!record?.key) return;
+    const separator = String(record.key).indexOf(":");
+    const profileId = separator > 0 ? String(record.key).slice(0, separator) : "?";
+    if (!byProfile.has(profileId)) byProfile.set(profileId, []);
+    byProfile.get(profileId).push(record);
+  });
+  byProfile.forEach((profileRecords) => {
+    if (profileRecords.length <= MAX_RECORDS_PER_PROFILE) return;
+    profileRecords
+      .slice()
+      .sort((left, right) => Number(right.savedAt || 0) - Number(left.savedAt || 0))
+      .slice(MAX_RECORDS_PER_PROFILE)
+      .forEach((record) => toDelete.set(record.key, record));
+  });
+  const remaining = records.filter((record) => record?.key && !toDelete.has(record.key));
+  if (remaining.length > MAX_RECORDS) {
+    remaining
+      .slice()
+      .sort((left, right) => Number(left.savedAt || 0) - Number(right.savedAt || 0))
+      .slice(0, remaining.length - MAX_RECORDS)
+      .forEach((record) => toDelete.set(record.key, record));
+  }
+  for (const key of toDelete.keys()) {
+    await transaction("readwrite", (store) => store.delete(key));
   }
 }
 
@@ -219,10 +262,22 @@ export const HomeCatalogSnapshotStore = {
   async read({ profileId = null, key = null } = {}) {
     const normalizedKey = key || buildHomeCatalogSnapshotKey({ profileId });
     const record = await readRecord(normalizedKey);
-    if (!isHomeCatalogSnapshotFresh(record)) {
-      if (record) await transaction("readwrite", (store) => store.delete(normalizedKey));
+    if (!record) {
       return null;
     }
+    // FASE 3: never delete a record written by an older schema. The snapshot
+    // key derivation changed between v1/v2/v3, so an automatic migration
+    // cannot prove those rows still match this profile's addon set; keeping
+    // the record lets a future migration read it instead of losing data.
+    if (Number(record.version || 0) !== SNAPSHOT_VERSION) {
+      return null;
+    }
+    if (!isHomeCatalogSnapshotReusable(record)) {
+      await transaction("readwrite", (store) => store.delete(normalizedKey));
+      return null;
+    }
+    // Fresh or stale-but-reusable both return the rows: Home paints this
+    // snapshot and revalidates every row in parallel.
     return cloneJson(record.rows) || [];
   },
 

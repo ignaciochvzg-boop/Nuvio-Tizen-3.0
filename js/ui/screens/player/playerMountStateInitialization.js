@@ -297,6 +297,7 @@ export function initializePlayerMountState(params, initialStreamUrl) {
   this.subtitleSelectionToken = 0;
   this.subtitleLoadToken = 0;
   this.subtitleLoading = false;
+  this.subtitleLookupUnavailable = false;
   this.embeddedSubtitleLoadToken = 0;
   this.embeddedSubtitleLoading = false;
   this.embeddedAudioLoading = false;

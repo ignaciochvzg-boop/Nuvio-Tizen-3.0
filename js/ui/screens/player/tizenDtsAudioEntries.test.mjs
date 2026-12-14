@@ -14,8 +14,14 @@ globalThis.Worker = class Worker {};
 const { PlayerController } = await import("../../../core/player/playerController.js");
 const { createPlayerScreenMethods40 } =
   await import("./playerScreenMethods-40-wait-for-initial-embedded-track-bootstrap.js");
-const { withTizenConvertibleAudioEntries, findTizenAvPlayAudioTrackIndex } =
-  await import("./tizenDtsAudioEntries.js");
+const {
+  withTizenConvertibleAudioEntries,
+  findTizenAvPlayAudioTrackIndex,
+  isHiddenTizenConvertibleAudioTrack,
+  hasHiddenTizenConvertibleAudioTracks
+} = await import("./tizenDtsAudioEntries.js");
+const { resetTizenCapabilitiesCache } =
+  await import("../../../platform/tizen/tizenCapabilities.js");
 
 // The issue #1645 layout: DTS original first, AC3 commentary second. AVPlay on
 // a TV without DTS lists only the commentary, renumbered after the video track.
@@ -108,6 +114,26 @@ test("finds the AVPlay track of a supported track on the original file", () => {
   withPlayback({ tracks: [commentary] });
   assert.equal(findTizenAvPlayAudioTrackIndex(screen, 1), 1);
   assert.equal(findTizenAvPlayAudioTrackIndex(screen, 0), -1);
+});
+
+test("marks hidden DTS/TrueHD tracks when Tizen conversion is unavailable", () => {
+  const previous = globalThis.__NUVIO_TIZEN_ENGINEFS_SERVICE_ENABLED__;
+  globalThis.__NUVIO_TIZEN_ENGINEFS_SERVICE_ENABLED__ = false;
+  resetTizenCapabilitiesCache();
+  try {
+    withPlayback({ tracks: [commentary] });
+    assert.equal(isHiddenTizenConvertibleAudioTrack(screen, embeddedAudioTracks[0]), true);
+    assert.equal(isHiddenTizenConvertibleAudioTrack(screen, embeddedAudioTracks[1]), false);
+    assert.equal(hasHiddenTizenConvertibleAudioTracks(screen), true);
+    const supportedOnly = { ...screen, embeddedAudioTracks: [embeddedAudioTracks[1]] };
+    assert.equal(hasHiddenTizenConvertibleAudioTracks(supportedOnly), false);
+    // A TV that exposes DTS through AVPlay can play it without conversion.
+    withPlayback({ tracks: [{ avplayTrackIndex: 0, codec: "A_DTS" }, commentary] });
+    assert.equal(isHiddenTizenConvertibleAudioTrack(screen, embeddedAudioTracks[0]), false);
+  } finally {
+    globalThis.__NUVIO_TIZEN_ENGINEFS_SERVICE_ENABLED__ = previous;
+    resetTizenCapabilitiesCache();
+  }
 });
 
 test("leaves the AVPlay list untouched without a hidden DTS or TrueHD track", () => {

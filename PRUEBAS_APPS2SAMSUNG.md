@@ -2,17 +2,20 @@
 
 Estado: pendiente de ejecución en la TV. Marca cada casilla cuando pase.
 
+Prueba 1 confirmada por el dueño el 2026-12-04: el repositorio se añade a
+Apps2Samsung y la app se instala correctamente.
+
 TV de referencia: Samsung UN58MU6120, Tizen 3.0 / Chromium 47
 (`192.168.1.77`). La app instalada al cerrar W2 es `NuvioTV001` versión
 `1.5.2.1`, firmada con el perfil `nuvio-tizen3` y sin lanzar.
 
 ## 1. Instalación desde Apps2Samsung
 
-- [ ] En Apps2Samsung, **Ajustes > Instalación > Tus fuentes**, añade
+- [x] En Apps2Samsung, **Ajustes > Instalación > Tus fuentes**, añade
       `https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0`. La app aparece como
       **Nuvio Tizen 3.0 (lean)** (o dentro de **Nuvio**, variante
       _Tizen 3.0 lean_).
-- [ ] Instálala: Apps2Samsung descarga `NuvioTV001_1.5.2.wgt`, lo firma para la
+- [x] Instálala: Apps2Samsung descarga `NuvioTV001_1.5.2.wgt`, lo firma para la
       TV y lo instala.
 
 Resultado esperado: la app arranca y funciona igual que la instalada con Tizen

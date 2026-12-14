@@ -5,7 +5,8 @@ import {
   buildHomeCatalogSnapshotKey,
   compactHomeCatalogRows,
   HomeCatalogSnapshotStore,
-  isHomeCatalogSnapshotFresh
+  isHomeCatalogSnapshotFresh,
+  isHomeCatalogSnapshotReusable
 } from "./homeCatalogSnapshotStore.js";
 
 const descriptors = [
@@ -154,6 +155,24 @@ test("snapshot freshness rejects another version, missing rows and expired recor
   );
 });
 
+test("snapshot reusability keeps expired records within the SWR cap", () => {
+  const now = 1_000_000_000;
+  const fresh = { version: 3, savedAt: now - 1000, rows: [row("a")] };
+  assert.equal(isHomeCatalogSnapshotReusable(fresh, now), true);
+  assert.equal(
+    isHomeCatalogSnapshotReusable({ ...fresh, savedAt: now - 13 * 60 * 60 * 1000 }, now),
+    true,
+    "past the TTL the snapshot is stale but still paintable"
+  );
+  assert.equal(
+    isHomeCatalogSnapshotReusable({ ...fresh, savedAt: now - 8 * 24 * 60 * 60 * 1000 }, now),
+    false,
+    "past the hard cap the snapshot is dropped"
+  );
+  assert.equal(isHomeCatalogSnapshotReusable({ ...fresh, version: 2 }, now), false);
+  assert.equal(isHomeCatalogSnapshotReusable({ ...fresh, rows: null }, now), false);
+});
+
 function installFakeIndexedDb() {
   const records = new Map();
   const request = (run) => {
@@ -223,11 +242,29 @@ test("snapshot store round-trips, expires and clears by profile", async () => {
     const record = records.get(key);
     record.savedAt = Date.now() - 13 * 60 * 60 * 1000;
     records.set(key, record);
+    const stale = await HomeCatalogSnapshotStore.read({ key });
+    assert.equal(stale.length, 1, "SWR paints the stale snapshot while Home revalidates");
+    assert.equal(records.has(key), true, "a stale record inside the cap is kept");
+
+    record.savedAt = Date.now() - 8 * 24 * 60 * 60 * 1000;
+    records.set(key, record);
     assert.equal(await HomeCatalogSnapshotStore.read({ key }), null);
+    assert.equal(records.has(key), false, "past the hard cap the record is deleted");
 
     await HomeCatalogSnapshotStore.write({ key, rows: [row("a:movie:top")] });
+    const oldSchema = records.get(key);
+    oldSchema.version = 2;
+    records.set(key, oldSchema);
+    assert.equal(await HomeCatalogSnapshotStore.read({ key }), null);
+    assert.equal(
+      records.has(key),
+      true,
+      "a record from an older schema is preserved for a future migration"
+    );
+
     assert.equal(await HomeCatalogSnapshotStore.clearProfile("2"), true);
     assert.equal(await HomeCatalogSnapshotStore.read({ key }), null);
+    assert.equal(records.has(key), false);
   } finally {
     delete globalThis.indexedDB;
   }
@@ -262,6 +299,38 @@ test("V3 snapshot budget: maxItemsPerRow caps every row and keeps the payload un
     await HomeCatalogSnapshotStore.write({ key, rows: [row("a:movie:top", 60)] });
     const legacy = await HomeCatalogSnapshotStore.read({ key });
     assert.equal(legacy[0].result.data.items.length, 60);
+  } finally {
+    delete globalThis.indexedDB;
+  }
+});
+
+test("per-profile cap keeps only the two newest snapshots of each profile", async () => {
+  installFakeIndexedDb();
+  try {
+    await HomeCatalogSnapshotStore.clearAll();
+    const write = async (key) => {
+      assert.equal(await HomeCatalogSnapshotStore.write({ key, rows: [row("a")] }), true);
+      // Distinct savedAt values so the trim order is deterministic.
+      await new Promise((resolve) => setTimeout(resolve, 3));
+    };
+
+    await write("2:oldest");
+    await write("2:middle");
+    await write("2:newest");
+    await write("3:only");
+
+    assert.equal(
+      await HomeCatalogSnapshotStore.read({ key: "2:oldest" }),
+      null,
+      "the oldest snapshot of the profile is dropped"
+    );
+    assert.notEqual(await HomeCatalogSnapshotStore.read({ key: "2:middle" }), null);
+    assert.notEqual(await HomeCatalogSnapshotStore.read({ key: "2:newest" }), null);
+    assert.notEqual(
+      await HomeCatalogSnapshotStore.read({ key: "3:only" }),
+      null,
+      "another profile keeps its own budget"
+    );
   } finally {
     delete globalThis.indexedDB;
   }

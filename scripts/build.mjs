@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rm, writeFile, readdir } from "node:fs/promises";
+import { cp, mkdir, readFile, stat, rm, writeFile, readdir } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -14,6 +14,7 @@ import { writeRuntimeEnvScriptFile } from "./envProperties.mjs";
 import { buildI18nBundles } from "./buildI18nBundles.mjs";
 import { babelLegacyPass, verifyLegacySyntax } from "./babelLegacyPass.mjs";
 import { assSubtitleRuntimeSource } from "./assSubtitleRuntime.mjs";
+import { scanJsWrites, scanThemeNames } from "./audit-css-vars.mjs";
 import { ES5_WORKER_POLYFILLS } from "../js/core/plugins-es5/es5WorkerPolyfills.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -474,6 +475,147 @@ flexGapFallbackPlugin.postcss = true;
 
 const BUNDLED_CSS_FILE = "bundle.css";
 
+// CSS features Chromium 47 does not parse. A frozen value containing one of
+// them would silently drop the declaration on the TV.
+const LEGACY_UNSAFE_VALUE =
+  /(?:^|[^\w-])(?:clamp|min|max|env|color-mix|light-dark|lab|lch|oklab|oklch|hwb)\(|(?:^|[\s,(])\d+\s+\d+\s+\d+(?:\s*\/)/;
+
+// FASE 1 (CSS): every var() published by JS at runtime has to stay a var().
+// Names are collected from the same scanners the audit uses so a new
+// setProperty("--x") is never frozen by mistake. Theme palettes live in
+// js/ui/theme/themeColors.js, not only in themeManager.js, so every JS file is
+// scanned for quoted custom-property names (superset: cheaper than a theme
+// that silently loses its colour).
+async function collectRuntimeCssVariableNames() {
+  const names = new Set();
+  const walk = async (dir) => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (entry.name.endsWith(".js") && !entry.name.endsWith(".test.js")) {
+        const text = await readFile(full, "utf8");
+        for (const name of scanJsWrites(text).keys()) names.add(name);
+        for (const name of scanThemeNames(text)) names.add(name);
+      }
+    }
+  };
+  await walk(path.join(rootDir, "js"));
+  return names;
+}
+
+// Resolves the var() references inside one value. Returns null when a
+// reference cannot be frozen (dynamic, scoped or cyclic) and has no fallback.
+function resolveStaticCssValue(value, resolve) {
+  const re = /var\(\s*(--[\w-]+)\s*(?:,\s*((?:[^()]|\([^()]*\))*))?\)/g;
+  let out = String(value);
+  for (let pass = 0; pass < 6; pass += 1) {
+    let changed = false;
+    let unresolved = false;
+    out = out.replace(re, (match, name, fallback) => {
+      const resolved = resolve(name);
+      if (resolved != null) {
+        changed = true;
+        return resolved;
+      }
+      if (fallback) {
+        changed = true;
+        return fallback;
+      }
+      unresolved = true;
+      return match;
+    });
+    if (unresolved) return null;
+    if (!changed || out.indexOf("var(") < 0) break;
+  }
+  return out.indexOf("var(") >= 0 ? null : out;
+}
+
+// FASE 1 (CSS): freeze the constants that only live in a top-level :root
+// block. Scoped definitions (layout metrics) and runtime-published names
+// (ThemeManager colours, JS setProperty writers) keep their var() so theme,
+// profile and subtitle changes still work on the TV. The runtime fast pass
+// only has to resolve the remaining dynamic subset.
+function freezeStaticCssVariables(cssText, dynamicNames) {
+  const ast = postcss.parse(cssText);
+  const total = new Map();
+  const rootCount = new Map();
+  const rootValues = new Map();
+  const scoped = new Set();
+
+  ast.walkDecls((decl) => {
+    const name = decl.prop;
+    if (!name || name.slice(0, 2) !== "--") return;
+    total.set(name, (total.get(name) || 0) + 1);
+    let topRoot = false;
+    const parent = decl.parent;
+    if (parent && parent.type === "rule") {
+      try {
+        const selectors = parent.selectors || [parent.selector];
+        const onlyRootSelectors =
+          selectors.length > 0 &&
+          selectors.every((selector) => /^\s*:root\s*$/.test(String(selector)));
+        // @media/@supports :root blocks are still root tokens: the runtime
+        // resolver applies them like the ponyfill does. Only a rule nested in
+        // another selector (scoped layout metrics) is non-freezable.
+        let container = parent;
+        let onlyAtRules = true;
+        while (container.parent && container.parent !== ast) {
+          container = container.parent;
+          if (container.type !== "atrule") {
+            onlyAtRules = false;
+            break;
+          }
+        }
+        topRoot = onlyRootSelectors && onlyAtRules;
+      } catch (ignored) {
+        topRoot = false;
+      }
+    }
+    if (topRoot) {
+      rootCount.set(name, (rootCount.get(name) || 0) + 1);
+      rootValues.set(name, decl.value);
+    } else {
+      scoped.add(name);
+    }
+  });
+
+  const frozen = new Map();
+  const resolveName = (name, seen) => {
+    if (dynamicNames.has(name) || scoped.has(name)) return null;
+    if (total.get(name) !== rootCount.get(name)) return null;
+    if (frozen.has(name)) return frozen.get(name);
+    if (seen.has(name)) return null;
+    const raw = rootValues.get(name);
+    if (!raw) return null;
+    // A frozen literal is what Chromium 47 will actually render. Values that
+    // use functions the TV engine does not parse (clamp/min/max/env, modern
+    // space-separated rgb) must stay dynamic: the runtime resolver and the
+    // per-declaration px fallbacks already handle them today.
+    if (LEGACY_UNSAFE_VALUE.test(raw)) return null;
+    seen.add(name);
+    const value = resolveStaticCssValue(raw, (reference) => resolveName(reference, seen));
+    seen.delete(name);
+    if (value == null) return null;
+    frozen.set(name, value);
+    return value;
+  };
+  for (const name of rootValues.keys()) resolveName(name, new Set());
+
+  if (frozen.size === 0) {
+    return { css: cssText, frozen: 0, replaced: 0 };
+  }
+
+  let replaced = 0;
+  const usage = /var\(\s*(--[\w-]+)\s*(?:,\s*((?:[^()]|\([^()]*\))*))?\)/g;
+  const css = cssText.replace(usage, (match, name) => {
+    if (!frozen.has(name)) return match;
+    replaced += 1;
+    return frozen.get(name);
+  });
+  return { css, frozen: frozen.size, replaced };
+}
+
 async function buildCSS() {
   console.log("processing CSS with PostCSS (legacy support)...");
   const cssDir = path.join(rootDir, "css");
@@ -556,10 +698,20 @@ async function buildCSS() {
 
   const concatenated = [...remoteImports, ...bodies].filter(Boolean).join("\n\n");
 
+  // FASE 1: freeze the CSS constants that never change at runtime. The bundle
+  // keeps every dynamic var() (theme colours, subtitle styling, layout
+  // metrics) for assets/runtime/legacy-css-vars.js.
+  const runtimeVarNames = await collectRuntimeCssVariableNames();
+  const frozen = freezeStaticCssVariables(concatenated, runtimeVarNames);
+  console.log(
+    `CSS static freeze: ${frozen.frozen} tokens, ${frozen.replaced} var() usages resolved; ` +
+      `${runtimeVarNames.size} runtime names kept`
+  );
+
   // Only the single bundled file is part of the build output.
   await rm(distCssDir, { recursive: true, force: true });
   await mkdir(distCssDir, { recursive: true });
-  await writeFile(outPath, concatenated);
+  await writeFile(outPath, frozen.css);
 }
 
 async function copyOptionalRootFile(fileName, { fallback = null, defaultContents = "" } = {}) {
@@ -599,6 +751,7 @@ async function buildCoreJsBundle() {
   if (requiredModules.length === 0) {
     throw new Error("Core-js compatibility query returned no required modules.");
   }
+  const outfile = path.join(distDir, "core-js.bundle.js");
   await build({
     stdin: {
       contents: requiredModules
@@ -607,13 +760,17 @@ async function buildCoreJsBundle() {
       resolveDir: rootDir,
       sourcefile: "core-js-entry.js"
     },
-    outfile: path.join(distDir, "core-js.bundle.js"),
+    outfile,
     bundle: true,
     format: "iife",
     minify: !debugBundle,
     ...legacyScriptTarget,
     legalComments: "none"
   });
+  const { size } = await stat(outfile);
+  console.log(
+    `  core-js: ${requiredModules.length} modules for Chrome ${compatibilityPolicy.chromiumVersion}, ${size} bytes`
+  );
 }
 
 async function buildAssSubtitleLibrary() {
@@ -923,8 +1080,117 @@ async function buildBundle() {
   ) {
     throw new Error("Application bundle must not contain core-js modules.");
   }
+  const lazy = computeDeferredRouteModules(
+    result.metafile,
+    await readFile(path.join(distDir, "app.bundle.js"), "utf8")
+  );
+  await writeFile(
+    path.join(distDir, LAZY_MANIFEST_FILE),
+    JSON.stringify({ modules: [...lazy.modules].sort() }),
+    "utf8"
+  );
+  console.log(
+    `lazy route split: ${lazy.modules.size} modules, ${lazy.bytes} bytes deferred ` +
+      `(${lazy.percent.toFixed(1)}% of the bundle)`
+  );
   console.log("bundle build complete");
 }
+
+// FASE 2: route-level lazy split for Chromium 47.
+//
+// Chromium 47 has no ES modules and esbuild only code-splits with format
+// "esm", so the app is one IIFE that scripts/splitLegacyBundle.mjs turns into
+// ordered classic scripts at package time. This function decides which modules
+// move to the lazy chunks:
+//
+//   Everything reachable from js/app.js is boot. The only edges not followed
+//   are router.js -> screen modules, so a screen (and every module reachable
+//   only through screens) becomes lazy. Home is pinned and keeps its subtree.
+//
+// The reachability rule is what makes the split safe: a boot module never
+// references a lazy binding. The one exception is router.js, whose screen map
+// uses getters that return a placeholder until the lazy chunks have run.
+const ROUTER_MODULE_PATH = "js/ui/navigation/router.js";
+const APP_ENTRY_PATH = "js/app.js";
+const LAZY_MANIFEST_FILE = "app.lazy.json";
+// Home must stay in the boot scripts: it is the first route mounted after
+// start-up, so deferring it would only move the same bytes behind an async
+// load. Pinning it also keeps every dependency that Home owns in boot.
+const BOOT_PINNED_MODULES = new Set(["js/ui/screens/home/homeScreen.js"]);
+
+function isScreenModule(file) {
+  return file.startsWith("js/ui/screens/") || file === "js/core/profile/profileSelectionScreen.js";
+}
+
+export function computeDeferredRouteModules(metafile, bundleText = "") {
+  const graph = metafile.inputs || {};
+  const output = Object.values(metafile.outputs || {})[0] || { inputs: {} };
+  const bytesOf = (file) => output.inputs?.[file]?.bytesInOutput || 0;
+
+  const edges = new Map();
+  for (const [file, info] of Object.entries(graph)) {
+    edges.set(
+      file,
+      (info.imports || []).filter((imported) => !imported.external).map((imported) => imported.path)
+    );
+  }
+
+  // esbuild wraps a dynamically imported module in __esm(() => { ... }) and
+  // hoists its exported function declarations just BEFORE the module marker.
+  // The splitter attributes those hoisted statements to the previous module,
+  // so a dynamic target must stay in boot together with that previous module:
+  // otherwise its init could reference lazy bindings at boot. Dynamic targets
+  // are few and small (libbitsub is ~17 KB), so pinning them is cheap.
+  const dynamicTargets = new Set();
+  for (const info of Object.values(graph)) {
+    for (const imported of info.imports || []) {
+      if (imported.external || imported.kind !== "dynamic-import") continue;
+      if (graph[imported.path]) dynamicTargets.add(imported.path);
+    }
+  }
+  const pinned = new Set([...BOOT_PINNED_MODULES, ...dynamicTargets]);
+  if (bundleText) {
+    const order = [...bundleText.matchAll(/B:mod:([^"\\]+)/g)].map((match) => match[1]);
+    for (let index = 1; index < order.length; index += 1) {
+      if (dynamicTargets.has(order[index])) pinned.add(order[index - 1]);
+    }
+  }
+
+  const routerScreenEdges = new Set(
+    (edges.get(ROUTER_MODULE_PATH) || []).filter(
+      (file) => isScreenModule(file) && !pinned.has(file)
+    )
+  );
+
+  // Boot = reachable from the entry (plus pinned modules) without crossing
+  // router's screen imports. Cycles inside a screen group are handled because
+  // the whole group is cut at the router boundary.
+  const boot = new Set();
+  const stack = [APP_ENTRY_PATH, ...pinned];
+  while (stack.length > 0) {
+    const file = stack.pop();
+    if (boot.has(file) || !graph[file]) continue;
+    boot.add(file);
+    for (const next of edges.get(file) || []) {
+      if (file === ROUTER_MODULE_PATH && routerScreenEdges.has(next)) continue;
+      stack.push(next);
+    }
+  }
+
+  const modules = new Set();
+  let bytes = 0;
+  let total = 0;
+  for (const file of Object.keys(graph)) {
+    const size = bytesOf(file);
+    total += size;
+    if (!boot.has(file)) {
+      modules.add(file);
+      bytes += size;
+    }
+  }
+  return { modules, bytes, percent: total ? (bytes / total) * 100 : 0 };
+}
+
 async function runBuild() {
   try {
     console.log("cleaning dist directory...");

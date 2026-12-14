@@ -65,6 +65,8 @@ test("R6d: runVersionStamp borra una sola vez las claves heredadas", () => {
   const storage = createStorage({
     "nuvio.backup.lastUpgrade": "1.4.3",
     "nuvio.explicitSignOut": "1",
+    strictDpadGridNavigation: "1",
+    rotatedDpadMapping: "1",
     access_token: "tok-abc"
   });
   const removals = [];
@@ -79,11 +81,18 @@ test("R6d: runVersionStamp borra una sola vez las claves heredadas", () => {
   assert.deepEqual(result, { stamped: true });
   assert.deepEqual(
     removals,
-    ["nuvio.backup.lastUpgrade", "nuvio.explicitSignOut"],
+    [
+      "nuvio.backup.lastUpgrade",
+      "nuvio.explicitSignOut",
+      "strictDpadGridNavigation",
+      "rotatedDpadMapping"
+    ],
     "una eliminación por clave heredada, en una sola pasada"
   );
   assert.equal(storage.getItem("nuvio.backup.lastUpgrade"), null);
   assert.equal(storage.getItem("nuvio.explicitSignOut"), null);
+  assert.equal(storage.getItem("strictDpadGridNavigation"), null);
+  assert.equal(storage.getItem("rotatedDpadMapping"), null);
   assert.equal(storage.getItem("access_token"), "tok-abc", "los datos de cuenta no se tocan");
   assert.equal(storage.getItem(LAST_RUN_VERSION_KEY), "1.4.4-t1");
 });

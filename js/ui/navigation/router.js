@@ -162,6 +162,85 @@ function resolvePendingHistoryReturnParams(pending, state, stackEntry) {
   };
 }
 
+// FASE 2: route-level lazy loading.
+//
+// Only Home ships in the boot scripts (see scripts/build.mjs
+// computeDeferredRouteModules). Every other screen lives in app.lazyN.js and is
+// requested by Router.ensureLazyRoutesLoaded() on the first navigation to a
+// deferred route. Chromium 47 has no ES modules, so a deferred screen binding
+// does not exist until its classic script runs. The getters below therefore
+// never evaluate a deferred binding while {LAZY_STATE.loaded} is false: they
+// return a placeholder that loads the chunks and then mounts the real screen.
+const LAZY_STATE = { loaded: false, loading: null };
+const LAZY_PLACEHOLDERS = Object.create(null);
+
+function lazyScreen(routeName) {
+  if (!LAZY_PLACEHOLDERS[routeName]) {
+    LAZY_PLACEHOLDERS[routeName] = {
+      __lazyRoute: routeName,
+      async mount(params, context) {
+        await Router.ensureLazyRoutesLoaded();
+        const screen = Router.routes[routeName];
+        if (!screen || screen.__lazyRoute) {
+          throw new Error(`Lazy route ${routeName} did not become available`);
+        }
+        return screen.mount(params, context);
+      },
+      cleanup() {}
+    };
+  }
+  return LAZY_PLACEHOLDERS[routeName];
+}
+
+// A function per route delays the binding reference; the routes object is built
+// at boot and must not touch a screen that still lives in a lazy chunk.
+const ROUTE_SCREENS = {
+  home: () => HomeScreen,
+  player: () => PlayerScreen,
+  account: () => AccountScreen,
+  authQrSignIn: () => AuthQrSignInScreen,
+  authSignIn: () => AuthSignInScreen,
+  serverConnection: () => ServerConnectionScreen,
+  syncCode: () => SyncCodeScreen,
+  profileSelection: () => ProfileSelectionScreen,
+  experienceModeSelection: () => ExperienceModeSelectionScreen,
+  essentialAddonSetup: () => EssentialAddonSetupScreen,
+  detail: () => MetaDetailsScreen,
+  library: () => LibraryScreen,
+  search: () => SearchScreen,
+  discover: () => DiscoverScreen,
+  settings: () => SettingsScreen,
+  debugConsole: () => ConsoleDebugScreen,
+  trakt: () => TraktScreen,
+  supportersContributors: () => SupportersContributorsScreen,
+  licensesAttributions: () => LicensesAttributionsScreen,
+  plugin: () => PluginScreen,
+  plugins: () => PluginsScreen,
+  catalogOrder: () => CatalogOrderScreen,
+  addonOrder: () => AddonOrderScreen,
+  stream: () => StreamScreen,
+  castDetail: () => CastDetailScreen,
+  catalogSeeAll: () => CatalogSeeAllScreen,
+  tmdbEntityBrowse: () => TmdbEntityBrowseScreen,
+  folderDetail: () => FolderDetailScreen,
+  collections: () => CollectionsScreen,
+  collectionEditor: () => CollectionEditorScreen,
+  watchParty: () => PartyScreen
+};
+
+const ROUTES = {};
+Object.keys(ROUTE_SCREENS).forEach((routeName) => {
+  Object.defineProperty(ROUTES, routeName, {
+    enumerable: true,
+    get() {
+      if (routeName === "home" || LAZY_STATE.loaded) {
+        return ROUTE_SCREENS[routeName]();
+      }
+      return lazyScreen(routeName);
+    }
+  });
+});
+
 Object.assign(Router, {
   current: null,
   currentParams: {},
@@ -177,38 +256,36 @@ Object.assign(Router, {
   routeReturnBackGuardNavigationId: 0,
   pendingHistoryReturn: null,
   pendingPostPlayNavigation: null,
-  routes: {
-    home: HomeScreen,
-    player: PlayerScreen,
-    account: AccountScreen,
-    authQrSignIn: AuthQrSignInScreen,
-    authSignIn: AuthSignInScreen,
-    serverConnection: ServerConnectionScreen,
-    syncCode: SyncCodeScreen,
-    profileSelection: ProfileSelectionScreen,
-    experienceModeSelection: ExperienceModeSelectionScreen,
-    essentialAddonSetup: EssentialAddonSetupScreen,
-    detail: MetaDetailsScreen,
-    library: LibraryScreen,
-    search: SearchScreen,
-    discover: DiscoverScreen,
-    settings: SettingsScreen,
-    debugConsole: ConsoleDebugScreen,
-    trakt: TraktScreen,
-    supportersContributors: SupportersContributorsScreen,
-    licensesAttributions: LicensesAttributionsScreen,
-    plugin: PluginScreen,
-    plugins: PluginsScreen,
-    catalogOrder: CatalogOrderScreen,
-    addonOrder: AddonOrderScreen,
-    stream: StreamScreen,
-    castDetail: CastDetailScreen,
-    catalogSeeAll: CatalogSeeAllScreen,
-    tmdbEntityBrowse: TmdbEntityBrowseScreen,
-    folderDetail: FolderDetailScreen,
-    collections: CollectionsScreen,
-    collectionEditor: CollectionEditorScreen,
-    watchParty: PartyScreen
+  routes: ROUTES,
+  async ensureLazyRoutesLoaded() {
+    if (LAZY_STATE.loaded) {
+      return true;
+    }
+    if (LAZY_STATE.loading) {
+      return LAZY_STATE.loading;
+    }
+    const loader =
+      typeof globalThis.__NUVIO_LOAD_LAZY_CHUNKS__ === "function"
+        ? globalThis.__NUVIO_LOAD_LAZY_CHUNKS__
+        : null;
+    if (!loader) {
+      // Unsplit bundle (tests, `npm run build` used without packaging): every
+      // screen module is already in scope, so there is nothing to fetch.
+      LAZY_STATE.loaded = true;
+      return true;
+    }
+    LAZY_STATE.loading = Promise.resolve()
+      .then(() => loader())
+      .then(() => {
+        LAZY_STATE.loaded = true;
+        return true;
+      })
+      .catch((error) => {
+        LAZY_STATE.loading = null;
+        console.error("Failed to load lazy route chunks", error);
+        throw error;
+      });
+    return LAZY_STATE.loading;
   },
   ...createRouterMethods01(),
   ...createRouterMethods02(),

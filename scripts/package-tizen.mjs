@@ -235,7 +235,13 @@ ${pluginServiceBridge}  <link rel="stylesheet" href="css/bundle.css" />
 `;
 }
 
-function buildMainJs({ packageId, includeEngineFsService, includePluginService, bundleChunks }) {
+function buildMainJs({
+  packageId,
+  includeEngineFsService,
+  includePluginService,
+  bundleChunks,
+  lazyChunkNames = []
+}) {
   const engineFsServiceId = `${packageId}.EngineFsService`;
   const pluginServiceId = `${packageId}.PluginService`;
   const configuredServiceId = includeEngineFsService ? engineFsServiceId : "";
@@ -304,12 +310,51 @@ function loadScript(src) {
 
 function startNuvioApp() {
   loadScript("nuvio.env.js");
-  loadScript("assets/libs/qrcode-generator.js");
+  // FASE 2: qrcode-generator.js is NOT a boot script anymore. Only the QR
+  // sign-in, plugin and phone-config screens need it and
+  // js/core/qr/qrCodeGenerator.js fetches it on first use (it still ships in
+  // the package, so the fetch is local to the TV).
   // The Chrome 47 bundle ships as several ordered classic scripts (see
   // splitLegacyBundle.mjs); async=false makes the browser execute them in
   // insertion order, exactly like the single file did.
 ${chunkScriptCalls}
 }
+
+// FASE 2: lazy route chunks. The boot scripts only contain Home and the shared
+// core; every other screen lives in these ordered classic scripts. The Router
+// calls this function the first time it navigates to a deferred route and only
+// then resolves the screen bindings (Chromium 47 cannot use import()).
+var lazyChunkNames = ${JSON.stringify(lazyChunkNames)};
+var lazyChunkPromise = null;
+window.__NUVIO_LOAD_LAZY_CHUNKS__ = function loadLazyChunks() {
+  if (lazyChunkPromise) {
+    return lazyChunkPromise;
+  }
+  lazyChunkPromise = new Promise(function (resolve, reject) {
+    var index = 0;
+    function next() {
+      if (index >= lazyChunkNames.length) {
+        resolve(true);
+        return;
+      }
+      var src = lazyChunkNames[index];
+      index += 1;
+      var script = document.createElement("script");
+      script.async = false;
+      script.src = src;
+      script.onload = next;
+      script.onerror = function handleLazyChunkError() {
+        document.title = "B:ERROR:lazy:" + src.split("/").pop();
+        lazyChunkPromise = null;
+        reject(new Error("Failed to load lazy chunk " + src));
+      };
+      document.title = "B:lazy-load:" + src;
+      document.body.appendChild(script);
+    }
+    next();
+  });
+  return lazyChunkPromise;
+};
 
 if (window.NuvioBootGuard && typeof window.NuvioBootGuard.runCompatibilityGate === "function") {
   window.NuvioBootGuard.runCompatibilityGate(${compatibilityOptions}, startNuvioApp);
@@ -431,8 +476,23 @@ async function stagePackage({
   // Chrome 47 (Tizen 3.0) cannot compile esbuild's single ~4 MB iife function
   // in one pass on a 2017 SoC (see splitLegacyBundle.mjs): unwrap and split
   // the staged bundle into ordered classic scripts, then generate main.js so
-  // it loads them in order after nuvio.env.js and qrcode-generator.js.
-  const bundleChunks = await splitLegacyBundle({ stagingDir });
+  // it loads them in order after nuvio.env.js.
+  //
+  // FASE 2: build.mjs also writes app.lazy.json with the modules that may be
+  // deferred (everything reachable only through router.js except Home). Those
+  // modules become app.lazyN.js, which main.js does not load at boot; the
+  // Router requests them on the first navigation to a deferred route.
+  let deferredModules = new Set();
+  try {
+    const lazyManifest = JSON.parse(await readFile(path.join(distDir, "app.lazy.json"), "utf8"));
+    deferredModules = new Set(Array.isArray(lazyManifest.modules) ? lazyManifest.modules : []);
+  } catch (_) {
+    // dist/ predates FASE 2: keep every module in the boot scripts.
+  }
+  const { chunkNames: bundleChunks, lazyChunkNames } = await splitLegacyBundle({
+    stagingDir,
+    deferredModules
+  });
 
   await writeFile(
     path.join(stagingDir, "main.js"),
@@ -440,7 +500,8 @@ async function stagePackage({
       packageId,
       includeEngineFsService,
       includePluginService,
-      bundleChunks
+      bundleChunks,
+      lazyChunkNames
     }),
     "utf8"
   );

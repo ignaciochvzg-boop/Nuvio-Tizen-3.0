@@ -1,0 +1,27 @@
+name: CI Min
+
+# FASE 5: puerta mínima en cada PR. El build ya ejecuta verifyLegacySyntax
+# sobre dist (22 scripts Chrome 47); el paso explícito deja el resultado
+# visible y falla el job si algún bundle deja de ser parseable.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-lean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: verifyLegacySyntax (Chromium 47)
+        run: |
+          node -e "import('./scripts/babelLegacyPass.mjs').then((m) => m.verifyLegacySyntax({ distDir: 'dist' }))"
+      - run: npm run test:tizen-lean

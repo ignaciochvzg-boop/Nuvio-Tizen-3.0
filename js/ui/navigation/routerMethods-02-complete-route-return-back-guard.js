@@ -143,11 +143,24 @@ export function createRouterMethods02() {
       const replaceHistory = Boolean(options?.replaceHistory);
       const targetParams = params || {};
 
-      const Screen = this.routes[routeName];
+      let Screen = this.routes[routeName];
 
       if (!Screen) {
         console.error("Route not found:", routeName);
         return;
+      }
+
+      // FASE 2: a deferred route exposes a placeholder until its lazy chunk
+      // runs. Load the chunk before resolving route state and mounting so the
+      // real screen participates in the navigation exactly as before.
+      if (Screen.__lazyRoute) {
+        try {
+          await this.ensureLazyRoutesLoaded?.();
+        } catch (error) {
+          console.error("Route not available:", routeName, error);
+          return;
+        }
+        Screen = this.routes[routeName] || Screen;
       }
 
       const routeReturnBackGuardNavigationId = this.beginRouteReturnBackGuard(options?.isBackNavigation);

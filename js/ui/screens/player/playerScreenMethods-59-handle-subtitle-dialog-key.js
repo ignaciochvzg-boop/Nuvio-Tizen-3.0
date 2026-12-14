@@ -1,8 +1,9 @@
 /* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
+import { isHiddenTizenConvertibleAudioTrack } from "./tizenDtsAudioEntries.js";
 
 export function createPlayerScreenMethods59() {
-  const { isSelectKeyCode, SUBTITLE_LANGUAGE_OFF_KEY, getAudioTrackSupportState, formatAudioTrackDisplay, clamp } = internals;
+  const { Environment, isSelectKeyCode, SUBTITLE_LANGUAGE_OFF_KEY, getAudioTrackSupportState, formatAudioTrackDisplay, clamp } = internals;
 
   return {
     handleSubtitleDialogKey(event) {
@@ -208,6 +209,9 @@ export function createPlayerScreenMethods59() {
           return;
         }
 
+        if (Environment.isTizen() && isHiddenTizenConvertibleAudioTrack(this, track)) {
+          return;
+        }
         const display = formatAudioTrackDisplay(track, index);
         const support = getAudioTrackSupportState(track);
         entries.push({

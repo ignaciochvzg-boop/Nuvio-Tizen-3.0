@@ -123,7 +123,7 @@ export function auditSources({ cssSources, jsSources }) {
   }
   for (const source of jsSources) {
     for (const [name, count] of scanJsWrites(source.text)) bump(writes, name, count);
-    if (source.file === "js/ui/theme/themeManager.js") {
+    if (source.file.indexOf("js/ui/theme/") === 0) {
       for (const name of scanThemeNames(source.text)) themeNames.add(name);
     }
   }
@@ -176,8 +176,9 @@ if (isMain) {
     );
     console.log(
       `  dynamic names referenced by CSS: ${report.dynamicUsed.length} -> ` +
-        "static resolution cannot cover them"
+        "resolved at runtime by legacy-css-vars.js"
     );
+    console.log(`  runtime-published names: ${report.dynamicUsed.join(", ")}`);
     if (report.undefinedWithFallback.length) {
       console.log(
         `  used with a fallback but never declared: ${report.undefinedWithFallback.join(", ")}`
@@ -188,6 +189,9 @@ if (isMain) {
         `  used without a fallback and never declared: ${report.undefinedBare.join(", ")}`
       );
     }
-    console.log("  verdict: keep css-vars-ponyfill (see .tizen-private/BLOQUEOS.md, V5b)");
+    console.log(
+      "  verdict: FASE 1 hybrid (static :root tokens frozen at build; dynamic names at runtime; " +
+        "ponyfill lazy fallback)"
+    );
   }
 }

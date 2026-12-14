@@ -153,3 +153,49 @@ test("requests without active cooldown avoid waitWithAbort timer allocation and 
   );
   assert.deepEqual(scheduledDelays, []);
 });
+
+test("GET requests to one host cap at four in flight while other hosts stay parallel", async () => {
+  const resolvers = [];
+  let slowInFlight = 0;
+  let slowMaxInFlight = 0;
+  let otherHostStarted = false;
+  globalThis.fetch = (url) => {
+    const isSlowHost = String(url).startsWith("https://slow.example/");
+    if (isSlowHost) {
+      slowInFlight += 1;
+      slowMaxInFlight = Math.max(slowMaxInFlight, slowInFlight);
+    } else {
+      otherHostStarted = true;
+    }
+    return new Promise((resolve) => {
+      resolvers.push(() => {
+        if (isSlowHost) {
+          slowInFlight -= 1;
+        }
+        resolve(jsonResponse(200, { ok: true }));
+      });
+    });
+  };
+
+  const slowRequests = Array.from({ length: 6 }, (_, index) =>
+    httpRequest(`https://slow.example/${index}`, { includeSessionAuth: false, timeoutMs: 0 })
+  );
+  const otherRequest = httpRequest("https://other.example/1", {
+    includeSessionAuth: false,
+    timeoutMs: 0
+  });
+
+  await new Promise((resolve) => originalSetTimeout(resolve, 0));
+  assert.equal(slowMaxInFlight, 4, "four slow requests start, the rest wait");
+  assert.equal(otherHostStarted, true, "another host is not queued behind the slow host");
+  assert.equal(resolvers.length, 5, "four slow requests plus the independent host");
+
+  resolvers.splice(0).forEach((resolve) => resolve());
+  await new Promise((resolve) => originalSetTimeout(resolve, 0));
+  assert.equal(slowMaxInFlight, 4, "the cap holds when queued requests start");
+  assert.equal(resolvers.length, 2, "the two queued slow requests are now in flight");
+
+  resolvers.splice(0).forEach((resolve) => resolve());
+  await Promise.all([...slowRequests, otherRequest]);
+  assert.equal(slowMaxInFlight, 4);
+});

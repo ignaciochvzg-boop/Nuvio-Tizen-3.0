@@ -63,6 +63,8 @@ class FakeElement {
 }
 
 function createHarness({ platformVersion, userAgent }) {
+  const storage = new Map();
+  const logs = [];
   const document = {
     activeElement: null,
     body: null,
@@ -86,8 +88,15 @@ function createHarness({ platformVersion, userAgent }) {
   const window = {
     addEventListener() {},
     clearTimeout() {},
+    console: {
+      error: (...args) => logs.push(args.join(" "))
+    },
     document,
-    localStorage: { getItem: () => null },
+    localStorage: {
+      getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+      setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: (key) => storage.delete(key)
+    },
     location: { reload() {} },
     navigator: { language: "en", languages: ["en"], userAgent },
     setTimeout: () => 0,
@@ -106,7 +115,7 @@ function createHarness({ platformVersion, userAgent }) {
 
   const context = vm.createContext({ console, document, window });
   vm.runInContext(source, context, { filename: "boot-guard.js" });
-  return { document, guard: window.NuvioBootGuard };
+  return { document, guard: window.NuvioBootGuard, storage, logs };
 }
 
 const options = {
@@ -184,4 +193,47 @@ test("boot error retry shows a visible focus state", () => {
   assert.equal(retry.style.background, "#ffffff");
   assert.equal(retry.style.color, "#121212");
   assert.equal(retry.style.transform, "scale(1.1)");
+});
+
+test("last boot error is stored with the version and the B: marker", () => {
+  const { document, guard, storage, logs } = createHarness({
+    platformVersion: "5.5",
+    userAgent:
+      "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.106 TV Safari/537.36"
+  });
+  storage.set("nuvio.lastRunVersion", "1.5.2.5");
+  guard.stage("Loading main.js");
+  guard.fail("Something went wrong", "SyntaxError: bad token", "BOOT-RUNTIME");
+
+  const record = JSON.parse(storage.get("nuvio.lastBootError"));
+  assert.equal(record.version, "1.5.2.5");
+  assert.equal(record.code, "BOOT-RUNTIME");
+  assert.equal(record.stage, "Loading main.js");
+  assert.equal(record.message, "Something went wrong");
+  assert.equal(record.details, "SyntaxError: bad token");
+  assert.match(record.at, /^\d{4}-\d{2}-\d{2}T/);
+  assert.ok(
+    logs.some((line) => line.startsWith("B: BOOT-RUNTIME v1.5.2.5")),
+    `expected a B: log line, got ${JSON.stringify(logs)}`
+  );
+
+  let diagnostic = "";
+  document.body.walk((element) => {
+    if (String(element.textContent).startsWith("B: BOOT-RUNTIME")) {
+      diagnostic = element.textContent;
+    }
+  });
+  assert.match(diagnostic, /Version: 1\.5\.2\.5/);
+  assert.match(diagnostic, /Stage: Loading main\.js/);
+  assert.match(diagnostic, /Details: SyntaxError: bad token/);
+});
+
+test("boot error record falls back to unknown without a previous version", () => {
+  const { guard, storage } = createHarness({
+    platformVersion: "5.5",
+    userAgent:
+      "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/69.0.3497.106 TV Safari/537.36"
+  });
+  guard.fail("Boom", "stack", "BOOT-ASSET");
+  assert.equal(JSON.parse(storage.get("nuvio.lastBootError")).version, "unknown");
 });

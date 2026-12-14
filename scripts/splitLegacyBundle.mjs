@@ -27,22 +27,77 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "@babel/parser";
 
-const MODULE_MARKER = 'B:mod:';
-const CHUNK_MARKER_PREFIX = 'try{document.title="B:chunk';
+const MODULE_MARKER = "B:mod:";
 // Window properties that a top-level `var`/`let` must never shadow: unforgeable
 // names are a SyntaxError at global scope, and the rest would break the page.
 const WINDOW_RESERVED_NAMES = new Set([
-  "top", "name", "location", "length", "origin", "parent", "self", "status",
-  "history", "screen", "closed", "frames", "menubar", "toolbar", "locationbar",
-  "scrollbar", "personalbar", "directories", "close", "focus", "blur", "open",
-  "print", "stop", "find", "moveBy", "moveTo", "resizeBy", "resizeTo", "scroll",
-  "scrollBy", "scrollTo", "scrollX", "scrollY", "pageXOffset", "pageYOffset",
-  "innerWidth", "innerHeight", "outerWidth", "outerHeight", "window", "document",
-  "navigator", "console", "performance", "localStorage", "sessionStorage",
-  "eval", "arguments", "undefined", "NaN", "Infinity", "globalThis", "crypto",
-  "fetch", "WebSocket", "Image", "alert", "postMessage", "getComputedStyle",
-  "requestAnimationFrame", "setTimeout", "setInterval", "clearTimeout",
-  "clearInterval", "queueMicrotask", "structuredClone"
+  "top",
+  "name",
+  "location",
+  "length",
+  "origin",
+  "parent",
+  "self",
+  "status",
+  "history",
+  "screen",
+  "closed",
+  "frames",
+  "menubar",
+  "toolbar",
+  "locationbar",
+  "scrollbar",
+  "personalbar",
+  "directories",
+  "close",
+  "focus",
+  "blur",
+  "open",
+  "print",
+  "stop",
+  "find",
+  "moveBy",
+  "moveTo",
+  "resizeBy",
+  "resizeTo",
+  "scroll",
+  "scrollBy",
+  "scrollTo",
+  "scrollX",
+  "scrollY",
+  "pageXOffset",
+  "pageYOffset",
+  "innerWidth",
+  "innerHeight",
+  "outerWidth",
+  "outerHeight",
+  "window",
+  "document",
+  "navigator",
+  "console",
+  "performance",
+  "localStorage",
+  "sessionStorage",
+  "eval",
+  "arguments",
+  "undefined",
+  "NaN",
+  "Infinity",
+  "globalThis",
+  "crypto",
+  "fetch",
+  "WebSocket",
+  "Image",
+  "alert",
+  "postMessage",
+  "getComputedStyle",
+  "requestAnimationFrame",
+  "setTimeout",
+  "setInterval",
+  "clearTimeout",
+  "clearInterval",
+  "queueMicrotask",
+  "structuredClone"
 ]);
 
 function isWrapperStatement(statement) {
@@ -52,10 +107,7 @@ function isWrapperStatement(statement) {
     return false;
   }
   const callee = expression.callee;
-  if (
-    callee.type !== "ArrowFunctionExpression" &&
-    callee.type !== "FunctionExpression"
-  ) {
+  if (callee.type !== "ArrowFunctionExpression" && callee.type !== "FunctionExpression") {
     return false;
   }
   return callee.body.type === "BlockStatement";
@@ -154,7 +206,11 @@ function chunkFileName(index) {
   return index === 1 ? "app.bundle.js" : `app.chunk${index}.js`;
 }
 
-export async function splitLegacyBundle({ stagingDir, targetBytes = 300 * 1024 }) {
+export async function splitLegacyBundle({
+  stagingDir,
+  targetBytes = 300 * 1024,
+  deferredModules = new Set()
+}) {
   const filePath = path.join(stagingDir, "app.bundle.js");
   const source = await readFile(filePath, "utf8");
   const startedAt = Date.now();
@@ -168,16 +224,32 @@ export async function splitLegacyBundle({ stagingDir, targetBytes = 300 * 1024 }
     ...ast.program.body.slice(wrapperIndex + 1).map((node) => ({ node, inWrapperBody: false }))
   ];
 
+  let currentModule = null;
   for (const entry of statements) {
-    if (entry.node.type === "ReturnStatement" || entry.node.type === "BreakStatement" ||
-        entry.node.type === "ContinueStatement") {
+    if (
+      entry.node.type === "ReturnStatement" ||
+      entry.node.type === "BreakStatement" ||
+      entry.node.type === "ContinueStatement"
+    ) {
       throw new Error(
         `splitLegacyBundle: top-level ${entry.node.type} cannot survive the iife unwrap`
       );
     }
     entry.source = source.slice(entry.node.start, entry.node.end);
     entry.isModuleMarker = entry.source.includes(MODULE_MARKER);
+    if (entry.isModuleMarker) {
+      const match = entry.source.match(/B:mod:([^"']+)"/);
+      currentModule = match ? match[1] : null;
+    }
+    entry.modulePath = currentModule;
   }
+
+  // FASE 2: route-level deferral. Statements of the modules listed in
+  // app.lazy.json (built from the esbuild metafile in scripts/build.mjs) go to
+  // separate scripts that main.js does NOT load at boot; the router loads them
+  // on the first navigation to a deferred route. Any statement without a
+  // module path (esbuild helpers, the app entry banner) always stays in boot.
+  const isDeferred = (entry) => Boolean(entry.modulePath && deferredModules.has(entry.modulePath));
 
   // Shadow check: names that were function-scoped inside the wrapper become
   // global here. Collisions with window properties would be a SyntaxError (for
@@ -203,42 +275,64 @@ export async function splitLegacyBundle({ stagingDir, targetBytes = 300 * 1024 }
 
   // Partition: only ever break right before a module marker, so a module's
   // statements always stay together inside one script (hoisting semantics).
-  const groups = [];
-  let current = [];
-  let currentBytes = 0;
+  // FASE 2: deferred modules leave the boot sequence entirely and become lazy
+  // classic scripts that main.js loads on the first non-Home navigation.
+  const bootStatements = [];
+  const deferredStatements = [];
   for (const entry of statements) {
-    if (entry.isModuleMarker && current.length > 0 && currentBytes >= targetBytes) {
-      groups.push(current);
-      current = [];
-      currentBytes = 0;
-    }
-    current.push(entry);
-    currentBytes += entry.source.length + 2;
+    (isDeferred(entry) ? deferredStatements : bootStatements).push(entry);
   }
-  if (current.length > 0) groups.push(current);
 
-  const chunkNames = [];
-  for (let i = 0; i < groups.length; i += 1) {
-    const chunkIndex = i + 1;
-    const fileName = chunkFileName(chunkIndex);
-    const body = groups[i]
-      .map((entry) => `${entry.source};`)
-      .join("\n");
-    const contents = `"use strict";\n${CHUNK_MARKER_PREFIX}${chunkIndex}";}catch(_){}\n${body}\n`;
-    await writeFile(path.join(stagingDir, fileName), contents, "utf8");
-    // Fail the package here, not on the TV: each chunk must be a standalone
-    // valid strict-mode script.
-    parse(contents, { sourceType: "script" });
-    chunkNames.push(fileName);
-  }
+  const groupBySize = (entries) => {
+    const grouped = [];
+    let current = [];
+    let currentBytes = 0;
+    for (const entry of entries) {
+      if (entry.isModuleMarker && current.length > 0 && currentBytes >= targetBytes) {
+        grouped.push(current);
+        current = [];
+        currentBytes = 0;
+      }
+      current.push(entry);
+      currentBytes += entry.source.length + 2;
+    }
+    if (current.length > 0) grouped.push(current);
+    return grouped;
+  };
+
+  const bootGroups = groupBySize(bootStatements);
+  const lazyGroups = groupBySize(deferredStatements);
+
+  const writeChunks = async (groups, fileNameForIndex, markerForIndex) => {
+    const names = [];
+    for (let i = 0; i < groups.length; i += 1) {
+      const chunkIndex = i + 1;
+      const fileName = fileNameForIndex(chunkIndex);
+      const body = groups[i].map((entry) => `${entry.source};`).join("\n");
+      const contents = `"use strict";\ntry{document.title="B:${markerForIndex(chunkIndex)}";}catch(_){}\n${body}\n`;
+      await writeFile(path.join(stagingDir, fileName), contents, "utf8");
+      // Fail the package here, not on the TV: each chunk must be a standalone
+      // valid strict-mode script.
+      parse(contents, { sourceType: "script" });
+      names.push(fileName);
+    }
+    return names;
+  };
+
+  const chunkNames = await writeChunks(bootGroups, chunkFileName, (index) => `chunk${index}`);
+  const lazyChunkNames = await writeChunks(
+    lazyGroups,
+    (index) => `app.lazy${index}.js`,
+    (index) => `lazy${index}`
+  );
 
   const elapsed = Date.now() - startedAt;
-  const sizes = groups.map((group) =>
-    group.reduce((sum, entry) => sum + entry.source.length + 2, 0)
-  );
+  const sizesOf = (groups) =>
+    groups.map((group) => group.reduce((sum, entry) => sum + entry.source.length + 2, 0));
   console.log(
-    `bundle split into ${chunkNames.length} scripts (${sizes.join(" + ")} bytes, ${elapsed}ms): ` +
-      chunkNames.join(", ")
+    `bundle split into ${chunkNames.length} boot + ${lazyChunkNames.length} lazy scripts ` +
+      `(${sizesOf(bootGroups).join(" + ") || 0} / ${sizesOf(lazyGroups).join(" + ") || 0} bytes, ` +
+      `${elapsed}ms): ${[...chunkNames, ...lazyChunkNames].join(", ")}`
   );
-  return chunkNames;
+  return { chunkNames, lazyChunkNames };
 }

@@ -69,13 +69,13 @@
       onerror="window.NuvioBootGuard && window.NuvioBootGuard.scriptFailed(this.src)"
     ></script>
     <!-- Chromium 47 (Tizen 3.0) polyfills: each one self-detects native
-         support and no-ops on modern browsers. legacy-css-vars.js must run
-         after css-vars-ponyfill (it calls window.cssVars). -->
+         support and no-ops on modern browsers. legacy-css-vars.js drives the
+         var() substitution itself and loads css-vars-ponyfill lazily only as a
+         punctual fallback, so the ponyfill is off the boot path. -->
     <script defer src="assets/libs/abortcontroller-polyfill.js" onload="document.title = 'B:polyfill-abort-ran';"></script>
     <script defer src="assets/libs/url-search-params-polyfill.js"></script>
     <script defer src="assets/libs/intersection-observer.js"></script>
     <script defer src="assets/libs/resize-observer-polyfill.js"></script>
-    <script defer src="assets/libs/css-vars-ponyfill.min.js" onload="document.title = 'B:ponyfill-ran'; globalThis.__NUVIO_PONYFILL_AT__ = performance.now();"></script>
     <script defer src="assets/runtime/legacy-css-vars.js" onload="document.title = 'B:cssvars-loader-ran';"></script>
     <script defer src="nuvio.env.js"></script>
     <!-- Fase 12: claves del usuario antes de los bundles (ES5, verificado

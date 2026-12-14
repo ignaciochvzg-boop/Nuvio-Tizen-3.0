@@ -81,9 +81,67 @@ test("paquete Tizen 3.0 lean", async (t) => {
       "user-keys.js",
       "core-js.bundle.js",
       "nuvio.env.js",
-      "assets/libs/hls.min.js"
+      "assets/libs/hls.min.js",
+      "assets/libs/qrcode-generator.js"
     ]) {
       assert.ok(entries.includes(required), `Falta ${required}`);
     }
+  });
+
+  await t.test("FASE 2: qrcode y librerías de stream fuera del arranque", async () => {
+    const mainJs = await zip.file("main.js").async("string");
+    const bootScripts = [...mainJs.matchAll(/loadScript\("([^"]+)"\)/g)].map((m) => m[1]);
+    assert.ok(
+      !bootScripts.some((src) => src.includes("qrcode-generator")),
+      "qrcode-generator.js no debe cargarse en el arranque (se pide al abrir el login)"
+    );
+    for (const lazy of ["hls.min.js", "dash.all.min.js", "ass.min.js"]) {
+      assert.ok(
+        !bootScripts.some((src) => src.includes(lazy)),
+        `${lazy} debe cargarse solo cuando el stream lo pida`
+      );
+    }
+    assert.ok(
+      !entries.includes("assets/runtime/plugin-worker.js"),
+      "plugin-worker solo se empaqueta para Tizen 5+"
+    );
+    assert.ok(
+      entries.includes("assets/runtime/plugins-es5-worker.js"),
+      "el worker ES5 se empaqueta, pero se instancia bajo demanda"
+    );
+
+    // FASE 2: route-level lazy split. Home stays in the boot scripts; every
+    // other screen ships in app.lazyN.js and the Router fetches it on demand.
+    assert.ok(
+      !bootScripts.some((src) => /^app\.lazy\d+\.js$/.test(src)),
+      "main.js no debe cargar app.lazyN.js en el arranque"
+    );
+    assert.ok(
+      mainJs.includes("__NUVIO_LOAD_LAZY_CHUNKS__"),
+      "main.js debe exponer el cargador de chunks perezosos"
+    );
+    assert.ok(!entries.includes("app.lazy.json"), "el manifiesto es solo de build");
+
+    const lazyChunks = entries.filter((name) => /^app\.lazy\d+\.js$/.test(name));
+    assert.ok(lazyChunks.length > 0, "Debe existir al menos un chunk perezoso");
+
+    const readChunks = async (names) =>
+      (await Promise.all(names.map((name) => zip.file(name).async("string")))).join("\n");
+    const bootChunks = bootScripts.filter((src) => /^app(\.chunk\d+)?\.js$/.test(src));
+    const bootCode = await readChunks(bootChunks);
+    const lazyCode = await readChunks(lazyChunks);
+
+    assert.ok(
+      bootCode.includes("B:mod:js/ui/screens/home/homeScreen.js"),
+      "HomeScreen debe seguir en los scripts de arranque"
+    );
+    assert.ok(
+      !bootCode.includes("B:mod:js/ui/screens/player/playerScreen.js"),
+      "PlayerScreen no debe ir en el arranque"
+    );
+    assert.ok(
+      lazyCode.includes("B:mod:js/ui/screens/player/playerScreen.js"),
+      "PlayerScreen debe viajar en un chunk perezoso"
+    );
   });
 });

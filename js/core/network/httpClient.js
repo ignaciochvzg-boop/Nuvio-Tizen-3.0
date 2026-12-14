@@ -7,6 +7,12 @@ import { withRequestTimeout } from "./requestTimeout.js";
 const DEFAULT_HTTP_REQUEST_TIMEOUT_MS = 60_000;
 const BACKEND_RETRY_MAX_DELAY_MS = 30_000;
 const BACKEND_RETRY_JITTER_MS = 1_000;
+// FASE 3: cap concurrent GET/HEAD requests per host so a burst of Home rows
+// cannot saturate a single addon or TMDB. Supabase is exempt: auth refresh
+// runs inside httpRequest, and queueing it behind its own callers would
+// deadlock the session.
+const MAX_CONCURRENT_REQUESTS_PER_HOST = 4;
+const hostRequestQueues = new Map();
 const SAFE_BACKEND_READ_RPCS = new Set([
   "get_avatar_catalog",
   "get_member_profile_avatar_catalog",
@@ -192,6 +198,82 @@ function combineAbortSignals(...signals) {
   };
 }
 
+function requestHost(url) {
+  const match = String(url || "").match(/^[a-z][a-z0-9+.-]*:\/\/([^/?#]+)/i);
+  return match ? match[1].toLowerCase() : "";
+}
+
+function shouldLimitHostRequests(url, method) {
+  if (method !== "GET" && method !== "HEAD") {
+    return false;
+  }
+  if (isSupabaseBackendRequest(url)) {
+    return false;
+  }
+  return Boolean(requestHost(url));
+}
+
+function drainHostRequestQueue(state) {
+  while (state.active < MAX_CONCURRENT_REQUESTS_PER_HOST && state.queue.length) {
+    const entry = state.queue.shift();
+    if (entry.settled) {
+      continue;
+    }
+    entry.settled = true;
+    entry.signal?.removeEventListener?.("abort", entry.onAbort);
+    entry.grant();
+  }
+}
+
+function acquireHostRequestSlot(host, signal) {
+  return new Promise((resolve, reject) => {
+    let state = hostRequestQueues.get(host);
+    if (!state) {
+      state = { active: 0, queue: [] };
+      hostRequestQueues.set(host, state);
+    }
+    const grant = () => {
+      state.active += 1;
+      let released = false;
+      resolve(() => {
+        if (released) {
+          return;
+        }
+        released = true;
+        state.active = Math.max(0, state.active - 1);
+        drainHostRequestQueue(state);
+        if (state.active === 0 && state.queue.length === 0) {
+          hostRequestQueues.delete(host);
+        }
+      });
+    };
+    if (state.active < MAX_CONCURRENT_REQUESTS_PER_HOST) {
+      grant();
+      return;
+    }
+    const entry = { grant, signal, onAbort: null, settled: false };
+    entry.onAbort = () => {
+      if (entry.settled) {
+        return;
+      }
+      entry.settled = true;
+      const index = state.queue.indexOf(entry);
+      if (index >= 0) {
+        state.queue.splice(index, 1);
+      }
+      reject(createAbortError());
+    };
+    if (signal?.aborted) {
+      entry.onAbort();
+      return;
+    }
+    if (typeof signal?.addEventListener === "function") {
+      signal.addEventListener("abort", entry.onAbort, { once: true });
+    }
+    state.queue.push(entry);
+  });
+}
+
 export async function httpRequest(url, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const includeSessionAuth = options.includeSessionAuth !== false;
@@ -244,6 +326,7 @@ export async function httpRequest(url, options = {}) {
   } = options;
 
   const timeoutMs = resolveTimeoutMs(requestedTimeoutMs);
+  const host = shouldLimitHostRequests(url, method) ? requestHost(url) : "";
   const combinedSignals = combineAbortSignals(
     callerSignal,
     includeSessionAuth ? AuthManager.getSessionSignal?.() : null
@@ -258,8 +341,16 @@ export async function httpRequest(url, options = {}) {
           headers,
           ...(requestSignal ? { signal: requestSignal } : {})
         };
+        const fetchWithHostSlot = async (init) => {
+          const releaseHostSlot = host ? await acquireHostRequestSlot(host, requestSignal) : null;
+          try {
+            return await fetchWithBackendRetry(url, init, method);
+          } finally {
+            releaseHostSlot?.();
+          }
+        };
 
-        let response = await fetchWithBackendRetry(url, fetchInit, method);
+        let response = await fetchWithHostSlot(fetchInit);
 
         const sessionChanged = () =>
           requestSessionGeneration !== null &&
@@ -299,7 +390,7 @@ export async function httpRequest(url, options = {}) {
                 Authorization: `Bearer ${retrySentAccessToken}`
               }
             };
-            response = await fetchWithBackendRetry(url, retryInit, method);
+            response = await fetchWithHostSlot(retryInit);
           }
         }
 
@@ -393,4 +484,5 @@ export async function httpRequest(url, options = {}) {
 
 export function resetHttpClientBackendCooldownForTests() {
   backendCooldownUntilMs = 0;
+  hostRequestQueues.clear();
 }

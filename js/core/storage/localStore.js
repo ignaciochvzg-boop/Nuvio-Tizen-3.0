@@ -1,4 +1,5 @@
 import { LocalStoreBackup } from "./localStoreBackup.js";
+import { compactLocalStorage, isStorageQuotaError } from "./localStorageCompaction.js";
 
 let storageRevision = 0;
 const revisions = new Map();
@@ -25,14 +26,35 @@ export const LocalStore = {
   },
 
   set(key, value) {
+    let rawValue;
     try {
-      const rawValue = JSON.stringify(value);
+      rawValue = JSON.stringify(value);
+    } catch (e) {
+      console.error("LocalStore set error:", e);
+      return;
+    }
+    try {
       localStorage.setItem(key, rawValue);
       revisions.set(key, ++storageRevision);
       if (typeof rawValue === "string") {
         LocalStoreBackup.scheduleSet(key, rawValue);
       }
     } catch (e) {
+      // FASE 5: con la cuota llena se liberan solo caches reconstruibles y se
+      // reintenta una vez; el dato del usuario que se está guardando manda.
+      if (isStorageQuotaError(e) && compactLocalStorage() > 0) {
+        try {
+          localStorage.setItem(key, rawValue);
+          revisions.set(key, ++storageRevision);
+          if (typeof rawValue === "string") {
+            LocalStoreBackup.scheduleSet(key, rawValue);
+          }
+          return;
+        } catch (retryError) {
+          console.error("LocalStore set error:", retryError);
+          return;
+        }
+      }
       console.error("LocalStore set error:", e);
     }
   },

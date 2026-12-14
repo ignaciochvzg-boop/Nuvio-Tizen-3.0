@@ -10,6 +10,8 @@
   }
 
   var OVERLAY_ID = "nuvio-boot-error";
+  var LAST_RUN_VERSION_KEY = "nuvio.lastRunVersion";
+  var LAST_ERROR_KEY = "nuvio.lastBootError";
   var COMPATIBILITY_INFO_TIMEOUT_MS = 1500;
   var DEFAULT_COMPATIBILITY_MESSAGES = {
     unsupported_device_title: "TV not supported",
@@ -89,6 +91,45 @@
   function parseMajor(value) {
     var match = String(value || "").match(/^(\d{1,3})/);
     return match ? Number(match[1] || 0) : 0;
+  }
+
+  function readBootVersion() {
+    try {
+      if (window.__NUVIO_APP_VERSION__) {
+        return String(window.__NUVIO_APP_VERSION__);
+      }
+      var stored =
+        window.localStorage && window.localStorage.getItem
+          ? window.localStorage.getItem(LAST_RUN_VERSION_KEY)
+          : "";
+      return stored ? String(stored) : "unknown";
+    } catch (ignored) {
+      return "unknown";
+    }
+  }
+
+  // FASE 5: guarda el ultimo fallo de arranque con su version y un prefijo "B:"
+  // para poder pedirlo por soporte sin depender de que el overlay se vea.
+  function rememberLastError(code, message, details) {
+    var record = {
+      version: readBootVersion(),
+      at: new Date().toISOString(),
+      code: text(code || "BOOT-ERROR"),
+      stage: lastStage,
+      message: text(message),
+      details: text(details)
+    };
+    try {
+      if (window.localStorage && typeof window.localStorage.setItem === "function") {
+        window.localStorage.setItem(LAST_ERROR_KEY, JSON.stringify(record));
+      }
+    } catch (ignored) {}
+    try {
+      if (window.console && typeof window.console.error === "function") {
+        window.console.error("B: " + record.code + " v" + record.version + " " + record.stage);
+      }
+    } catch (ignored) {}
+    return record;
   }
 
   function parseChromeMajor() {
@@ -731,6 +772,7 @@
   }
 
   function showError(message, details, code) {
+    var savedError = rememberLastError(code, message, details);
     if (!active || !document.body) {
       return;
     }
@@ -763,8 +805,10 @@
       "font-family:monospace;font-size:19px;line-height:1.45;color:#dddddd;background:#181818;" +
       "border:1px solid #343434;border-radius:14px;padding:22px 26px;margin:0 auto 32px;max-width:980px;";
     diagnostic.textContent =
-      "Code: " +
+      "B: " +
       text(code || "BOOT-ERROR") +
+      " | Version: " +
+      text(savedError.version) +
       "\n" +
       "Stage: " +
       text(lastStage) +

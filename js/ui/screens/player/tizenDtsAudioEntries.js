@@ -3,6 +3,7 @@ import {
   formatAudioCodecName,
   getAuthoritativeAudioCodecValue
 } from "../../../core/player/audioTrackCodecMetadata.js";
+import { Platform } from "../../../platform/index.js";
 import { canUseTizenDtsAudioConversion } from "../../../platform/tizen/tizenDtsAudioTranscoder.js";
 import { formatAudioTrackDisplay } from "./playerScreenHelpers-07-detect-track-language-variant.js";
 import { getWebOsAudioTrackCompatibilityText } from "./playerScreenHelpers-04-format-subtitle-codec-label.js";
@@ -19,6 +20,33 @@ function embeddedIndexOf(track, fallback) {
 }
 function isConvertible(track) {
   return /dts|true[\s_-]*hd/i.test(getWebOsAudioTrackCompatibilityText(track));
+}
+
+// FASE 4: en el paquete lean de Tizen 3.0 no hay servicio EngineFS ni
+// WebAssembly, asi que la conversion DTS/TrueHD no puede ejecutarse. Esas
+// pistas quedan fuera del selector (AVPlay tampoco las expone) y la pantalla
+// de audio explica el motivo en lugar de ofrecer algo que no va a sonar.
+export function isHiddenTizenConvertibleAudioTrack(screen, track) {
+  if (!Platform.isTizen() || canUseTizenDtsAudioConversion() || !isConvertible(track)) {
+    return false;
+  }
+  const embedded = screen?.embeddedAudioTracks || [];
+  const position = embedded.indexOf(track);
+  if (position < 0) {
+    // Sin identidad en la lista embebida no se puede asegurar que AVPlay la
+    // omita; es mejor mostrar la pista que esconder una que si funciona.
+    return false;
+  }
+  return findTizenAvPlayAudioTrackIndex(screen, embeddedIndexOf(track, position)) < 0;
+}
+
+export function hasHiddenTizenConvertibleAudioTracks(screen) {
+  if (!Platform.isTizen() || canUseTizenDtsAudioConversion()) {
+    return false;
+  }
+  return (screen?.embeddedAudioTracks || []).some((track) =>
+    isHiddenTizenConvertibleAudioTrack(screen, track)
+  );
 }
 function embeddedEntry(track, index, selected, convertible) {
   const display = formatAudioTrackDisplay(track, index);

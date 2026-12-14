@@ -172,6 +172,17 @@ export function createRouterMethods03() {
         return;
       }
 
+      // FASE 2: a route restored from the stack can still be deferred if this
+      // is the first time it is mounted in the session.
+      if (this.routes[previousRoute].__lazyRoute) {
+        try {
+          await this.ensureLazyRoutesLoaded?.();
+        } catch (error) {
+          console.warn("Failed to load lazy route for back navigation", previousRoute, error);
+          return;
+        }
+      }
+
       const fromRoute = this.current;
       const guardId = this.beginRouteReturnBackGuard?.(true);
       try {

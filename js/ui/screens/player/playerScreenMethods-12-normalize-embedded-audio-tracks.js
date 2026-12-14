@@ -1,5 +1,6 @@
 /* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
+import { hasHiddenTizenConvertibleAudioTracks } from "./tizenDtsAudioEntries.js";
 
 export function createPlayerScreenMethods12() {
   const {
@@ -102,9 +103,20 @@ export function createPlayerScreenMethods12() {
       );
     },
     getAudioDialogSupportNotice() {
-      return this.isTizenDashAudioSwitchingUnsupported()
-        ? t("player_audio_tizen_dash_unsupported", {}, "Changing DASH audio tracks is not supported on this TV.")
-        : "";
+      const notices = [];
+      if (this.isTizenDashAudioSwitchingUnsupported()) {
+        notices.push(t("player_audio_tizen_dash_unsupported", {}, "Changing DASH audio tracks is not supported on this TV."));
+      }
+      if (Environment.isTizen() && hasHiddenTizenConvertibleAudioTracks(this)) {
+        notices.push(
+          t(
+            "player_audio_dts_conversion_warning",
+            {},
+            "DTS audio may not work on this TV because automatic conversion is unavailable for this track."
+          )
+        );
+      }
+      return notices.join(" ");
     },
     getSubtitleDialogSupportNotice() {
       const notices = [];
@@ -131,6 +143,9 @@ export function createPlayerScreenMethods12() {
         notices.push(
           t("player_subtitle_tizen_dash_unsupported", {}, "Subtitle switching for DASH streams may not be supported by this TV.")
         );
+      }
+      if (this.subtitleLookupUnavailable && !(this.subtitles || []).length) {
+        notices.push(t("subtitle_no_addon", {}, "No addon subtitles available"));
       }
       return notices.join(" ");
     },
