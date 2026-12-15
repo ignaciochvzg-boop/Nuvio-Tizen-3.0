@@ -10,6 +10,9 @@ export function registerLayoutActions(model) {
   this.actionMap.set("layout:toggle:homeContent", () => {
     this.toggleExpandedSection("layout", "homeContent");
   });
+  this.actionMap.set("layout:toggle:sidebar", () => {
+    this.toggleExpandedSection("layout", "sidebar");
+  });
   this.actionMap.set("layout:toggle:continueWatching", () => {
     this.toggleExpandedSection("layout", "continueWatching");
   });
@@ -160,6 +163,26 @@ export function registerLayoutActions(model) {
   this.actionMap.set("layout:showUnairedNextUp", () => {
     LayoutPreferences.set({ showUnairedNextUp: !LayoutPreferences.get().showUnairedNextUp });
   });
+  this.actionMap.set("layout:showPremieresInCw", () => {
+    LayoutPreferences.set({ showPremieresInCw: !LayoutPreferences.get().showPremieresInCw });
+  });
+  this.actionMap.set("layout:hideCalendar", () => {
+    LayoutPreferences.set({ hideCalendar: !LayoutPreferences.get().hideCalendar });
+  });
+  this.actionMap.set("layout:showLibraryBadge", () => {
+    const next = { showLibraryBadge: !LayoutPreferences.get().showLibraryBadge };
+    LayoutPreferences.set(next);
+    // Turning it on needs the library lookup before the next render.
+    if (next.showLibraryBadge) {
+      void import("../../../core/tracking/libraryBadgeIndex.js").then((module) =>
+        module.refreshLibraryBadgeIndex({ force: true }).then((changed) => {
+          if (changed) {
+            this.requestBackgroundRender?.();
+          }
+        })
+      );
+    }
+  });
   this.actionMap.set("layout:continueWatchingClickAction", () => {
     const options = [
       {
@@ -229,6 +252,9 @@ export function registerLayoutActions(model) {
     LayoutPreferences.set({
       homeImdbRatingsVisibility: current === "HIDE_ALL" ? "SHOW_ALL" : "HIDE_ALL"
     });
+  });
+  this.actionMap.set("layout:modernPosterLabels", () => {
+    LayoutPreferences.set({ modernPosterLabelsEnabled: !LayoutPreferences.get().modernPosterLabelsEnabled });
   });
   this.actionMap.set("layout:posterLabels", () => {
     LayoutPreferences.set({ posterLabelsEnabled: !LayoutPreferences.get().posterLabelsEnabled });
@@ -308,6 +334,23 @@ export function registerLayoutActions(model) {
       }
     });
   });
+  this.actionMap.set("layout:detail:trailerAutoplay", () => {
+    PlayerSettingsStore.set({
+      trailerAutoplay: !PlayerSettingsStore.get().trailerAutoplay
+    });
+  });
+  this.actionMap.set("layout:detail:trailerDelay", () =>
+    this.openOptionDialog({
+      title: t("audio_trailer_delay", {}, "Trailer delay"),
+      options: Array.from({ length: 16 }, (_, value) => ({
+        id: String(value),
+        label: `${value}s`
+      })),
+      selectedId: String(model.player?.trailerDelaySeconds ?? 7),
+      returnFocusKey: "layout:detail:trailerDelay",
+      onSelect: (option) => PlayerSettingsStore.set({ trailerDelaySeconds: Number(option.id) })
+    })
+  );
   this.actionMap.set("layout:detail:trailerButton", () => {
     LayoutPreferences.set({
       detailPageTrailerButtonEnabled: !LayoutPreferences.get().detailPageTrailerButtonEnabled

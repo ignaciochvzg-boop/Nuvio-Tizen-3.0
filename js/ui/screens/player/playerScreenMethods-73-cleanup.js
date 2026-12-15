@@ -228,6 +228,7 @@ export function createPlayerScreenMethods73() {
         // Clean player exit: drop the crash breadcrumb so only an abrupt
         // process death is reported on the next launch.
         clearPlaybackProbe();
+        this.clearHdrTransitionBlackout?.();
         try {
           if (this.container) {
             this.container.style.display = "none";
@@ -248,6 +249,8 @@ export function createPlayerScreenMethods73() {
         this.hdrAwaitingStreamStart = false;
         this.hdrAwaitingStreamStartToken = 0;
         this.hdrPresentationSignature = "";
+        this.hdrTransitionBlackoutPendingConfirmation = false;
+        this.hdrTransitionBlackoutUsedForSourceKey = "";
         if (typeof this.clearPlayerBackNavigationGuard === "function") {
           this.clearPlayerBackNavigationGuard();
         } else {

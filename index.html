@@ -61,32 +61,27 @@
     <script src="boot-guard.js"></script>
     <script>document.title = "B:guard-ran";</script>
     <!-- Tizen fast path: deferred scripts keep document order but no longer
-         parser-block first paint / focus-engine init on single-core TVs. -->
-    <script
-      defer
-      src="core-js.bundle.js"
-      onload="document.title = 'B:corejs-ran';"
-      onerror="window.NuvioBootGuard && window.NuvioBootGuard.scriptFailed(this.src)"
-    ></script>
+         parser-block first paint / focus-engine init on single-core TVs.
+         The guard picks the ES5 core-js bundle on engines below Chromium 47. -->
+    <script>
+      window.NuvioBootGuard.writeCoreJsScript(true);
+    </script>
     <!-- Chromium 47 (Tizen 3.0) polyfills: each one self-detects native
          support and no-ops on modern browsers. legacy-css-vars.js drives the
          var() substitution itself and loads css-vars-ponyfill lazily only as a
          punctual fallback, so the ponyfill is off the boot path. -->
-    <script defer src="assets/libs/abortcontroller-polyfill.js" onload="document.title = 'B:polyfill-abort-ran';"></script>
+    <script defer src="assets/libs/abortcontroller-polyfill.js"></script>
     <script defer src="assets/libs/url-search-params-polyfill.js"></script>
     <script defer src="assets/libs/intersection-observer.js"></script>
     <script defer src="assets/libs/resize-observer-polyfill.js"></script>
-    <script defer src="assets/runtime/legacy-css-vars.js" onload="document.title = 'B:cssvars-loader-ran';"></script>
+    <script defer src="assets/runtime/legacy-css-vars.js"></script>
     <script defer src="nuvio.env.js"></script>
     <!-- Fase 12: claves del usuario antes de los bundles (ES5, verificado
          por verifyLegacySyntax al escanear dist). -->
     <script defer src="user-keys.js"></script>
 
-    <script
-      defer
-      src="app.bundle.js?v=20260531supporters2"
-      onload="document.title = 'B:appbundle-ran';"
-      onerror="window.NuvioBootGuard && window.NuvioBootGuard.scriptFailed(this.src)"
-    ></script>
+    <script>
+      window.NuvioBootGuard.writeAppBundleScript(true);
+    </script>
   </body>
 </html>

@@ -228,15 +228,21 @@ class CatalogRepository {
   }
 
   mapMeta(meta = {}) {
+    const posterShape = String(meta.posterShape || "")
+      .trim()
+      .toLowerCase();
     return {
       id: meta.id || "",
       name: meta.name || "Untitled",
       type: meta.type || "",
       poster: meta.poster || null,
+      posterShape: posterShape === "landscape" || posterShape === "square" ? posterShape : "poster",
       background: meta.background || null,
+      landscapePoster: meta.landscapePoster || null,
       logo: normalizeTmdbLogoUrl(meta.logo) || null,
       description: meta.description || "",
       releaseInfo: meta.releaseInfo || "",
+      released: meta.released || null,
       runtime: meta.runtime ?? null,
       genres: Array.isArray(meta.genres) ? meta.genres : []
     };

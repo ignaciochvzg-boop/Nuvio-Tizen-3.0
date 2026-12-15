@@ -188,6 +188,7 @@ export function createPlayerScreenMethods16() {
       this.startupErrorMessage = "";
       this.startupErrorMediaCode = 0;
       this.startupErrorDetails = [];
+      this.startupErrorFocusIndex = 0;
       this.renderStartupErrorOverlay();
     },
     getPlaybackErrorCodeLabel(mediaErrorCode = 0) {
@@ -241,8 +242,7 @@ export function createPlayerScreenMethods16() {
     ) {
       const normalizedUrl = String(playbackUrl || "").trim();
       const currentPlaybackUrl = String(this.activePlaybackUrl || "").trim();
-      const hasDifferentActivePlayback =
-        this.hasPresentedPlaybackFrame && normalizedUrl && currentPlaybackUrl !== normalizedUrl;
+      const hasDifferentActivePlayback = this.hasPresentedPlaybackFrame && normalizedUrl && currentPlaybackUrl !== normalizedUrl;
       if (hasDifferentActivePlayback) {
         // A user picked an expired source while another one still plays:
         // keep the active playback untouched and only report the candidate.
@@ -254,8 +254,7 @@ export function createPlayerScreenMethods16() {
       // Re-resolve the link and resume in place instead of dead-ending. Only
       // when that fails (or was already attempted for this URL) does the
       // error UI appear.
-      const sourceCandidate =
-        explicitSourceCandidate || this.getStreamCandidateByUrl(normalizedUrl) || this.getCurrentStreamCandidate();
+      const sourceCandidate = explicitSourceCandidate || this.getStreamCandidateByUrl(normalizedUrl) || this.getCurrentStreamCandidate();
       void this.recoverExpiredStreamPlayback({
         playbackUrl: normalizedUrl,
         sourceCandidate,

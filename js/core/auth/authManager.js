@@ -410,6 +410,12 @@ class AuthManagerClass {
     return this.state === AuthState.AUTHENTICATED || this.state === AuthState.SESSION_EXPIRED;
   }
 
+  // Calendar snapshots are stored per account and profile, like Android's
+  // auth user id + profile id file scope.
+  getUserId() {
+    return decodeJwtClaims(SessionStore.accessToken)?.sub || "";
+  }
+
   wasLastSessionRefreshTransientFailure() {
     return this.lastRefreshFailureKind === "transient";
   }

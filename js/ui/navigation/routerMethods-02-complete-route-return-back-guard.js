@@ -141,6 +141,10 @@ export function createRouterMethods02() {
       const fromHistory = Boolean(options?.fromHistory);
       const skipStackPush = Boolean(options?.skipStackPush);
       const replaceHistory = Boolean(options?.replaceHistory);
+      // Android popUpTo(previous, inclusive): the current route is replaced in
+      // history instead of staying underneath, so Back reaches the destination
+      // below it.
+      const dropCurrentRoute = Boolean(options?.dropCurrentRoute);
       const targetParams = params || {};
 
       let Screen = this.routes[routeName];
@@ -172,7 +176,7 @@ export function createRouterMethods02() {
 
       // Cleanup current
       const previousRoute = this.current;
-      const shouldSkipPush = skipStackPush || NON_BACKSTACK_ROUTES.has(previousRoute);
+      const shouldSkipPush = skipStackPush || dropCurrentRoute || NON_BACKSTACK_ROUTES.has(previousRoute);
       try {
         if (this.current && this.current !== routeName) {
           this.captureCurrentRouteState();
@@ -233,14 +237,16 @@ export function createRouterMethods02() {
           // Test fixtures build `internals` by hand and may omit the timing hook.
           markBootTiming?.(`first-route:${routeName}`);
         }
-        bootGuard.ready();
+        bootGuard.ready(routeName === "home" && Screen.isInitialHomeLoading);
       }
 
       if (window?.history && typeof window.history.pushState === "function") {
         const state = {
           route: this.current,
           params: this.currentParams,
-          previousRoute: previousRoute || null
+          // A dropped route is not in history anymore, so the entry left below
+          // this one is the new stack top.
+          previousRoute: (dropCurrentRoute ? getStackEntryRoute(this.stack[this.stack.length - 1]) : previousRoute) || null
         };
         if (!this.historyInitialized) {
           window.history.replaceState(state, "");

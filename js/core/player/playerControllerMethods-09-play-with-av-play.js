@@ -37,6 +37,7 @@ export function createPlayerControllerMethods09() {
 
       this.avplayUrl = safeUrl;
       this.avplayReady = false;
+      this.avplayInitialBufferingStarted = false;
       this.avplayEnded = false;
       this.avplayCurrentTimeMs = 0;
       this.avplayTimelinePolledAt = 0;
@@ -71,7 +72,22 @@ export function createPlayerControllerMethods09() {
             }
             this.avplayBufferingProgress = null;
             this.avplayReady = false;
-            this.emitVideoEvent("waiting", { playbackEngine: this.playbackEngine });
+            let armedInitialBufferingBlackout = false;
+            if (!this.avplayInitialBufferingStarted && !this.avplayPreparedHandled) {
+              this.avplayInitialBufferingStarted = true;
+              this.emitVideoEvent("avplaybufferingstart", { playbackEngine: this.playbackEngine });
+              armedInitialBufferingBlackout = Boolean(this.hdrDimPaintPending);
+            }
+            if (armedInitialBufferingBlackout) {
+              setTimeout(() => {
+                if (!this.isPlaybackRequestActive(playToken, requestUrl) || this.avplayReady) {
+                  return;
+                }
+                this.emitVideoEvent("waiting", { playbackEngine: this.playbackEngine });
+              }, 50);
+            } else {
+              this.emitVideoEvent("waiting", { playbackEngine: this.playbackEngine });
+            }
           },
           onbufferingprogress: (percent) => {
             if (!this.isPlaybackRequestActive(playToken, requestUrl)) {
@@ -151,11 +167,13 @@ export function createPlayerControllerMethods09() {
               this.avplayCurrentTimeMs = Math.max(Number(this.avplayCurrentTimeMs || 0), completedDurationMs);
             }
             this.emitVideoEvent("ended", { playbackEngine: this.playbackEngine });
-            try {
-              avplay.stop?.();
-            } catch (_) {
-              // Ignore stream-complete stop failures.
-            }
+            this.avplayReady = false;
+            this.avplayPlaybackStarted = false;
+            this.avplayPreparedHandled = false;
+            // Close the native session on completion so the TV leaves HDR while
+            // post-play is shown; the final frame is not retained without
+            // setVideoStillMode().
+            this.closeNativeAvPlaySession(avplay, { clearListener: false });
           },
           onsubtitlechange: (duration, subtitles, type, attributes) => {
             if (!this.isPlaybackRequestActive(playToken, requestUrl)) {
@@ -200,6 +218,7 @@ export function createPlayerControllerMethods09() {
             this.clearAvPlaySeekTimeout();
             if (this.avplaySeekInFlight) {
               this.avplaySeekInFlight = false;
+              this.avplayPauseAfterSeek = false;
               this.avplaySeekRequestToken = Number(this.avplaySeekRequestToken || 0) + 1;
             }
             this.avplayReady = false;
@@ -209,6 +228,14 @@ export function createPlayerControllerMethods09() {
             this.avplayBufferingStartedAt = 0;
             this.lastPlaybackErrorCode = this.mapAvPlayErrorToMediaCode(errorValue);
             this.stopAvPlayTickTimer();
+            // A startup error can precede a successful play on Samsung
+            // firmware (see startPreparedAvPlayPlayback); closing there would
+            // destroy the session the startup flow is still waiting for.
+            if (this.avplayPlaybackStarted) {
+              this.avplayPlaybackStarted = false;
+              this.avplayPreparedHandled = false;
+              this.closeNativeAvPlaySession(avplay, { clearListener: false });
+            }
             this.emitVideoEvent("error", {
               playbackEngine: this.playbackEngine,
               mediaErrorCode: this.lastPlaybackErrorCode,
@@ -255,6 +282,7 @@ export function createPlayerControllerMethods09() {
         this.avplayPreparedHandled = true;
         this.avplayReady = true;
         this.avplayEnded = false;
+        this.emitVideoEvent("avplayprepared", { playbackEngine: this.playbackEngine });
         this.reapplyTizenAvPlayDisplayRect();
         this.refreshAvPlayTimeline();
         this.syncAvPlayTrackInfo({ force: true });

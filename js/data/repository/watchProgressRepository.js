@@ -24,12 +24,16 @@ import {
 import {
   applyTraktLastActivities,
   getTraktActivityActionGeneration,
+  getTraktActivityFingerprints,
   getTraktActivityState,
   requestTraktRefreshAfterWatchAction,
   resetTraktActivityState,
+  restoreTraktActivityFingerprints,
   useTraktActivityScope
 } from "./traktActivityRefreshState.js";
+import { TraktProgressSnapshotStore } from "../local/traktProgressSnapshotStore.js";
 import { watchedItemIdentityValues, watchedItemsShareIdentity } from "./watchedIdentity.js";
+import { LayoutPreferences } from "../local/layoutPreferences.js";
 import { mapWithConcurrency } from "../../core/network/mapWithConcurrency.js";
 import { BoundedCache } from "../../core/util/boundedCache.js";
 import { getSyncBackoffRemainingMs } from "../../core/sync/syncBackoffPolicy.js";
@@ -52,6 +56,10 @@ const CW_PROGRESS_END_THRESHOLD = WATCH_PROGRESS_COMPLETED_THRESHOLD;
 const TRAKT_API_TIMEOUT_MS = 10000;
 const PROGRESS_META_TIMEOUT_MS = 8000;
 const PROGRESS_META_CONCURRENCY = 4;
+// Android keeps local playback progress as an optimistic row for three minutes
+// while the selected tracking provider catches up. After that the provider is
+// authoritative, so an entry removed from Trakt/Simkl/MDBList stops reappearing.
+const LOCAL_OPTIMISTIC_PROGRESS_TTL_MS = 3 * 60 * 1000;
 
 function withTimeout(promise, ms, fallback) {
   let timer = null;
@@ -244,18 +252,6 @@ function shouldTreatAsInProgressForContinueWatching(item = {}) {
   return hasWatchProgressStarted(item);
 }
 
-function isTraktProgressItem(item = {}) {
-  return String(item.source || "")
-    .toLowerCase()
-    .startsWith("trakt");
-}
-
-function isSimklProgressItem(item = {}) {
-  return String(item.source || "")
-    .toLowerCase()
-    .startsWith("simkl");
-}
-
 function isTraktCompatibleContentId(contentId) {
   const raw = String(contentId || "").trim();
   if (!raw) {
@@ -268,6 +264,97 @@ function isTraktCompatibleContentId(contentId) {
     return true;
   }
   return /^\d+$/.test(raw.split(":")[0] || "");
+}
+
+function isSimklCompatibleContentId(contentId) {
+  return (
+    isTraktCompatibleContentId(contentId) ||
+    /^(tvdb|mal|anidb|anilist|kitsu|simkl):/i.test(String(contentId || ""))
+  );
+}
+
+function isMdbListCompatibleContentId(contentId) {
+  return /^(?:tt\d+|\d+$|(?:imdb|tmdb|tvdb|trakt|mdblist):)/i.test(String(contentId || ""));
+}
+
+function isProviderRemoteProgressItem(item = {}, provider = "") {
+  const source = String(item?.source || "")
+    .trim()
+    .toLowerCase();
+  const providerName = String(provider || "").toLowerCase();
+  if (!providerName || source === providerName || !source.startsWith(`${providerName}_`)) {
+    return false;
+  }
+  return !source.endsWith("_local");
+}
+
+function isRecentLocalProgressItem(item = {}, now = Date.now()) {
+  const updatedAt = Number(item?.updatedAt || 0);
+  if (!Number.isFinite(updatedAt) || updatedAt <= 0 || updatedAt > now) {
+    return false;
+  }
+  return now - updatedAt <= LOCAL_OPTIMISTIC_PROGRESS_TTL_MS;
+}
+
+function filterProviderProgressItems(
+  items = [],
+  provider,
+  isCompatibleContentId,
+  { now = Date.now(), keepRecentLocal = false } = {}
+) {
+  return (Array.isArray(items) ? items : []).filter((item) => {
+    // Android retains local progress only for ids the provider cannot own
+    // (media-server ids, add-on-only ids, and so on).
+    if (!isCompatibleContentId(item?.contentId)) {
+      return true;
+    }
+    if (isProviderRemoteProgressItem(item, provider)) {
+      return true;
+    }
+    // A fresh local checkpoint is the row the viewer just created. Keep it
+    // until the provider snapshot catches up, then let the provider decide.
+    return keepRecentLocal && isRecentLocalProgressItem(item, now);
+  });
+}
+
+/**
+ * Projects raw progress rows onto the selected Continue Watching provider.
+ *
+ * Remote provider rows always win. Local rows are kept for ids the provider
+ * cannot own and, while the provider catches up, for playback the user just
+ * made. Nuvio Sync uses the local store as its source, so it keeps every local
+ * row regardless of which provider wrote it earlier (Android behaves the same
+ * when no tracking provider is active).
+ */
+export function filterProgressItemsForSource(
+  items = [],
+  source = WatchProgressSource.NUVIO_SYNC,
+  { now = Date.now() } = {}
+) {
+  const all = (Array.isArray(items) ? items : []).filter((item) => !isCloudProgressItem(item));
+  if (source === WatchProgressSource.TRAKT) {
+    return filterProviderProgressItems(all, WatchProgressSource.TRAKT, isTraktCompatibleContentId, {
+      now,
+      keepRecentLocal: true
+    });
+  }
+  if (source === WatchProgressSource.SIMKL) {
+    return filterProviderProgressItems(all, WatchProgressSource.SIMKL, isSimklCompatibleContentId, {
+      now,
+      keepRecentLocal: true
+    });
+  }
+  if (source === WatchProgressSource.MDBLIST) {
+    // MDBList applies the scrobble receipt to its snapshot immediately, so a
+    // fresh local checkpoint must not bring back a row the account removed.
+    return filterProviderProgressItems(
+      all,
+      WatchProgressSource.MDBLIST,
+      isMdbListCompatibleContentId,
+      { now }
+    );
+  }
+  return all;
 }
 
 function selectedContinueWatchingSource() {
@@ -295,44 +382,66 @@ function selectedLocalProgressSource() {
 }
 
 function filterForSelectedContinueWatchingSource(items = []) {
-  const source = selectedContinueWatchingSource();
   // Cloud Library progress is local to the Cloud file and deliberately does
   // not enter generic account sync. The Home Continue Watching projection
   // appends it explicitly from CloudLibraryPlaybackProgressStore below.
-  const all = (Array.isArray(items) ? items : []).filter((item) => !isCloudProgressItem(item));
-  if (source === WatchProgressSource.TRAKT) {
-    return all.filter(
-      (item) => isTraktProgressItem(item) || !isTraktCompatibleContentId(item?.contentId)
-    );
-  }
-  if (source === WatchProgressSource.SIMKL) {
-    return all.filter(
-      (item) =>
-        isSimklProgressItem(item) ||
-        (!isTraktCompatibleContentId(item?.contentId) &&
-          !/^(tvdb|mal|anidb|anilist|kitsu|simkl):/i.test(String(item?.contentId || "")))
-    );
-  }
-  if (source === WatchProgressSource.MDBLIST)
-    return all.filter(
-      (item) =>
-        ["mdblist_history", "mdblist_playback"].includes(item.source) ||
-        !/^(?:tt\d+|\d+$|(?:imdb|tmdb|tvdb|trakt|mdblist):)/i.test(String(item.contentId || ""))
-    );
-  return all.filter(
-    (item) =>
-      !isTraktProgressItem(item) &&
-      !isSimklProgressItem(item) &&
-      !String(item.source || "").startsWith("mdblist")
-  );
+  return filterProgressItemsForSource(items, selectedContinueWatchingSource());
 }
 
-export function deduplicateInProgress(items = [], recentLimit = 300) {
+function episodeOrder(item = {}) {
+  const season = Number(item?.season);
+  const episode = Number(item?.episode);
+  return Number.isFinite(season) && Number.isFinite(episode) && episode > 0
+    ? season * 100000 + episode
+    : null;
+}
+
+// Android: with "next up from furthest episode" on, a completion only ends a resume when it is at or
+// past the resumed episode, so rewatching an earlier episode keeps the resume. Off, any later
+// completion of the series makes the resume stale, as the newest-state rule below already does.
+function dropCompletionsBeforeResumes(items = [], nextUpFromFurthestEpisode = true) {
+  if (!nextUpFromFurthestEpisode) {
+    return items;
+  }
+  const resumes = items.filter(
+    (item) =>
+      !isCloudProgressItem(item) &&
+      isSeriesType(item?.contentType) &&
+      shouldTreatAsInProgressForContinueWatching(item)
+  );
+  if (!resumes.length) {
+    return items;
+  }
+  return items.filter((item) => {
+    if (!isSeriesType(item?.contentType) || !isCompletedForContinueWatching(item)) {
+      return true;
+    }
+    const completedOrder = episodeOrder(item);
+    if (completedOrder == null) {
+      return true;
+    }
+    return !resumes.some((resume) => {
+      const resumeOrder = episodeOrder(resume);
+      return (
+        resumeOrder != null &&
+        completedOrder < resumeOrder &&
+        Number(resume.updatedAt || 0) < Number(item.updatedAt || 0) &&
+        watchedItemsShareIdentity(resume, item)
+      );
+    });
+  });
+}
+
+export function deduplicateInProgress(
+  items = [],
+  recentLimit = 300,
+  { nextUpFromFurthestEpisode = true } = {}
+) {
   const seenSeriesIds = new Set();
   const seenMovieIds = new Set();
 
   return (
-    (Array.isArray(items) ? items : [])
+    dropCompletionsBeforeResumes(Array.isArray(items) ? items : [], nextUpFromFurthestEpisode)
       .slice()
       .sort((left, right) => Number(right.updatedAt || 0) - Number(left.updatedAt || 0))
       .filter((item) => {
@@ -504,6 +613,7 @@ function toProgressItemFromPlayback(playbackItem) {
     imdbId: playbackItem.imdbId,
     tmdbId: playbackItem.tmdbId || null,
     traktId: playbackItem.traktId || null,
+    traktPlaybackId: playbackItem.playbackId || null,
     source: "trakt_playback",
     updatedAt: pausedAtMs,
     positionMs: 0,
@@ -593,6 +703,44 @@ async function readTraktActivityChange() {
   }
 }
 
+function playbackMatchesRemoval(item = {}, contentId, videoId = null) {
+  if (!watchedItemsShareIdentity(item, { contentId: String(contentId || "").trim() })) return false;
+  if (videoId == null) return true;
+  if (String(item.videoId || "") === String(videoId)) return true;
+  const [, season, episode] = String(videoId).match(/:(\d+):(\d+)$/) || [];
+  return (
+    season != null &&
+    Number(item.season) === Number(season) &&
+    Number(item.episode) === Number(episode)
+  );
+}
+
+// Android TraktHistoryService.removePlayback: removing a title from Continue Watching deletes its
+// paused playback on Trakt, and the confirmed removal is applied to the snapshot right away.
+async function removeTraktPlayback(profileId, contentId, videoId = null) {
+  const cache = traktProgressSnapshotCache;
+  if (cache?.profileId !== profileId) return;
+  const matches = (cache.snapshot.playbackItems || []).filter(
+    (item) => Number(item.traktPlaybackId) > 0 && playbackMatchesRemoval(item, contentId, videoId)
+  );
+  const removed = new Set();
+  for (const item of matches) {
+    if (await TraktAuthService.deletePlayback(item.traktPlaybackId))
+      removed.add(item.traktPlaybackId);
+  }
+  if (!removed.size || traktProgressSnapshotCache !== cache) return;
+  cache.snapshot = {
+    ...cache.snapshot,
+    playbackItems: cache.snapshot.playbackItems.filter((item) => !removed.has(item.traktPlaybackId))
+  };
+  void TraktProgressSnapshotStore.save(
+    profileId,
+    cache.accountKey,
+    cache.snapshot,
+    getTraktActivityFingerprints()
+  );
+}
+
 async function fetchTraktProgressSnapshot() {
   if (
     selectedContinueWatchingSource() !== WatchProgressSource.TRAKT ||
@@ -641,6 +789,24 @@ async function fetchTraktProgressSnapshot() {
   traktProgressSnapshotGeneration = generation;
   let snapshotPromise;
   snapshotPromise = (async () => {
+    // Cold start: reuse the snapshot stored for this profile and account (Android keeps it on disk),
+    // so an unchanged last_activities skips every list read below.
+    if (!force && !cacheMatches()) {
+      const stored = await TraktProgressSnapshotStore.load(profileId, accountKey);
+      if (
+        stored &&
+        current() &&
+        !cacheMatches() &&
+        restoreTraktActivityFingerprints(stored.activity)
+      ) {
+        traktProgressSnapshotCache = {
+          profileId,
+          accountKey,
+          fetchedAt: 0,
+          snapshot: stored.snapshot
+        };
+      }
+    }
     // Read last_activities on forced refreshes too, so the fingerprints and stale
     // flags already include this refresh's changes and the next poll skips them.
     const activityChanged = applyTraktLastActivities(await readTraktActivityChange());
@@ -669,10 +835,14 @@ async function fetchTraktProgressSnapshot() {
     const watchedShowsStale = activity.watchedShowsStale;
     if (watchedMoviesStale) invalidateTraktWatchedMoviesCache();
     const reuseWatchedShows = hasSnapshot && !watchedShowsStale;
-    if (!reuseWatchedShows) invalidateTraktWatchedShowsCache();
+    if (!reuseWatchedShows) {
+      // Cold start has no snapshot yet; keep the watched-shows read Home
+      // already started instead of fetching the same list twice.
+      invalidateTraktWatchedShowsCache({ keepInFlight: !hasSnapshot });
+    }
     const [history, playbackState, watchedShows] = await Promise.all([
       withTimeout(TraktAuthService.fetchWatchHistory({ limit: 300 }), TRAKT_API_TIMEOUT_MS, null),
-      withTimeout(TraktAuthService.fetchPlaybackState({ limit: 50 }), TRAKT_API_TIMEOUT_MS, null),
+      withTimeout(TraktAuthService.fetchPlaybackState({ limit: 250 }), TRAKT_API_TIMEOUT_MS, null),
       reuseWatchedShows
         ? null
         : withTimeout(
@@ -713,6 +883,12 @@ async function fetchTraktProgressSnapshot() {
       watchedShowSeedItems
     };
     traktProgressSnapshotCache = { profileId, accountKey, fetchedAt: Date.now(), snapshot };
+    void TraktProgressSnapshotStore.save(
+      profileId,
+      accountKey,
+      snapshot,
+      getTraktActivityFingerprints()
+    );
     setRemoteProgressLoadState(WatchProgressSource.TRAKT, profileId, "loaded");
     activity.activityRefreshPending = false;
     if (watchedShowsStale && !reuseWatchedShows) activity.watchedShowsStale = false;
@@ -944,6 +1120,13 @@ class WatchProgressRepository {
     const pid = activeProfileId();
     if (selectedContinueWatchingSource() === WatchProgressSource.MDBLIST)
       await MdbListTracking.clearProgress(contentId, videoId);
+    if (
+      selectedContinueWatchingSource() === WatchProgressSource.TRAKT &&
+      TraktAuthStore.isAuthenticated()
+    )
+      await removeTraktPlayback(pid, contentId, videoId).catch((error) =>
+        console.warn("Trakt playback removal failed", error)
+      );
     if (activeProfileId() !== pid) return;
     const removedItems = WatchProgressStore.listForProfile(pid).filter((item) =>
       matchesProgressTarget(item, contentId, videoId)
@@ -1012,7 +1195,9 @@ class WatchProgressRepository {
       ...CloudLibraryPlaybackProgressStore.listForContinueWatching()
     ].sort((left, right) => Number(right.updatedAt || 0) - Number(left.updatedAt || 0));
 
-    const inProgressOnly = deduplicateInProgress(recentItems);
+    const inProgressOnly = deduplicateInProgress(recentItems, 300, {
+      nextUpFromFurthestEpisode: LayoutPreferences.get().nextUpFromFurthestEpisode !== false
+    });
 
     const limitedItems = inProgressOnly.slice(0, limit);
     return enrichMetadata ? batchEnrichProgressItems(limitedItems) : limitedItems;

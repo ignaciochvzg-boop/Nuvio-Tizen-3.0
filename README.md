@@ -6,7 +6,7 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 
 **Dispositivo de pruebas:** Samsung **UN58MU6120F** (2017, Tizen 3.0, Chromium 47, SoC de un solo núcleo).
 
-**Versión base:** 1.5.2 del proyecto original, integrada vía merge en `sync/1.5.2` y verificada (build Chrome 47 y `test:android-parity` en verde). Sobre esa base, la fase **V1–V6** añade optimizaciones de rendimiento y calidad de imagen, probadas en la TV (release `v1.5.2-t1`).
+**Versión base:** 1.5.9 del proyecto original, integrada vía merge en `sync/1.5.9` y verificada (gate completo: build Chrome 47, unit, parity, perf, lint y `test:tizen-lean` en verde). Sobre esa base se conservan las fases **V1–V6** y las divergencias del fork para Tizen 3.0.
 
 ## Estado: qué funciona y qué no
 
@@ -163,6 +163,11 @@ funciones flecha, `?.`, `??`, plantillas, spread ni clases) corre directamente;
 si usa sintaxis moderna se transpila en la TV y se cachea la copia ES5 (más
 lento la primera vez, igual de rápido después). Aun así, ES5 puro sigue siendo
 lo recomendado: evita depender del transpilador y arranca antes.
+
+`npm run build` emite `app.bundle.js` (el bundle moderno, rebajado a Chrome 47
+con Babel) y `app.bundle.legacy.js` (ES5 para motores por debajo de 47); el boot
+guard elige el que corresponde antes de arrancar. Los dos van dentro del mismo
+WGT.
 
 Validado con repositorios públicos reales (All-in-One, Michat88, MoOnCrOwN,
 Yoru y Spidey): sus manifiestos se aceptan sin cambios y una muestra de 58

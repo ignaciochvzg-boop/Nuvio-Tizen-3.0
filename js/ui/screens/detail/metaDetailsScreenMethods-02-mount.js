@@ -30,6 +30,7 @@ export function createMetaDetailsScreenMethods02() {
       }
       this.params = params;
       this.isBackNavigation = Boolean(navigationContext?.isBackNavigation);
+      this.preferredEpisodeFocusApplied = false;
       this.pendingEpisodeSelection = null;
       this.pendingMovieSelection = null;
       this.episodeHoldMenu = null;
@@ -149,9 +150,7 @@ export function createMetaDetailsScreenMethods02() {
       // The card the user just focused already delivered its artwork over
       // HTTP, so painting it into the shell makes Detail look alive at once
       // instead of waiting for the metadata round-trip (up to 4.5s).
-      const instantArtwork = String(
-        this.params?.fallbackBackground || this.params?.fallbackPoster || ""
-      ).trim();
+      const instantArtwork = String(this.params?.fallbackBackground || this.params?.fallbackPoster || "").trim();
       this.container.innerHTML = `
           <div class="detail-loading-shell${instantArtwork ? " has-art" : ""}" aria-label="Loading detail">
             ${

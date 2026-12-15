@@ -199,7 +199,8 @@ export function createHomeScreenMethods02() {
       const max = getContainerMaxScroll(container, axis);
       const nextValue = Math.max(0, Math.min(max, Math.round(targetValue)));
       const key = axis === "y" ? "y" : "x";
-      if (this.shouldUseImmediateFocusScroll()) {
+      const immediateScroll = this.shouldUseImmediateFocusScroll();
+      if (immediateScroll) {
         // Camera-follow callers must honor the same immediate policy as focus moves.
         this.cancelScrollAnimation(container, axis);
         container[property] = nextValue;
@@ -242,8 +243,7 @@ export function createHomeScreenMethods02() {
       // Fase 15: los harness de vm eliminan los imports y no inyectan
       // homeRowScrollMath; el guard solo corre si el binding existe (siempre
       // en producción). typeof sobre un identificador no declarado no lanza.
-      const generation =
-        typeof getRowScrollGeneration === "function" ? getRowScrollGeneration(container) : null;
+      const generation = typeof getRowScrollGeneration === "function" ? getRowScrollGeneration(container) : null;
       let lastWrittenPosition = Math.round(startValue);
       const tick = (now) => {
         if (generation !== null && !isCurrentRowScrollGeneration(container, generation)) {
@@ -351,8 +351,7 @@ export function createHomeScreenMethods02() {
         velocityEpsilon: Number(options?.velocityEpsilon ?? (useFastTvSpring ? 55 : 12))
       };
 
-      const generation =
-        typeof getRowScrollGeneration === "function" ? getRowScrollGeneration(container) : null;
+      const generation = typeof getRowScrollGeneration === "function" ? getRowScrollGeneration(container) : null;
       const tick = (now) => {
         if (generation !== null && !isCurrentRowScrollGeneration(container, generation)) {
           // Same contract as animateScroll: a settle applied while this frame

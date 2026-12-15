@@ -21,6 +21,15 @@ const WEBOS_RELEASE_YEARS = Object.freeze({
   6: 2021
 });
 let cachedProfile = null;
+// Set by the frame-pace watcher in app.js while the app runs: "full" when the
+// TV showed headroom, "constrained" when it fell behind. It overrides the
+// stored measurement and the RAM rule, never the generation rule.
+let sessionTier = null;
+
+export function setSessionTvTier(tier) {
+  sessionTier = tier === "full" || tier === "constrained" ? tier : null;
+  cachedProfile = null;
+}
 
 function parseVersionParts(value) {
   const match = String(value || "")
@@ -159,10 +168,12 @@ export function getTvRuntimePerformanceProfile({ forceRefresh = false } = {}) {
   const lowMemoryTv = isLowMemoryDevice(getDeviceMemoryGb());
   // What the TV was measured to deliver decides after its generation does:
   // see tvAdaptiveTier.js. The forced tier is a test hook; "full" only drops
-  // the generation rule, so a slow set is still measured and moved back.
+  // the generation and RAM rules, so a slow set is still measured and moved back.
   const forcedTier = readForcedTvTier();
   const appVersion = typeof __NUVIO_APP_VERSION__ !== "undefined" ? __NUVIO_APP_VERSION__ : "0.0.0";
-  const isMeasuredSlow = readMeasuredTvTier(appVersion) === "constrained";
+  const isMeasuredSlow =
+    sessionTier === "constrained" ||
+    (sessionTier !== "full" && readMeasuredTvTier(appVersion) === "constrained");
   const legacyRuntime = forcedTier === "full" ? false : isLegacyTvRuntime;
 
   cachedProfile = Object.freeze({
@@ -175,7 +186,10 @@ export function getTvRuntimePerformanceProfile({ forceRefresh = false } = {}) {
     isLegacyTvRuntime: legacyRuntime,
     isMeasuredSlow,
     isPerformanceConstrained: Boolean(
-      forcedTier === "constrained" || legacyRuntime || lowMemoryTv || isMeasuredSlow
+      forcedTier === "constrained" ||
+      legacyRuntime ||
+      (lowMemoryTv && forcedTier !== "full" && sessionTier !== "full") ||
+      isMeasuredSlow
     )
   });
   return cachedProfile;

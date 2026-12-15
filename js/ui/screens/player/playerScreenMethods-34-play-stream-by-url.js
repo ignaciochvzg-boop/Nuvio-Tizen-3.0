@@ -19,6 +19,7 @@ export function createPlayerScreenMethods34() {
         preservePanel = false,
         resetSilentAudioState = true,
         preservePlaybackState = false,
+        recoveryPositionSeconds = 0,
         preservePendingRestore = false,
         preserveStartupRecoveryState = false,
         preservePlaybackRecoveryState = false,
@@ -169,14 +170,12 @@ export function createPlayerScreenMethods34() {
           // An engine error or teardown zeroes the live read even though the
           // title was minutes in, and seeding the retry with that 0 restarted
           // the video from the beginning. Fall back to the last known-good
-          // position (kept by updateUiTick while playback advanced) so a retry
-          // always resumes where it left off.
+          // position (kept by updateUiTick while playback advanced) and to the
+          // position captured before the retry delay, so a retry always resumes
+          // where it left off.
           const stableSeconds = Number(this.lastStablePlaybackSeconds || 0);
-          const restoreTimeSeconds = hasLivePosition
-            ? liveSeconds
-            : Number.isFinite(stableSeconds) && stableSeconds > 1
-              ? stableSeconds
-              : liveSeconds;
+          const fallbackSeconds = Number.isFinite(stableSeconds) && stableSeconds > 1 ? stableSeconds : recoveryPositionSeconds;
+          const restoreTimeSeconds = hasLivePosition ? liveSeconds : fallbackSeconds;
           const video = PlayerController.video;
           const usingAvPlay = typeof PlayerController.isUsingAvPlay === "function" ? PlayerController.isUsingAvPlay() : false;
           const pausedRequested = Boolean(this.paused || (!usingAvPlay && video?.paused));

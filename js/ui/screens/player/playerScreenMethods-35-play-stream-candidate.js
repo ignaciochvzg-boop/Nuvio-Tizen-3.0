@@ -35,6 +35,7 @@ export function createPlayerScreenMethods35() {
     normalizeItemType,
     mergeStreamItems,
     PlayerSettingsStore,
+    PlayerController,
     addonRepository
   } = internals;
 
@@ -101,10 +102,7 @@ export function createPlayerScreenMethods35() {
       try {
         // Capture the position before the engine state is torn down; the
         // reopen consumes pendingPlaybackRestore on the next prepared event.
-        const resumeSeconds = Math.max(
-          Number(this.getPlaybackCurrentSeconds()) || 0,
-          Number(this.lastStablePlaybackSeconds) || 0
-        );
+        const resumeSeconds = Math.max(Number(this.getPlaybackCurrentSeconds()) || 0, Number(this.lastStablePlaybackSeconds) || 0);
         if (resumeSeconds > 1) {
           this.pendingPlaybackRestore = {
             timeSeconds: resumeSeconds,
@@ -221,9 +219,7 @@ export function createPlayerScreenMethods35() {
       }
       const prevAddon = String(previous.addonName || "").trim();
       const prevLabel = String(previous.label || "").trim();
-      const prevFilename = String(
-        previous.behaviorHints?.filename || previous.raw?.behaviorHints?.filename || ""
-      ).trim();
+      const prevFilename = String(previous.behaviorHints?.filename || previous.raw?.behaviorHints?.filename || "").trim();
       if (prevAddon && (prevLabel || prevFilename)) {
         const byIdentity = items.find((item) => {
           if (isDead(item) || String(item?.addonName || "").trim() !== prevAddon) {
@@ -878,6 +874,14 @@ export function createPlayerScreenMethods35() {
         return `${t("player_error_decoder", {}, "Decoder error")}\n\n${unsupported}`;
       }
       if (code === 4) {
+        // webOS 6 refused the file for its audio, and no track could be converted (#2085).
+        if (PlayerController.webOsUnsupportedAudioUrl && PlayerController.webOsUnsupportedAudioUrl === this.activePlaybackUrl) {
+          return t(
+            "player_error_unsupported_format",
+            ["audio"],
+            "This stream uses a format your device may not support. Try a different source. [%1$s]"
+          );
+        }
         if (this.isDebridPlaybackCandidate(streamCandidate)) {
           return t("player_error_stream_load_failed", {}, "Playback failed to load");
         }

@@ -299,7 +299,6 @@ export const SECTION_META = [
     labelKey: "settings.sections.appearance.label",
     subtitleKey: "settings.sections.appearance.subtitle"
   },
-  { id: "ambient", labelKey: "ambient_mode_title", subtitleKey: "ambient_mode_subtitle" },
   {
     id: "layout",
     labelKey: "settings.sections.layout.label",
@@ -326,24 +325,25 @@ export const SECTION_META = [
     hideFromNav: true
   },
   {
-    id: "integration",
-    labelKey: "settings.sections.integration.label",
-    subtitleKey: "settings.sections.integration.subtitle"
-  },
-  {
-    id: "streams",
-    labelKey: "settings_stream_badges_section",
-    subtitleKey: "settings_stream_badges_description"
-  },
-  {
     id: "playback",
     labelKey: "settings.sections.playback.label",
     subtitleKey: "settings.sections.playback.subtitle"
   },
   {
+    id: "integration",
+    labelKey: "settings.sections.integration.label",
+    subtitleKey: "settings.sections.integration.subtitle"
+  },
+  {
     id: "trakt",
     labelKey: "settings_tracking_title",
     subtitleKey: "settings_tracking_subtitle"
+  },
+  { id: "ambient", labelKey: "ambient_mode_title", subtitleKey: "ambient_mode_subtitle" },
+  {
+    id: "streams",
+    labelKey: "settings_stream_badges_section",
+    subtitleKey: "settings_stream_badges_description"
   },
   {
     id: "advanced",
@@ -368,6 +368,7 @@ export const SECTION_ICONS = {
   profiles: "people",
   watchParty: "groups",
   appearance: "palette",
+  ambient: "tv",
   layout: "grid_view",
   contentDiscovery: "explore",
   community: "extension",

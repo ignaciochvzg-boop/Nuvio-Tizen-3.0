@@ -78,7 +78,9 @@ export function createPlayerScreenMethods30() {
       // normal playback can interrupt the native decoder on some LG TVs.
       this.startupAudioFallbackApplied = false;
       this.startupAudioTrackSetSignature = "";
-      PlayerController.setStartupAudioGate?.(false, { resume });
+      // A user pause during the loading overlay must survive the gate release;
+      // otherwise the heartbeat's release tick starts the film again.
+      PlayerController.setStartupAudioGate?.(false, { resume: resume && !this.paused });
     },
     syncStartupGateAndParentalGuide() {
       // Track discovery can finish after the loading overlay is gone, so the
@@ -104,11 +106,16 @@ export function createPlayerScreenMethods30() {
         this.startupPlaybackBaselineSeconds = null;
         return false;
       }
+      if (typeof PlayerController.isUsingAvPlay === "function" && PlayerController.isUsingAvPlay() && !PlayerController.isPlaying) {
+        this.startupPlaybackBaselineSeconds = null;
+        return false;
+      }
       const current = Number(currentSeconds);
       if (!Number.isFinite(current) || current < 0) {
         return false;
       }
-      const baseline = Number(this.startupPlaybackBaselineSeconds);
+      const rawBaseline = this.startupPlaybackBaselineSeconds;
+      const baseline = rawBaseline == null ? NaN : Number(rawBaseline);
       if (!Number.isFinite(baseline)) {
         this.startupPlaybackBaselineSeconds = current;
         return false;
@@ -168,6 +175,7 @@ export function createPlayerScreenMethods30() {
       overlay?.classList.add("playback-ready");
       this.loadingVisible = false;
       this.updateLoadingVisibility();
+      this.clearHdrTransitionBlackout?.();
       PlayerController.setStartupPresentationAudioMuted?.(false);
       setTimeout(() => overlay?.classList.remove("playback-ready"), 250);
       this.updateUiTick();

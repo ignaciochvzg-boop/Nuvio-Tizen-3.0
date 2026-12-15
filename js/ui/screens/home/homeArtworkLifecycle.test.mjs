@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { isLiveContinueWatchingItem } from "./liveContinueWatching.js";
 
 // homeScreenMethods-24 reaches the whole app through homeScreenContext, so the
 // methods are evaluated against stubs the way the other home tests do it. The
@@ -21,6 +22,7 @@ function buildHome({ rescale = null, tv = true, route = "home", constants = {} }
     setTimeout,
     clearTimeout,
     requestAnimationFrame: (callback) => callback(),
+    isLiveContinueWatchingItem,
     internals: {
       MODERN_HOME_CONSTANTS: {
         smartTvLazyHydrationDebounceMs: 0,
@@ -110,7 +112,9 @@ function makeImage(context, { row, src, left = 0, className = "content-poster" }
   };
   Object.defineProperty(image, "src", {
     get: () => attributes.get("src") || "",
-    set: (value) => attributes.set("src", value)
+    set(value) {
+      attributes.set("src", value);
+    }
   });
   return image;
 }
@@ -175,6 +179,57 @@ test("eviction still finds artwork after a later hydration pass", () => {
     "https://art/a.jpg",
     "the original url goes back into data-src"
   );
+});
+
+test("constrained non-legacy hydration uses the paced commit queue", () => {
+  const context = buildHome();
+  const row = makeRow(context, { top: 100 });
+  const images = [
+    makeImage(context, { row, src: "https://art/a.jpg" }),
+    makeImage(context, { row, src: "https://art/b.jpg" }),
+    makeImage(context, { row, src: "https://art/c.jpg" })
+  ];
+  const screen = makeScreen(context, { rows: [row], images });
+  let committed = 0;
+  screen.isPerformanceConstrained = () => true;
+  screen.commitHomeLazyImageSources = (queued) => {
+    committed = queued.length;
+  };
+
+  screen.hydrateHomeLazyImages(null, { forceFullScan: true, refreshIndex: true });
+
+  assert.equal(committed, 3, "constrained hydration must go through the paced commit queue");
+});
+
+test("eviction reads every row before releasing artwork", () => {
+  const context = buildHome();
+  const first = makeRow(context, { top: 100 });
+  const second = makeRow(context, { top: 500 });
+  const images = [
+    makeImage(context, { row: first, src: "https://art/a.jpg" }),
+    makeImage(context, { row: second, src: "https://art/b.jpg" })
+  ];
+  const screen = makeScreen(context, { rows: [first, second], images });
+  screen.hydrateHomeLazyImages(null, { forceFullScan: true, refreshIndex: true });
+
+  first.top = 9000;
+  second.top = 9500;
+  const order = [];
+  [first, second].forEach((row, index) => {
+    const original = row.getBoundingClientRect.bind(row);
+    row.getBoundingClientRect = () => {
+      order.push(`rect:${index}`);
+      return original();
+    };
+  });
+  screen.releaseHomeLazyImage = () => {
+    order.push("release");
+    return true;
+  };
+
+  assert.equal(screen.evictDistantHomeLazyImages(null), 2);
+  assert.deepEqual(order.slice(0, 2).sort(), ["rect:0", "rect:1"]);
+  assert.ok(order.slice(2).every((entry) => entry === "release"));
 });
 
 test("classic home hydrates only near the screen when its main container spans every row", () => {

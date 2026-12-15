@@ -88,6 +88,8 @@ async function pathExists(filePath) {
 async function assertDistExists() {
   try {
     await access(path.join(distDir, "app.bundle.js"), fsConstants.R_OK);
+    await access(path.join(distDir, "app.bundle.legacy.js"), fsConstants.R_OK);
+    await access(path.join(distDir, "core-js.legacy.bundle.js"), fsConstants.R_OK);
   } catch {
     throw new Error(`Build output not found at ${distDir}. Run "npm run build" first.`);
   }
@@ -216,8 +218,10 @@ ${pluginServiceBridge}  <link rel="stylesheet" href="css/bundle.css" />
 <body>
   <script src="boot-guard.js"></script>
   <script>document.title = "B:guard-ran";</script>
-  <script src="core-js.bundle.js" onerror="window.NuvioBootGuard &amp;&amp; window.NuvioBootGuard.scriptFailed(this.src)"></script>
-  <script>document.title = "B:corejs-ran";</script>
+  <!-- Deferred like main.js: keeps document order (core-js runs before main.js
+       loads the app bundle) without parser-blocking first paint on single-core TVs.
+       The guard picks the ES5 core-js bundle on engines below Chromium 47. -->
+  <script>window.NuvioBootGuard.writeCoreJsScript(true);</script>
   <!-- Chromium 47 (Tizen 3.0) polyfills: each self-detects native support
        and no-ops on modern browsers. legacy-css-vars.js must run after
        css-vars-ponyfill (it calls window.cssVars). -->
@@ -252,8 +256,8 @@ function buildMainJs({
   const compatibilityOptions = JSON.stringify({
     platform: "tizen",
     minVersion: Number.parseInt(compatibilityPolicy.tizenRequiredVersion, 10),
-    minChrome: compatibilityPolicy.chromiumVersion,
-    requiredLabel: `Samsung Tizen ${compatibilityPolicy.tizenRequiredVersion}+ · Chromium ${compatibilityPolicy.chromiumVersion}+ (${compatibilityPolicy.tizenSupportYear}+)`
+    minChrome: compatibilityPolicy.legacyChromiumVersion,
+    requiredLabel: `Samsung Tizen ${compatibilityPolicy.tizenRequiredVersion}+ · Chromium ${compatibilityPolicy.legacyChromiumVersion}+ (${compatibilityPolicy.tizenSupportYear}+)`
   });
   return `document.title = "B:mainjs-begin";
 window.__NUVIO_PLATFORM__ = "tizen";
@@ -316,7 +320,15 @@ function startNuvioApp() {
   // the package, so the fetch is local to the TV).
   // The Chrome 47 bundle ships as several ordered classic scripts (see
   // splitLegacyBundle.mjs); async=false makes the browser execute them in
-  // insertion order, exactly like the single file did.
+  // insertion order, exactly like the single file did. Engines below the
+  // modern threshold cannot run the split and take the ES5 legacy bundle.
+  if (
+    window.NuvioBootGuard &&
+    window.NuvioBootGuard.resolveAppBundle() === "app.bundle.legacy.js"
+  ) {
+    loadScript("app.bundle.legacy.js");
+    return;
+  }
 ${chunkScriptCalls}
 }
 
@@ -449,7 +461,12 @@ async function stagePackage({
     copyDistFolder("css"),
     copyDistFolder("res"),
     cp(path.join(distDir, "app.bundle.js"), path.join(stagingDir, "app.bundle.js")),
+    cp(path.join(distDir, "app.bundle.legacy.js"), path.join(stagingDir, "app.bundle.legacy.js")),
     cp(path.join(distDir, "core-js.bundle.js"), path.join(stagingDir, "core-js.bundle.js")),
+    cp(
+      path.join(distDir, "core-js.legacy.bundle.js"),
+      path.join(stagingDir, "core-js.legacy.bundle.js")
+    ),
     cp(path.join(distDir, "boot-guard.js"), path.join(stagingDir, "boot-guard.js")),
     cp(path.join(distDir, "user-keys.js"), path.join(stagingDir, "user-keys.js")),
     cp(path.join(distDir, "youtube-proxy.html"), path.join(stagingDir, "youtube-proxy.html")),
@@ -543,6 +560,12 @@ async function stagePackage({
 
   if (await pathExists(path.join(distDir, "app.bundle.js.map"))) {
     await cp(path.join(distDir, "app.bundle.js.map"), path.join(stagingDir, "app.bundle.js.map"));
+  }
+  if (await pathExists(path.join(distDir, "app.bundle.legacy.js.map"))) {
+    await cp(
+      path.join(distDir, "app.bundle.legacy.js.map"),
+      path.join(stagingDir, "app.bundle.legacy.js.map")
+    );
   }
 }
 
@@ -786,6 +809,7 @@ function requiredTizenServiceFiles({
           `${tizenEngineFsRuntimeDirRelativePath}/media-http.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/playback-proxy-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/proxy-redirect-report-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/playback-user-agent-fallback-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/tx3g-subtitle-parser.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/tx3g-subtitle-service.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/embedded-text-subtitle-parser.cjs`,

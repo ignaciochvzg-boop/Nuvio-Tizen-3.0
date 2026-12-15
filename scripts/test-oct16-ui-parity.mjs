@@ -49,7 +49,9 @@ const bundle = await build({
     }
   ]
 });
-let clock = 0,
+// Ambient marks the Tizen screensaver after ten idle seconds, so start the
+// fixture clock past that gate but before the one-minute Ambient timeout.
+let clock = 11000,
   route = "home",
   screen = {},
   started = 0,
@@ -72,6 +74,9 @@ const fixtures = {
     }
   },
   ScreenUtils: { indexFocusables() {} },
+  getTvRuntimePerformanceProfile: () => ({}),
+  getTrailerMountGraceMs: () => 0,
+  MODERN_HOME_CONSTANTS: {},
   DebridSettingsStore: { get: () => ({}) },
   StreamBadgeSettingsStore: { snapshot: () => ({}) },
   isPerformanceConstrainedRuntime: () => false,
@@ -102,6 +107,9 @@ ambient.show = () => {
   started++;
 };
 ambient.signature = JSON.stringify(["1", fixtures.AmbientModeStore.get()]);
+// Start in a steady Home tick: a route change would reset the idle clock.
+ambient.idleRoute = "home";
+ambient.trailerPlaying = false;
 ambient.tick();
 // The screensaver block arms only after ten idle seconds (upstream b0ed37eb),
 // so the first tick just starts the idle window; the second one past it blocks.
@@ -127,7 +135,8 @@ screen = {};
 clock = 121000;
 ambient.tick();
 assert.equal(started, 0);
-// Re-arming also waits for the ten idle seconds after the trailer stops.
+// Ended trailer starts a fresh idle period; the screensaver block waits for
+// the same ten quiet seconds as the initial Home tick.
 clock = 131000;
 ambient.tick();
 assert.equal(screenSaverBlocked, true, "idle screen blocks the Tizen screensaver again");
@@ -374,7 +383,7 @@ for (const source of [null, { url: "trailer.mp4" }]) {
       focusedPosterBackdropTrailerPlaybackTarget: "hero_media"
     },
     focusedPosterFlowToken: 1,
-    isModernPosterNode: () => true,
+    isExpandablePosterNode: () => true,
     isCollectionFolderNode: () => false,
     shouldSuppressAutomaticTrailerPlayback: () => false,
     getFocusedPosterFlowConfig: flowMethods.getFocusedPosterFlowConfig,

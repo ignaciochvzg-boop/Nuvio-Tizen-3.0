@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="hero_play">Учаватват</string>
+    <string name="hero_play">Пусни</string>
     <string name="play_manually">Ръчно възпроизвеждане</string>
     <string name="player_post_play_play_manually">Пусни ръчно</string>
     <string name="player_post_play_manual_subtitle">Пусни</string>
@@ -705,6 +705,9 @@
     <string name="advanced_clear_cw_cache_done">Кешът е изчистен</string>
     <string name="advanced_remember_last_profile">Запомни последния профил</string>
     <string name="advanced_remember_last_profile_subtitle">Запомняне на последния избран профил при стартиране</string>
+    <string name="advanced_section_startup">Стартиране и изход</string>
+    <string name="appearance_startup_splash">Първоначално меню при стартиране</string>
+    <string name="appearance_startup_splash_subtitle">Показване на лого и индикатор за зареждане след избиране на профил</string>
     <string name="settings_debug">Отстраняване на грешки</string>
     <string name="settings_plugins_section_subtitle">Управление на хранилища, доставчици и състояния на плъгини</string>
     <string name="settings_account_section_subtitle">Състояние на акаунта и синхронизацията</string>
@@ -2880,6 +2883,8 @@
     <string name="settings_debug_subtitle">Инструменти за разработчици и флагове за функции</string>
     <string name="playback_section_general">Общо</string>
     <string name="playback_section_general_desc">Основни функции на възпроизвеждането.</string>
+    <string name="playback_section_interface">Интерфейс на плейъра</string>
+    <string name="playback_section_interface_desc">Наслагвания, часовник и детайли, показвани по време на възпроизвеждане.</string>
     <string name="playback_minimal_buffering_ui">Потребителски интерфейс с минимално буфериране</string>
     <string name="playback_minimal_buffering_ui_sub">Показвайте индикатора за зареждане само когато възпроизвеждането се буферира след като е започнало.</string>
     <string name="auto_skip_movie_credits">Крайни надписи</string>
@@ -3096,7 +3101,7 @@
     <string name="home.timeLeft">Остават {{minutes}} минути</string>
     <string name="home.timeLeftDuration">Остават {{time}}</string>
     <string name="home.continueWatchingSubtitle">Продължи да гледаш</string>
-    <string name="detail.play">Учаватват</string>
+    <string name="detail.play">Пусни</string>
     <string name="detail.playNextEpisode">Възпроизведи следващия епизод</string>
     <string name="detail.playTrailer">Пусни трейлъра</string>
     <string name="detail.trailerLabel">Трейлър</string>
@@ -3395,4 +3400,42 @@
     <string name="playback_exo_chapters_sub">Чете главите на MKV файловете, за да ги маркира в лентата за напредък и да прескача между тях.</string>
     <string name="sub_languages_label">Езици</string>
     <string name="sub_style_label">Стил</string>
+    <string name="nav_calendar">Calendar</string>
+    <string name="calendar_title">Calendar</string>
+    <string name="calendar_today">Today</string>
+    <string name="calendar_tomorrow">Tomorrow</string>
+    <string name="calendar_yesterday">Yesterday</string>
+    <string name="calendar_updating">Updating…</string>
+    <string name="calendar_empty_title">No upcoming episodes</string>
+    <string name="calendar_empty_subtitle">New episodes of series in your library and the shows you are watching appear here</string>
+    <string name="calendar_view_month">Month</string>
+    <string name="calendar_view_agenda">Agenda</string>
+    <string name="calendar_previous_month">Previous month</string>
+    <string name="calendar_next_month">Next month</string>
+    <string name="calendar_day_empty">Nothing airing</string>
+    <string name="calendar_aired">Aired</string>
+    <string name="calendar_upcoming">Upcoming</string>
+    <string name="calendar_premiere">Premiere</string>
+    <string name="calendar_next_airing">Next: %1$s</string>
+    <string name="calendar_episode_count_one">%1$d episode</string>
+    <string name="calendar_episode_count_other">%1$d episodes</string>
+    <string name="layout_hide_calendar">Hide Calendar</string>
+    <string name="layout_hide_calendar_sub">Remove Calendar from the sidebar.</string>
+    <string name="layout_use_episode_thumbnails_calendar">Use Episode Thumbnails in Calendar</string>
+    <string name="layout_use_episode_thumbnails_calendar_sub">Poster cards do not show episode thumbnails, so this applies only to the episode calendar. When disabled, uses backdrop.</string>
+    <string name="layout_blur_calendar">Blur Unwatched in Calendar</string>
+    <string name="layout_blur_calendar_sub">Poster cards do not show episode thumbnails, so this applies only to the episode calendar.</string>
+    <string name="cw_airs_date_short">%1$s</string>
+    <string name="cw_airs_today_short">Днес</string>
+    <string name="cw_airs_tomorrow_short">Утре</string>
+    <string name="cw_airs_in_days_short_one">След %d ден</string>
+    <string name="cw_airs_in_days_short_other">След %d дни</string>
+    <string name="playback_section_stream_selection">Избор на източник</string>
+    <string name="playback_section_stream_selection_desc">Как се избира източник, когато натиснете бутона за възпроизвеждане.</string>
+    <string name="playback_section_up_next">Следващото</string>
+    <string name="playback_section_up_next_desc">Автоматично пускане на следващия епизод и предложения за пускане след него.</string>
+    <string name="playback_section_skip">Пропускане на сегменти</string>
+    <string name="playback_section_skip_desc">Пропускане на интрота, резюмета и надписи.</string>
+    <string name="layout_section_sidebar">Странична лента и навигация</string>
+    <string name="layout_section_sidebar_desc">Стил на страничната лента и къде се показва Discover.</string>
 </resources>

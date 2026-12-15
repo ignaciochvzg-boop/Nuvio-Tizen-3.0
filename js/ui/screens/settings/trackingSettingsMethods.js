@@ -6,6 +6,8 @@ import { ScreenUtils } from "../../navigation/screen.js";
 import { Router } from "../../navigation/routerState.js";
 import { Platform } from "../../../platform/index.js";
 import { TraktAuthService } from "../../../data/repository/traktAuthService.js";
+import { watchProgressRepository } from "../../../data/repository/watchProgressRepository.js";
+import { requestTraktRefreshAfterWatchAction } from "../../../data/repository/traktActivityRefreshState.js";
 import { SimklAuthService } from "../../../data/repository/simklAuthService.js";
 import { SimklSyncService } from "../../../data/repository/simklSyncService.js";
 import { TrackingRatings } from "../../../core/tracking/trackingRatings.js";
@@ -332,6 +334,19 @@ export function createTrackingSettingsMethods() {
           }
         });
       });
+      // Android: Sync now in the Trakt account dialog, as Simkl and MDBList have.
+      setAction("tracking:traktSync", async () => {
+        this.traktSyncMessage = t("mdblist_status_syncing", {}, "Syncing…");
+        requestTraktRefreshAfterWatchAction({ movies: true, shows: true });
+        try {
+          await watchProgressRepository.getRecent(1, { enrichMetadata: false });
+          await this.loadTraktStats(true);
+          if (!current()) return;
+          this.traktSyncMessage = null;
+        } catch (_) {
+          if (current()) this.traktSyncMessage = null;
+        }
+      });
       setAction("tracking:simklSync", async () => {
         this.simklStatusMessage = t("simkl_status_syncing", {}, "Syncing Simkl…");
         this.simklErrorMessage = null;
@@ -426,17 +441,21 @@ export function createTrackingSettingsMethods() {
             ...TrackingRatings.availableSources().map((source) => ({
               id: source,
               label:
-                source === "simkl"
-                  ? t("simkl_name", {}, "Simkl")
-                  : t("mdblist_name", {}, "MDBList"),
+                source === "trakt"
+                  ? t("trakt_name", {}, "Trakt")
+                  : source === "simkl"
+                    ? t("simkl_name", {}, "Simkl")
+                    : t("mdblist_name", {}, "MDBList"),
               description:
-                source === "simkl"
-                  ? t("tracking_ratings_simkl_description", {}, "Rate movies and shows.")
-                  : t(
-                      "tracking_ratings_mdblist_description",
-                      {},
-                      "Rate movies, shows and episodes."
-                    )
+                source === "trakt"
+                  ? t("tracking_ratings_trakt_description", {}, "Rate movies, shows and episodes.")
+                  : source === "simkl"
+                    ? t("tracking_ratings_simkl_description", {}, "Rate movies and shows.")
+                    : t(
+                        "tracking_ratings_mdblist_description",
+                        {},
+                        "Rate movies, shows and episodes."
+                      )
             }))
           ],
           selectedId: TrackingRatings.source() || "off",
@@ -467,7 +486,9 @@ export function createTrackingSettingsMethods() {
         this.renderActionRow({
           focusKey: `tracking:${id}`,
           leadingIconSrc:
-            id === "simkl" ? "assets/icons/simkl_tv_glyph.svg" : "assets/icons/trakt_tv_glyph.svg",
+            id === "simkl"
+              ? "assets/icons/simkl_tv_glyph.svg"
+              : "assets/icons/trakt_tv_favicon.svg",
           title,
           subtitle: connected
             ? t(
@@ -476,13 +497,20 @@ export function createTrackingSettingsMethods() {
                 `Connected as ${username || `${title} user`}`
               )
             : waiting
-              ? t("tracking_status_waiting", {}, "Waiting for approval")
-              : t(id === "simkl" ? "simkl_connect" : "trakt_login", {}, `Connect ${title}`),
+              ? t("tracking_finish_connection", {}, "Finish approving the connection")
+              : t(
+                  id === "simkl" ? "simkl_description" : "trakt_description",
+                  {},
+                  id === "simkl"
+                    ? "Connect Simkl to sync lists, watched history, playback progress, and scrobbles."
+                    : "Sync your watchlist, watch progress, continue watching, scrobbles, and personal lists with Trakt."
+                ),
           value: connected
             ? t("tracking_status_connected", {}, "Connected")
             : waiting
               ? t("tracking_status_waiting", {}, "Waiting")
-              : t("tracking_status_disconnected", {}, "Not connected")
+              : t("tracking_status_disconnected", {}, "Not connected"),
+          classes: connected ? "is-tracking-connected" : waiting ? "is-tracking-waiting" : ""
         });
 
       return `
@@ -498,9 +526,9 @@ export function createTrackingSettingsMethods() {
             <h3 class="settings-trakt-card-title">${escapeHtml(t("tracking_accounts_title", {}, "Accounts"))}</h3>
             <p class="settings-tracking-card-subtitle">${escapeHtml(t("tracking_accounts_subtitle", {}, "Connect and manage tracking services"))}</p>
             <div class="settings-trakt-options-stack">
-              ${this.renderActionRow({ focusKey: "integration:mdblist:account", leadingIconSrc: "assets/icons/mdblist_logo.svg", title: "MDBList", subtitle: MdbListAccount.connected() ? t("mdblist_connected_as", [MdbListAccount.user()?.name || t("mdblist_account_fallback")]) : t("mdblist_tracking_description"), value: MdbListAccount.connected() ? t("tracking_status_connected", {}, "Connected") : t("servers_connect"), disabled: !MdbListAccount.configured() && !MdbListAccount.connected() })}
               ${providerRow({ id: "trakt", title: "Trakt", connected: traktConnected, waiting: traktWaiting, username: trakt.username })}
               ${providerRow({ id: "simkl", title: "Simkl", connected: simklConnected, waiting: simklWaiting, username: simkl.username })}
+              ${this.renderActionRow({ focusKey: "integration:mdblist:account", leadingIconSrc: "assets/icons/mdblist_logo.svg", title: "MDBList", subtitle: MdbListAccount.connected() ? t("mdblist_connected_as", [MdbListAccount.user()?.name || t("mdblist_account_fallback")]) : t("mdblist_tracking_description"), value: MdbListAccount.connected() ? t("tracking_status_connected", {}, "Connected") : t("tracking_status_disconnected", {}, "Not connected"), classes: MdbListAccount.connected() ? "is-tracking-connected" : "", disabled: !MdbListAccount.configured() && !MdbListAccount.connected() })}
             </div>
           </div>
           ${this.mdbListAccountMessage ? `<p class="settings-trakt-message" role="status">${escapeHtml(this.mdbListAccountMessage)}</p>` : ""}
@@ -555,7 +583,7 @@ export function createTrackingSettingsMethods() {
           auth.createdAt && auth.expiresIn
             ? Math.max(0, (Number(auth.createdAt) + Number(auth.expiresIn)) * 1000 - Date.now())
             : 0;
-        return `<div class="settings-trakt-card settings-tracking-account-card"><h3 class="settings-trakt-card-title">${escapeHtml(t("trakt_account_login", {}, "Trakt account"))}</h3><p class="settings-trakt-body-copy">${escapeHtml(t("trakt_connected_as", [auth.username || "Trakt user"], `Connected as ${auth.username || "Trakt user"}`))}</p>${tokenRemainingMs ? `<p class="settings-trakt-meta-copy">${renderCountdownCopy("trakt_token_refreshes", tokenRemainingMs, "Token refreshes in", "data-trakt-token-countdown")}</p>` : ""}${this.renderTraktStatsStrip(this.traktStats, this.traktStatsLoading)}${this.renderActionRow({ focusKey: "tracking:traktDisconnect", title: t("trakt_disconnect", {}, "Disconnect Trakt"), subtitle: t("trakt_disconnect_subtitle", {}, "Remove this profile's Trakt connection") })}</div>`;
+        return `<div class="settings-trakt-card settings-tracking-account-card"><h3 class="settings-trakt-card-title">${escapeHtml(t("trakt_account_login", {}, "Trakt account"))}</h3><p class="settings-trakt-body-copy">${escapeHtml(t("trakt_connected_as", [auth.username || "Trakt user"], `Connected as ${auth.username || "Trakt user"}`))}</p>${tokenRemainingMs ? `<p class="settings-trakt-meta-copy">${renderCountdownCopy("trakt_token_refreshes", tokenRemainingMs, "Token refreshes in", "data-trakt-token-countdown")}</p>` : ""}${this.renderTraktStatsStrip(this.traktStats, this.traktStatsLoading)}${this.renderActionRow({ focusKey: "tracking:traktSync", title: t("simkl_sync_now", {}, "Sync now") })}${this.traktSyncMessage ? `<p class="settings-trakt-message">${escapeHtml(this.traktSyncMessage)}</p>` : ""}${this.renderActionRow({ focusKey: "tracking:traktDisconnect", title: t("trakt_disconnect", {}, "Disconnect Trakt"), subtitle: t("trakt_disconnect_subtitle", {}, "Remove this profile's Trakt connection") })}</div>`;
       }
       return `<div class="settings-trakt-card settings-tracking-account-card"><h3 class="settings-trakt-card-title">${escapeHtml(t("trakt_login", {}, "Connect Trakt"))}</h3>${waiting ? `<p class="settings-trakt-body-copy">${escapeHtml(t("trakt_awaiting_instruction", {}, "Open the Trakt activation page on another device and enter this code."))}</p><strong>${escapeHtml(auth.verificationUrl || "https://trakt.tv/activate")}</strong><div class="settings-trakt-code">${escapeHtml(auth.userCode || "-")}</div><p class="settings-trakt-meta-copy">${renderCountdownCopy("trakt_code_expires", Number(auth.expiresAt) - Date.now(), "Code expires in", "data-trakt-device-countdown")}</p>` : `<p class="settings-trakt-body-copy">${escapeHtml(t("trakt_manual_code_description", {}, "A manual activation code will be shown here. No QR code is required."))}</p>${this.renderActionRow({ focusKey: "tracking:traktConnect", title: t("trakt_login", {}, "Connect Trakt"), subtitle: TraktAuthService.hasRequiredCredentials() ? t("trakt_manual_code_description", {}, "Generate activation code") : t("trakt_missing_credentials", {}, "Missing Trakt client credentials") })}`}${this.traktStatusMessage ? `<p class="settings-trakt-message">${escapeHtml(this.traktStatusMessage)}</p>` : ""}${this.traktErrorMessage ? `<p class="settings-trakt-error">${escapeHtml(this.traktErrorMessage)}</p>` : ""}</div>`;
     },

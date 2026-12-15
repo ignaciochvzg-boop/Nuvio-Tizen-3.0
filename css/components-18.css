@@ -66,11 +66,32 @@ body:not(.performance-constrained)
 .home-sidebar.performance-constrained,
 .home-sidebar.performance-constrained .home-nav-item,
 .home-sidebar.performance-constrained .home-nav-label {
-  transition: none;
+  transition: none !important;
 }
 
-.home-screen-shell.home-layout-modern .home-poster-copy {
+/* Modern draws labels only with its Show Poster Labels toggle (Android); loading skeletons stay hidden. */
+.home-screen-shell.home-layout-modern .home-poster-copy-skeleton {
   display: none;
+}
+
+.home-screen-shell.home-layout-modern .home-poster-title {
+  color: #fff;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-screen-shell.home-layout-modern .home-poster-subtitle {
+  margin-top: 4px;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+  line-height: 1.33;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .settings-shell {
@@ -464,28 +485,28 @@ body:not(.performance-constrained) .settings-sidebar {
   max-height: 100%;
 }
 
-.trakt-route-shell .settings-tracking-panel {
+.settings-trakt-panel.settings-tracking-panel {
   width: 100%;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   gap: min(1.46vw, 28px); /* ATV 14dp */
 }
 
-.trakt-route-shell .settings-tracking-hero {
+.settings-trakt-hero.settings-tracking-hero {
   height: auto;
   min-height: 0;
   justify-content: flex-start;
 }
 
-.trakt-route-shell .settings-tracking-hero > div {
+.settings-tracking-hero > div {
   width: 100%;
 }
 
-.trakt-route-shell .settings-tracking-hero .settings-trakt-title {
+.settings-tracking-hero .settings-trakt-title {
   margin-top: 0;
 }
 
-.trakt-route-shell .settings-tracking-panel > .settings-trakt-scroll-area {
+.settings-tracking-panel > .settings-trakt-scroll-area {
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -493,16 +514,16 @@ body:not(.performance-constrained) .settings-sidebar {
   padding-bottom: min(1.25vw, 24px); /* ATV 12dp content padding */
 }
 
-.trakt-route-shell .settings-tracking-account-card {
+.settings-tracking-account-card {
   border-color: rgba(var(--focus-color-rgb), 0.18);
 }
 
-.trakt-route-shell .settings-tracking-panel .settings-trakt-scroll-area > .settings-trakt-card {
+.settings-tracking-panel .settings-trakt-scroll-area > .settings-trakt-card {
   padding: min(1.46vw, 28px); /* ATV SettingsGroupCard 14dp */
   border-radius: min(1.875vw, 36px); /* ATV 18dp */
   background: var(--card-bg);
 }
 
-.trakt-route-shell .settings-tracking-panel .settings-trakt-card-title {
+.settings-tracking-panel .settings-trakt-card-title {
   margin: 0;
 }

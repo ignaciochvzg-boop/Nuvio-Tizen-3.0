@@ -187,41 +187,42 @@ import {
   uniqueNonEmptyValues
 } from "./homeUtils.js";
 
-import {
-  resolveYoutubeId,
-  buildYoutubeEmbedUrl,
-  homeTrailerCaptionOptions
-} from "./homeScreenHelpers-05-normalize-collection-folder-item.js";
+import { buildYoutubeEmbedUrl, homeTrailerCaptionOptions } from "./homeScreenHelpers-05-normalize-collection-folder-item.js";
 import { parseRuntimeMinutes } from "./homeScreenHelpers-04-animate-hero-logo-swap.js";
+import { collectTrailerEntries } from "../../../core/media/trailerMetadata.js";
 
 export function resolveTrailerSource(meta = {}) {
-  const trailerCandidates = [...(Array.isArray(meta?.trailers) ? meta.trailers : []), ...(Array.isArray(meta?.videos) ? meta.videos : [])];
-  for (const entry of trailerCandidates) {
-    const ytId = resolveYoutubeId(entry?.ytId || entry?.youtubeId || entry?.source || entry?.url || entry?.link || "");
-    if (ytId) {
-      const embedUrl = buildYoutubeEmbedUrl(ytId, homeTrailerCaptionOptions());
-      if (!embedUrl) {
-        continue;
-      }
-      return {
-        kind: "youtube",
-        ytId,
-        embedUrl
-      };
-    }
-  }
-  const fallbackId = resolveYoutubeId(Array.isArray(meta?.trailerYtIds) ? meta.trailerYtIds[0] : "");
-  if (!fallbackId) {
+  const entries = collectTrailerEntries(meta);
+  const first = entries[0];
+  if (!first) {
     return null;
   }
-  const fallbackEmbedUrl = buildYoutubeEmbedUrl(fallbackId, homeTrailerCaptionOptions());
-  if (!fallbackEmbedUrl) {
+  if (!first.ytId) {
+    return {
+      kind: "video",
+      url: first.url,
+      ytId: "",
+      name: first.name || "",
+      thumbnail: first.thumbnail || null,
+      candidates: []
+    };
+  }
+  const embedUrl = buildYoutubeEmbedUrl(first.ytId, homeTrailerCaptionOptions());
+  if (!embedUrl) {
     return null;
   }
+  // Keep the ranked rest so a video that refuses embedding can fall through
+  // to the next candidate instead of leaving the preview empty (Android tries 3).
   return {
     kind: "youtube",
-    ytId: fallbackId,
-    embedUrl: fallbackEmbedUrl
+    ytId: first.ytId,
+    embedUrl,
+    name: first.name || "",
+    thumbnail: first.thumbnail || null,
+    candidates: entries
+      .slice(1)
+      .map((entry) => entry.ytId)
+      .filter(Boolean)
   };
 }
 

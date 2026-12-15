@@ -79,6 +79,7 @@ test("watch clock counts playing wall time, excludes pauses/buffering, resets fo
 
 globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
 const { PlayerController } = await import("../js/core/player/playerController.js");
+const { Platform } = await import("../js/platform/index.js");
 const { createPlayerScreenMethods29 } =
   await import("../js/ui/screens/player/playerScreenMethods-29-sync-post-play-player-surface.js");
 const { createPlayerScreenMethods31 } =
@@ -224,6 +225,64 @@ test("pause overlay suppresses its clock only for live, preserves title and cast
   }
 });
 
+test("still-watching countdown tick updates only the status label", () => {
+  const originalSetInterval = globalThis.setInterval;
+  const originalClearInterval = globalThis.clearInterval;
+  const originalPause = PlayerController.pause;
+  let intervalCallback = null;
+  globalThis.setInterval = (callback) => {
+    intervalCallback = callback;
+    return 1;
+  };
+  globalThis.clearInterval = () => {};
+  PlayerController.pause = () => {};
+  try {
+    let innerHtmlWrites = 0;
+    const status = { textContent: "" };
+    const overlay = {
+      ...node(),
+      get innerHTML() {
+        return "";
+      },
+      set innerHTML(_value) {
+        innerHtmlWrites += 1;
+      },
+      querySelector(selector) {
+        return selector === ".player-still-watching-status" ? status : null;
+      }
+    };
+    const screenState = {
+      ...createPlayerScreenMethods20(),
+      uiRefs: { pauseOverlay: overlay },
+      stillWatchingPromptVisible: false,
+      nextEpisodeLaunching: false,
+      stillWatchingPromptCountdownSec: 0,
+      paused: false,
+      episodes: [],
+      isBufferingForPauseOverlay: () => false,
+      resolveNextEpisodeInfo: () => ({ hasAired: true, videoId: "ep-2", episodeLabel: "S2E2" }),
+      updateMediaSessionPlaybackState() {},
+      setControlsVisible() {}
+    };
+
+    screenState.enterStillWatchingPromptMode();
+    assert.equal(innerHtmlWrites, 1, "the prompt renders once when it opens");
+    assert.ok(intervalCallback, "the countdown timer is armed");
+
+    intervalCallback();
+    assert.equal(innerHtmlWrites, 1, "a countdown tick must not rebuild the prompt");
+    assert.match(status.textContent, /59/);
+
+    intervalCallback();
+    assert.equal(innerHtmlWrites, 1);
+    assert.match(status.textContent, /58/);
+  } finally {
+    globalThis.setInterval = originalSetInterval;
+    globalThis.clearInterval = originalClearInterval;
+    PlayerController.pause = originalPause;
+  }
+});
+
 test("remote Up bypasses absent live bar; VOD still focuses progress", async () => {
   globalThis.document = { activeElement: null };
   for (const type of ["channel", "movie"]) {
@@ -251,6 +310,8 @@ test("remote Up bypasses absent live bar; VOD still focuses progress", async () 
 
 const { createPlayerScreenMethods28 } =
   await import("../js/ui/screens/player/playerScreenMethods-28-unbind-video-events.js");
+const { createPlayerVideoLifecycleHandlers } =
+  await import("../js/ui/screens/player/playerVideoLifecycleHandlers.js");
 test("control row shows available audio/subtitles and reports the actual play/pause action", () => {
   const s = {
     ...createPlayerScreenMethods28(),
@@ -273,6 +334,87 @@ test("control row shows available audio/subtitles and reports the actual play/pa
   );
   s.getPlaybackControlPaused = () => true;
   assert.equal(s.getControlDefinitions()[0].title, "Play");
+});
+
+test("a Tizen or webOS track reload does not flip the OSD to Play", () => {
+  const previousIsTizen = Platform.isTizen;
+  const previousIsWebOs = Platform.isWebOS;
+  const previousIsPlaying = PlayerController.isPlaying;
+  const previousIsPlaybackEnded = PlayerController.isPlaybackEnded;
+  try {
+    for (const platform of ["tizen", "webos"]) {
+      Platform.isTizen = () => platform === "tizen";
+      Platform.isWebOS = () => platform === "webos";
+      PlayerController.isPlaying = true;
+      PlayerController.isPlaybackEnded = () => false;
+
+      const s = {
+        ...createPlayerScreenMethods28(),
+        ...createPlayerScreenMethods20(),
+        paused: true,
+        pauseOverlayVisible: true,
+        startupAudioGateActive: false,
+        isExternalFrameMode: () => false,
+        isBufferingForPauseOverlay: () => false,
+        updateMediaSessionPlaybackState() {},
+        dismissPauseOverlay() {
+          this.pauseOverlayVisible = false;
+        },
+        renderControlButtons() {},
+        clearPlaybackStallGuard() {},
+        schedulePauseOverlay() {},
+        canShowPauseOverlay() {
+          return this.paused;
+        }
+      };
+
+      assert.equal(s.isTvPlaybackIntentActive(), true, `${platform} keeps its play intent`);
+      assert.equal(s.getPlaybackControlPaused(), false);
+      assert.equal(s.syncNativePausedStateForPauseOverlay(), false);
+      assert.equal(s.paused, false, `${platform} clears the stale paused state`);
+      assert.equal(s.pauseOverlayVisible, false, `${platform} dismisses the pause overlay`);
+
+      // PlayerController.play() pauses the HTML element while it tears the old
+      // source down. The lifecycle pause event must not override the intent.
+      s.paused = false;
+      s.hasPresentedPlaybackFrame = false;
+      s.playbackEngineValidated = false;
+      s.setControlsVisible = () => {};
+      s.updateUiTick = () => {};
+      createPlayerVideoLifecycleHandlers.call(s, PlayerController.video, () => false).onPause();
+      assert.equal(s.paused, false, `${platform} ignores the reload pause event`);
+
+      PlayerController.isPlaying = false;
+      s.paused = true;
+      assert.equal(s.isTvPlaybackIntentActive(), false);
+      assert.equal(
+        s.getPlaybackControlPaused(),
+        true,
+        `${platform} still shows Play for a real pause`
+      );
+    }
+  } finally {
+    Platform.isTizen = previousIsTizen;
+    Platform.isWebOS = previousIsWebOs;
+    PlayerController.isPlaying = previousIsPlaying;
+    PlayerController.isPlaybackEnded = previousIsPlaybackEnded;
+  }
+});
+
+test("a user pause during the startup gate survives the native pause event", () => {
+  const s = {
+    ...createPlayerScreenMethods28(),
+    paused: true,
+    startupAudioGateActive: true,
+    updateMediaSessionPlaybackState() {}
+  };
+
+  createPlayerVideoLifecycleHandlers.call(s, PlayerController.video, () => false).onPause();
+  assert.equal(s.paused, true, "the user pause is not cleared by the gate pause event");
+
+  s.paused = false;
+  createPlayerVideoLifecycleHandlers.call(s, PlayerController.video, () => false).onPause();
+  assert.equal(s.paused, false, "a gate-induced pause keeps the OSD in its play state");
 });
 
 const { createPlayerScreenMethods68 } =

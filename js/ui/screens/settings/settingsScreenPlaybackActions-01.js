@@ -26,8 +26,13 @@ export function registerPlaybackActionsPart01(model) {
     t,
     arePluginsSupported
   } = internals;
-  this.actionMap.set("playback:toggle:general", () => {
-    this.toggleExpandedSection("playback", "general");
+  for (const group of ["stream", "upNext", "skip"]) {
+    this.actionMap.set(`playback:toggle:${group}`, () => {
+      this.toggleExpandedSection("playback", group);
+    });
+  }
+  this.actionMap.set("playback:toggle:interface", () => {
+    this.toggleExpandedSection("playback", "interface");
   });
   this.actionMap.set("playback:toggle:audio", () => {
     this.toggleExpandedSection("playback", "audio");
@@ -93,21 +98,6 @@ export function registerPlaybackActionsPart01(model) {
       }
     });
   });
-  this.actionMap.set("playback:trailer", () => {
-    PlayerSettingsStore.set({ trailerAutoplay: !PlayerSettingsStore.get().trailerAutoplay });
-  });
-  this.actionMap.set("playback:trailerDelay", () =>
-    this.openOptionDialog({
-      title: t("audio_trailer_delay", {}, "Trailer delay"),
-      options: Array.from({ length: 16 }, (_, value) => ({
-        id: String(value),
-        label: `${value}s`
-      })),
-      selectedId: String(model.player.trailerDelaySeconds ?? 7),
-      returnFocusKey: "playback:trailerDelay",
-      onSelect: (option) => PlayerSettingsStore.set({ trailerDelaySeconds: Number(option.id) })
-    })
-  );
   this.actionMap.set("playback:skipIntro", () => {
     PlayerSettingsStore.set({ skipIntroEnabled: !PlayerSettingsStore.get().skipIntroEnabled });
   });

@@ -12,6 +12,244 @@
   var OVERLAY_ID = "nuvio-boot-error";
   var LAST_RUN_VERSION_KEY = "nuvio.lastRunVersion";
   var LAST_ERROR_KEY = "nuvio.lastBootError";
+
+  // The application shell is empty while authentication and profile locks load.
+  var splash = document.body && document.createElement("div");
+  if (splash) {
+    splash.id = "nuvio-startup-splash";
+    splash.setAttribute("aria-hidden", "true");
+    splash.innerHTML =
+      '<img src="assets/brand/app_logo_wordmark.png" data-theme-brand-wordmark alt="">';
+    document.body.appendChild(splash);
+  }
+
+  // Android TV LaunchAnimation: the launcher icon holds 350ms, then the Lottie
+  // wordmark reveal plays once; the splash cannot close and only Back works
+  // until it ends. Without the player the plain splash above stays.
+  var LAUNCH_HOLD_MS = 350;
+  var LAUNCH_LOAD_TIMEOUT_MS = 3000;
+  var LAUNCH_SLOW_RECHECK_MS = 7 * 24 * 60 * 60 * 1000;
+  var launchIntro = null;
+  var launchMode = "animate";
+  var pendingSplashHide = false;
+
+  // "off": Android Startup Splash disabled, only the launch frame shows until
+  // the first screen. "static": the icon without the player, for engines below
+  // the modern bundle and for TVs the frame-pace watcher confirmed slow
+  // (js/platform/tvAdaptiveTier.js), so the reveal never stutters there.
+  // Android TV skips the intro for a launch that opens content (contentId,
+  // ACTION_VIEW or data). Here that is a webOS contentTarget launch param or a
+  // Tizen app control with a uri or contentTarget (see launchDeepLink.js).
+  function launchOpensContent() {
+    var systems = [window.webOSSystem, window.PalmSystem];
+    for (var index = 0; index < systems.length; index += 1) {
+      var params = systems[index] && systems[index].launchParams;
+      try {
+        params = typeof params === "string" ? JSON.parse(params || "{}") : params;
+      } catch (error) {
+        params = null;
+      }
+      if (params && params.contentTarget) {
+        return true;
+      }
+    }
+    try {
+      var appControl = window.tizen.application
+        .getCurrentApplication()
+        .getRequestedAppControl().appControl;
+      var data = appControl.data || [];
+      for (var item = 0; item < data.length; item += 1) {
+        if (data[item] && data[item].key === "contentTarget") {
+          return true;
+        }
+      }
+      return /^nuvio:\/\//i.test(String(appControl.uri || ""));
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // Android TV plays the intro only when animations are on (MotionDurationScale
+  // above 0, i.e. not "Remove animations"); the web equivalent is this query.
+  function prefersReducedMotion() {
+    try {
+      return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function readLaunchMode() {
+    try {
+      var storage = window.localStorage;
+      if (storage.getItem("startupSplashEnabled") === "false") {
+        return "off";
+      }
+      // Without the intro Android TV shows its regular startup splash.
+      if (launchOpensContent() || prefersReducedMotion()) {
+        return "plain";
+      }
+      var forcedTier = storage.getItem("nuvio.debug.forceTvTier");
+      if (forcedTier === "full") {
+        return "animate";
+      }
+      if (forcedTier === "constrained" || isLegacyBundleRuntime()) {
+        return "static";
+      }
+      var measured = JSON.parse(storage.getItem("nuvio.tvMeasuredTier") || "null");
+      if (
+        measured &&
+        measured.tier === "constrained" &&
+        Number(measured.slowSessions) >= 2 &&
+        new Date().getTime() - Number(measured.at || 0) < LAUNCH_SLOW_RECHECK_MS
+      ) {
+        return "static";
+      }
+    } catch (error) {
+      // Storage may be unavailable before the first run; animate by default.
+    }
+    return "animate";
+  }
+
+  function hideSplash() {
+    splash.style.opacity = "0";
+    window.setTimeout(removeSplash, 400);
+  }
+
+  function finishLaunchIntro(intro, failed) {
+    if (launchIntro !== intro || !intro.playing) {
+      return;
+    }
+    intro.playing = false;
+    window.clearTimeout(intro.timer);
+    if (!splash) {
+      return;
+    }
+    splash.className = failed ? "" : "is-launch-intro is-launch-intro-done";
+    if (pendingSplashHide) {
+      pendingSplashHide = false;
+      hideSplash();
+    }
+  }
+
+  function startLaunchIntro() {
+    if (!splash || !splash.querySelector) {
+      return;
+    }
+    launchMode = readLaunchMode();
+    if (launchMode === "plain") {
+      return;
+    }
+    if (launchMode !== "animate") {
+      splash.className = "is-launch-intro is-launch-intro-" + launchMode;
+      splash.insertAdjacentHTML(
+        "beforeend",
+        '<img class="nuvio-launch-icon" src="assets/brand/ic_splash_logo.webp" alt="">'
+      );
+      return;
+    }
+    if (typeof window.XMLHttpRequest !== "function") {
+      return;
+    }
+    var intro = { playing: true, held: false, data: null, anim: null, timer: null };
+    var fail = function failLaunchIntro() {
+      finishLaunchIntro(intro, !intro.anim);
+    };
+    var tryPlay = function playLaunchIntro() {
+      if (!intro.playing || intro.anim || !intro.held || !intro.data || !window.lottie || !splash) {
+        return;
+      }
+      try {
+        intro.anim = window.lottie.loadAnimation({
+          container: splash.querySelector(".nuvio-launch-animation"),
+          renderer: "svg",
+          loop: false,
+          autoplay: false,
+          animationData: intro.data
+        });
+        // Draw the 60fps source frames only instead of interpolating on every
+        // display refresh: same motion, less work while the app bundle loads.
+        intro.anim.setSubframe(false);
+      } catch (error) {
+        fail();
+        return;
+      }
+      intro.data = null;
+      intro.anim.addEventListener("complete", fail);
+      splash.className = "is-launch-intro is-launch-intro-playing";
+      intro.anim.play();
+      window.clearTimeout(intro.timer);
+      intro.timer = window.setTimeout(fail, intro.anim.getDuration() * 1000 + 1000);
+    };
+
+    launchIntro = intro;
+    splash.className = "is-launch-intro";
+    splash.insertAdjacentHTML(
+      "beforeend",
+      '<img class="nuvio-launch-icon" src="assets/brand/ic_splash_logo.webp" alt="">' +
+        '<div class="nuvio-launch-animation"></div>'
+    );
+    intro.timer = window.setTimeout(fail, LAUNCH_LOAD_TIMEOUT_MS);
+    window.setTimeout(function holdLaunchIcon() {
+      intro.held = true;
+      tryPlay();
+    }, LAUNCH_HOLD_MS);
+
+    var script = document.createElement("script");
+    script.src = "assets/libs/lottie_light.min.js";
+    script.onload = tryPlay;
+    script.onerror = fail;
+    document.body.appendChild(script);
+    intro.script = script;
+
+    var request = new window.XMLHttpRequest();
+    request.open("GET", "assets/brand/splash.json", true);
+    request.onload = function handleLaunchAnimationData() {
+      try {
+        intro.data = JSON.parse(request.responseText);
+      } catch (error) {
+        fail();
+        return;
+      }
+      tryPlay();
+    };
+    request.onerror = fail;
+    request.send();
+
+    window.addEventListener(
+      "keydown",
+      function blockKeysDuringLaunchIntro(event) {
+        var key = event.keyCode;
+        if (intro.playing && key !== 8 && key !== 27 && key !== 461 && key !== 10009) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      },
+      true
+    );
+  }
+
+  function removeSplash() {
+    if (launchIntro) {
+      launchIntro.playing = false;
+      window.clearTimeout(launchIntro.timer);
+      if (launchIntro.anim) {
+        launchIntro.anim.destroy();
+      }
+      // The player is only needed once per launch: let it be collected.
+      if (launchIntro.script && launchIntro.script.parentNode) {
+        launchIntro.script.parentNode.removeChild(launchIntro.script);
+      }
+      window.lottie = undefined;
+      window.bodymovin = undefined;
+      launchIntro = null;
+    }
+    if (splash && splash.parentNode) {
+      splash.parentNode.removeChild(splash);
+    }
+    splash = null;
+  }
+
   var COMPATIBILITY_INFO_TIMEOUT_MS = 1500;
   var DEFAULT_COMPATIBILITY_MESSAGES = {
     unsupported_device_title: "TV not supported",
@@ -136,6 +374,28 @@
     var userAgent = String((window.navigator && window.navigator.userAgent) || "");
     var match = userAgent.match(/(?:Chrome|Chromium)\/(\d{2,3})/i);
     return match ? Number(match[1] || 0) : 0;
+  }
+
+  // Must match compatibilityPolicy.chromiumVersion. Older engines cannot
+  // parse the modern bundle, so they get the ES5 build instead.
+  var MODERN_BUNDLE_MIN_CHROMIUM = 47;
+
+  function isLegacyBundleRuntime() {
+    var chromeMajor = parseChromeMajor();
+    if (chromeMajor > 0) {
+      return chromeMajor < MODERN_BUNDLE_MIN_CHROMIUM;
+    }
+    // An unknown TV engine is safer on the ES5 bundle: it parses on every
+    // supported runtime, while the modern bundle does not.
+    return true;
+  }
+
+  function resolveAppBundle() {
+    return isLegacyBundleRuntime() ? "app.bundle.legacy.js" : "app.bundle.js";
+  }
+
+  function resolveCoreJsBundle() {
+    return isLegacyBundleRuntime() ? "core-js.legacy.bundle.js" : "core-js.bundle.js";
   }
 
   function mergeDeviceInfo(target, source) {
@@ -370,6 +630,7 @@
       return;
     }
 
+    removeSplash();
     removeOverlay();
 
     overlay = document.createElement("div");
@@ -764,6 +1025,23 @@
     document.body.appendChild(script);
   }
 
+  // Keep the bundle choice in the parser stream so the deferred scripts run
+  // in the same order as before the split (core-js, env, app).
+  function writeRuntimeScript(source, defer) {
+    if (active && document.readyState === "loading" && typeof document.write === "function") {
+      guard.stage("Loading " + source);
+      document.write(
+        '<script src="' +
+          source +
+          '"' +
+          (defer ? " defer" : "") +
+          ' onerror="window.NuvioBootGuard&&window.NuvioBootGuard.scriptFailed(this.src)"></script>'
+      );
+      return;
+    }
+    loadScript(source);
+  }
+
   function removeOverlay() {
     var overlay = document.getElementById(OVERLAY_ID);
     if (overlay && overlay.parentNode) {
@@ -777,6 +1055,7 @@
       return;
     }
 
+    removeSplash();
     removeOverlay();
 
     var overlay = document.createElement("div");
@@ -877,12 +1156,44 @@
       showError("A required startup file could not be loaded.", text(source), "BOOT-ASSET");
     },
 
-    ready: function ready() {
-      active = false;
-      removeOverlay();
+    isSplashVisible: function isSplashVisible() {
+      return !!splash && splash.style.opacity !== "0";
+    },
+
+    isStartupSplashEnabled: function isStartupSplashEnabled() {
+      return launchMode !== "off";
+    },
+
+    ready: function ready(waitForHome) {
+      if (active) {
+        active = false;
+        removeOverlay();
+      }
+      // Without the Startup Splash, Home shows its own loader (Android TV).
+      if ((!waitForHome || launchMode === "off") && guard.isSplashVisible()) {
+        if (launchIntro && launchIntro.playing) {
+          pendingSplashHide = true;
+        } else {
+          hideSplash();
+        }
+      }
     },
 
     runCompatibilityGate: runCompatibilityGate,
+
+    resolveAppBundle: resolveAppBundle,
+
+    resolveCoreJsBundle: resolveCoreJsBundle,
+
+    isLegacyBundleRuntime: isLegacyBundleRuntime,
+
+    writeCoreJsScript: function writeCoreJsScript(defer) {
+      writeRuntimeScript(resolveCoreJsBundle(), defer);
+    },
+
+    writeAppBundleScript: function writeAppBundleScript(defer) {
+      writeRuntimeScript(resolveAppBundle(), defer);
+    },
 
     loadScript: loadScript,
 
@@ -892,6 +1203,7 @@
   };
 
   window.NuvioBootGuard = guard;
+  startLaunchIntro();
 
   var previousOnError = window.onerror;
   window.onerror = function onBootError(message, source, line, column, error) {

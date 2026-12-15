@@ -166,7 +166,8 @@ export function createPlayerVideoLifecycleHandlers(video, isTizenAvPlayPlayback)
 
   const onPause = () => {
     if (this.startupAudioGateActive) {
-      this.paused = false;
+      // A gate-induced native pause must not flip the OSD, but a pause the user
+      // requested right before this async event has to stick.
       this.updateMediaSessionPlaybackState();
       return;
     }
@@ -180,6 +181,18 @@ export function createPlayerVideoLifecycleHandlers(video, isTizenAvPlayPlayback)
     if (this.isBufferingForPauseOverlay()) {
       this.dismissPauseOverlay();
       this.updateLoadingVisibility();
+      return;
+    }
+    // TV media pipelines can report a pause while a track reload keeps the
+    // controller playing (AVPlay is not tied to the <video> element; webOS can
+    // leave it paused). This is not a user pause.
+    if (typeof this.isTvPlaybackIntentActive === "function" && this.isTvPlaybackIntentActive()) {
+      if (this.paused) {
+        this.paused = false;
+        this.dismissPauseOverlay();
+        this.renderControlButtons();
+      }
+      this.updateMediaSessionPlaybackState();
       return;
     }
     if (this.hasPresentedPlaybackFrame && !this.playbackEngineValidated) {
@@ -290,6 +303,8 @@ export function createPlayerVideoLifecycleHandlers(video, isTizenAvPlayPlayback)
     if (this.isStartupErrorVisible()) {
       return;
     }
+    clearHdrAwaitingStreamStartIfReady();
+    this.syncHdrPresentation?.({ recheck: true });
     if (this.bufferingActive && isTizenAvPlayPlayback() && this.hasPresentedPlaybackFrame && this.getPlaybackCurrentSeconds() > 0) {
       this.bufferingActive = false;
       this.clearBufferingSpinnerTimer();
@@ -299,8 +314,6 @@ export function createPlayerVideoLifecycleHandlers(video, isTizenAvPlayPlayback)
     this.attemptPendingPlaybackRestore();
     this.completeSeekLoadingIfReady();
     this.startupTrackPreferenceReady = true;
-    clearHdrAwaitingStreamStartIfReady();
-    this.syncHdrPresentation?.({ recheck: true });
     this.refreshTrackDialogs();
     this.applySubtitlePresentationSettings();
     this.applyAspectMode({ showToast: false });

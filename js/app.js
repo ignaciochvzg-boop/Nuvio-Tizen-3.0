@@ -3,14 +3,22 @@ import { MediaServerSyncService } from "./core/profile/mediaServerSyncService.js
 import { installCustomPosterFallback } from "./core/poster/customPoster.js";
 import { installWebOsImgurImageFallback } from "./core/media/imageProxy.js";
 import { startTvArtworkLazyLoader } from "./ui/images/tvArtworkLazyLoader.js";
+import { getHomeArtworkJobStats } from "./ui/images/tvPosterRescaler.js";
 import { installFrameBudgetSampler } from "./core/diagnostics/frameBudget.js";
 import { AmbientMode } from "./ui/ambient/ambientMode.js";
+import { isAmbientTrailerPlaying } from "./ui/ambient/ambientPlaybackPolicy.js";
 /* global __NUVIO_APP_VERSION__ */
 
 import "./core/diagnostics/consoleDebugBuffer.js";
 import { markBootTiming } from "./core/diagnostics/bootTiming.js";
+import {
+  buildHomeActivitySnapshot,
+  readHomeActivitySnapshot,
+  recordFramePaceDemotion,
+  setFramePaceHomeActivityProvider
+} from "./core/diagnostics/framePaceDiagnostics.js";
 import { detailWatchedEnrichmentService } from "./data/repository/detailWatchedEnrichmentService.js";
-import { NON_BACKSTACK_ROUTES, Router } from "./ui/navigation/router.js";
+import { HomeScreen, NON_BACKSTACK_ROUTES, Router } from "./ui/navigation/router.js";
 import { FocusEngine } from "./ui/navigation/focusEngine.js";
 import { PlayerController } from "./core/player/playerController.js";
 import { AuthManager } from "./core/auth/authManager.js";
@@ -35,13 +43,19 @@ import { TizenCapabilities } from "./platform/tizen/tizenCapabilities.js";
 import { PluginServiceClient } from "./platform/pluginServiceClient.js";
 import {
   getTvRuntimePerformanceProfile,
-  resetTvRuntimePerformanceProfile
+  setSessionTvTier
 } from "./platform/tvRuntimePerformance.js";
 import {
   createFramePaceMonitor,
+  getRecoveryTrialDelayMs,
+  shouldAttemptTvRecoveryTrial,
   storeMeasuredTvTier,
-  TV_FRAME_PACE_POLICY
+  clearMeasuredTvTier,
+  readForcedTvTier,
+  TV_FRAME_PACE_POLICY,
+  TV_RECOVERY_TRIAL_POLICY
 } from "./platform/tvAdaptiveTier.js";
+import { getDeviceMemoryGb, isLowMemoryDevice } from "./platform/tvPerformancePolicy.js";
 import { LocalStore } from "./core/storage/localStore.js";
 import { runVersionStamp } from "./core/storage/versionStamp.js";
 import { LocalStoreBackup } from "./core/storage/localStoreBackup.js";
@@ -360,27 +374,29 @@ function applyPerformanceMode() {
   );
 }
 
-// A TV on the full profile is watched after every key press; one that cannot
-// hold its frame rate is moved to the constrained profile, now and on the next
-// launches of this build.
+// Every TV of a modern generation is watched after Home key presses, at the
+// cost of one 350 ms frame count per key. A TV that falls behind for two
+// windows of twelve keys loses the effect set; once the same windows, measured
+// without it, stay calm it gets it back. Each fall back in a session doubles
+// the calm stretch needed before the next try, so a TV that cannot hold the
+// effects does not flip between the two. A demoted session also retries the
+// full profile after Home input stops, because fast browsing never produces
+// the calm key windows the recovery monitor needs. Launches start from the
+// stored measurement (tvAdaptiveTier.js), which a steady session clears.
 function watchTvFramePace() {
   const profile = getTvRuntimePerformanceProfile();
-  if (!profile.isTvRuntime || profile.isPerformanceConstrained) {
+  if (!profile.isTvRuntime || profile.isLegacyTvRuntime || readForcedTvTier() === "constrained") {
     return;
   }
+  setFramePaceHomeActivityProvider(() =>
+    buildHomeActivitySnapshot(HomeScreen, getHomeArtworkJobStats())
+  );
   const FAST_BURST_KEY_GAP_MS = 380;
   const FAST_BURST_SUPPRESS_MS = 450;
   let lastHomeKeyAt = 0;
   let burstSuppressUntil = 0;
   const nowMs = () =>
     typeof globalThis.performance?.now === "function" ? globalThis.performance.now() : Date.now();
-  let onKeyDown = null;
-  const detachListener = () => {
-    if (onKeyDown) {
-      document.removeEventListener("keydown", onKeyDown, true);
-      onKeyDown = null;
-    }
-  };
   const shouldSampleHomeRoute = () => Router.getCurrent() === "home";
   const shouldSampleFramePace = () => shouldSampleHomeRoute() && nowMs() >= burstSuppressUntil;
   const isModernTizen = profile.platform === "tizen" && !profile.isLegacyTvRuntime;
@@ -389,34 +405,130 @@ function watchTvFramePace() {
     slowLostMs: isModernTizen ? 90 : TV_FRAME_PACE_POLICY.slowLostMs,
     consecutiveSlowWindows: 2
   };
-  const monitor = createFramePaceMonitor({
-    shouldSample: shouldSampleFramePace,
-    policy: pacePolicy,
-    onSlow: (lostMs) => {
-      detachListener();
-      storeMeasuredTvTier({ tier: "constrained", appVersion: APP_VERSION, lostMs });
-      resetTvRuntimePerformanceProfile();
-      applyPerformanceMode();
-      console.warn(`TV moved to the constrained profile (${Math.round(lostMs)} ms lost per key)`);
+  let monitor = null;
+  const lowMemoryTv = isLowMemoryDevice(getDeviceMemoryGb());
+  // Only a demotion observed in this session opens an idle trial. A TV stored
+  // as measured slow across launches keeps the two-session rule (and its
+  // startup warm-up) instead of trialling the effects on every launch.
+  let demotions = 0;
+  let storedSlowSession = false;
+  let recoveryTrialTimer = null;
+
+  const clearRecoveryTrial = () => {
+    if (recoveryTrialTimer !== null) {
+      clearTimeout(recoveryTrialTimer);
+      recoveryTrialTimer = null;
     }
-  });
-  // Readable from the remote inspector when a set's tier is in question.
-  globalThis.__NUVIO_FRAME_PACE__ = monitor;
-  onKeyDown = (event) => {
-    if (!shouldSampleHomeRoute()) {
-      return;
-    }
-    const now = nowMs();
-    const isFastRepeatOrBurst =
-      Boolean(event?.repeat) || (lastHomeKeyAt > 0 && now - lastHomeKeyAt < FAST_BURST_KEY_GAP_MS);
-    lastHomeKeyAt = now;
-    if (isFastRepeatOrBurst) {
-      burstSuppressUntil = now + FAST_BURST_SUPPRESS_MS;
-      return;
-    }
-    monitor.noteKey();
   };
-  document.addEventListener("keydown", onKeyDown, true);
+  const setTier = (tier) => {
+    setSessionTvTier(tier);
+    applyPerformanceMode();
+  };
+  const attemptRecoveryTrial = () => {
+    recoveryTrialTimer = null;
+    const screen = Router.getCurrentScreen?.() || null;
+    const retryAfterMs = Math.max(1000, Number(TV_RECOVERY_TRIAL_POLICY.retryWhenBusyMs) || 5000);
+    const canTrial =
+      !lowMemoryTv &&
+      shouldAttemptTvRecoveryTrial({
+        route: Router.getCurrent?.(),
+        hidden: Boolean(document.hidden || document.webkitHidden),
+        ambientShowing: Boolean(AmbientMode.showing),
+        trailerPlaying: isAmbientTrailerPlaying(screen),
+        loading: Boolean(screen?.isInitialHomeLoading),
+        nowMs: Date.now(),
+        lastInputAt: Number(screen?.lastHomeInputAt || 0)
+      });
+    if (!canTrial) {
+      recoveryTrialTimer = setTimeout(attemptRecoveryTrial, retryAfterMs);
+      return;
+    }
+    monitor?.stop?.();
+    setTier("full");
+    console.warn("TV retrying the full profile after idle");
+    watchFull(0);
+  };
+  const scheduleRecoveryTrial = () => {
+    clearRecoveryTrial();
+    if (lowMemoryTv || demotions <= 0) {
+      return;
+    }
+    recoveryTrialTimer = setTimeout(attemptRecoveryTrial, getRecoveryTrialDelayMs(demotions));
+  };
+  const watchFull = (warmupMs) => {
+    clearRecoveryTrial();
+    monitor = createFramePaceMonitor({
+      shouldSample: shouldSampleFramePace,
+      policy: { ...pacePolicy, warmupMs },
+      onSlow: (lostMs) => {
+        const context = recordFramePaceDemotion({
+          lostMs,
+          stats: monitor?.getStats?.(),
+          homeActivity: readHomeActivitySnapshot()
+        });
+        demotions += 1;
+        if (!storedSlowSession) {
+          storedSlowSession = true;
+          storeMeasuredTvTier({ tier: "constrained", appVersion: APP_VERSION, lostMs });
+        }
+        setTier("constrained");
+        console.warn(
+          `TV moved to the constrained profile (${Math.round(lostMs)} ms lost per key)\n${context}`
+        );
+        watchRecovery();
+      },
+      onSteady: () => clearMeasuredTvTier()
+    });
+    globalThis.__NUVIO_FRAME_PACE__ = monitor;
+  };
+  const watchRecovery = () => {
+    const recovery = createFramePaceMonitor({
+      shouldSample: shouldSampleFramePace,
+      policy: {
+        ...pacePolicy,
+        // After an in-session demotion, recovery must be able to sample the
+        // first calm presses. Startup keeps the warm-up through pacePolicy.
+        warmupMs: demotions > 0 ? 0 : pacePolicy.warmupMs,
+        slowLostMs: Infinity,
+        steadyLostMs: TV_FRAME_PACE_POLICY.recoverLostMs,
+        steadyWindows: Math.min(8, 2 * 2 ** Math.max(0, demotions - 1))
+      },
+      onSteady: () => {
+        recovery.stop();
+        clearRecoveryTrial();
+        setTier("full");
+        console.warn("TV moved back to the full profile");
+        watchFull(0);
+      }
+    });
+    monitor = recovery;
+    globalThis.__NUVIO_FRAME_PACE__ = monitor;
+    scheduleRecoveryTrial();
+  };
+  if (profile.isPerformanceConstrained) {
+    watchRecovery();
+  } else {
+    watchFull(TV_FRAME_PACE_POLICY.warmupMs);
+  }
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (!shouldSampleHomeRoute()) {
+        return;
+      }
+      const now = nowMs();
+      const isFastRepeatOrBurst =
+        Boolean(event?.repeat) ||
+        (lastHomeKeyAt > 0 && now - lastHomeKeyAt < FAST_BURST_KEY_GAP_MS);
+      lastHomeKeyAt = now;
+      if (isFastRepeatOrBurst) {
+        burstSuppressUntil = now + FAST_BURST_SUPPRESS_MS;
+        return;
+      }
+      monitor.noteKey();
+    },
+    true
+  );
 }
 
 function isAddonRemoteMode() {
@@ -971,6 +1083,16 @@ async function bootstrapApp() {
   appShellRendered = true;
   markBootStage("Initializing TV platform");
   Platform.init();
+  // On legacy/1 GB webOS the TV treats the app as idle during the first Home
+  // bootstrap and freezes the renderer. Start the existing 1 s Ambient Mode
+  // tick before the heavy work on those sets; the later call is idempotent.
+  const coldStartRuntimeProfile = getTvRuntimePerformanceProfile();
+  if (
+    Platform.isWebOS() &&
+    (coldStartRuntimeProfile.isLegacyTvRuntime || isLowMemoryDevice(getDeviceMemoryGb()))
+  ) {
+    AmbientMode.start();
+  }
   setupPluginServiceLifecycle();
   if (shouldDisableTizenPluginSupport()) {
     markBootStage("PluginService disabled on Tizen below 6.0");
@@ -1171,6 +1293,7 @@ async function bootstrapApp() {
 
 async function bootstrapAddonRemoteMode() {
   await renderAddonRemotePage();
+  globalThis.NuvioBootGuard?.ready();
   appShellRendered = true;
 }
 

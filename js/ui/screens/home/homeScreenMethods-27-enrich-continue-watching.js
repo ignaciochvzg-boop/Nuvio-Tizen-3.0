@@ -5,6 +5,17 @@ import {
   resolveContinueWatchingSeriesContentId
 } from "./continueWatchingSeriesIdentity.js";
 import * as internals from "./homeScreenContext.js";
+import {
+  buildLibraryPremiereCards,
+  hasLibraryPremiereCache,
+  isPremiereStillEligible,
+  libraryPremiereCandidates,
+  mergeLibraryPremiereCards,
+  readLibraryPremiereCache,
+  refreshLibraryPremiereEntries,
+  writeLibraryPremiereCache
+} from "./libraryPremieres.js";
+import { isLiveContinueWatchingItem } from "./liveContinueWatching.js";
 
 function continueWatchingHeroEpisodeKey(hero = {}) {
   const id = String(hero?.contentId || hero?.id || "").trim();
@@ -38,15 +49,153 @@ export function createHomeScreenMethods27() {
     isCloudContinueWatchingItem,
     needsContinueWatchingMetadataRefresh,
     applyCachedContinueWatchingEnrichment,
-    saveContinueWatchingEnrichments
+    saveContinueWatchingEnrichments,
+    libraryRepository,
+    metaRepository,
+    ProfileManager,
+    ContinueWatchingPreferences
   } = internals;
 
+  const libraryPremieresEnabled = (screen) =>
+    screen.layoutPrefs?.showPremieresInCw !== false && screen.layoutPrefs?.continueWatchingEnabled !== false;
+
   return {
+    hasCachedLibraryPremieres() {
+      if (!libraryPremieresEnabled(this) || typeof hasLibraryPremiereCache !== "function") {
+        return false;
+      }
+      return hasLibraryPremiereCache({
+        now: Date.now(),
+        showUnaired: this.layoutPrefs?.showUnairedNextUp !== false
+      });
+    },
+    applyCachedLibraryPremieres(items = [], { allProgress = [], watchedItems = [] } = {}) {
+      if (!libraryPremieresEnabled(this) || typeof readLibraryPremiereCache !== "function") {
+        return items;
+      }
+      const now = Date.now();
+      const showUnaired = this.layoutPrefs?.showUnairedNextUp !== false;
+      const entries = readLibraryPremiereCache().filter((entry) =>
+        isPremiereStillEligible(entry, { progress: allProgress, watched: watchedItems })
+      );
+      const premieres = buildLibraryPremiereCards(entries, {
+        now,
+        showUnaired,
+        dismissedKeys: new Set(ContinueWatchingPreferences.getDismissedNextUpKeys())
+      });
+      return mergeLibraryPremiereCards(items, premieres);
+    },
+    refreshLibraryPremieresInBackground({ allProgress = [], watchedItems = [], shouldContinue = null } = {}) {
+      if (
+        !libraryPremieresEnabled(this) ||
+        typeof libraryPremiereCandidates !== "function" ||
+        this._libraryPremiereRefreshPromise ||
+        this._libraryPremiereRefreshTimer
+      ) {
+        return;
+      }
+      const scheduledAt = Date.now();
+      if (scheduledAt - Number(this._libraryPremiereRefreshAt || 0) < 15 * 60 * 1000) {
+        return;
+      }
+      this._libraryPremiereRefreshAt = scheduledAt;
+      const loadToken = this.homeLoadToken;
+      const profileId = ProfileManager.getActiveProfileId();
+      // Android waits for the first Continue Watching result and then five
+      // seconds before refreshing premieres, so the startup catalog and
+      // metadata passes get the network and the main thread first.
+      this._libraryPremiereRefreshTimer = setTimeout(() => {
+        this._libraryPremiereRefreshTimer = null;
+        if (
+          this.homeLoadToken !== loadToken ||
+          (shouldContinue && !shouldContinue()) ||
+          (typeof Router?.getCurrent === "function" && Router.getCurrent() !== "home")
+        ) {
+          this._libraryPremiereRefreshAt = 0;
+          return;
+        }
+        const now = Date.now();
+        const promise = (async () => {
+          const libraryItems = await libraryRepository.getItems({ hydrate: false }).catch(() => []);
+          if (!libraryItems.length || (shouldContinue && !shouldContinue())) {
+            return;
+          }
+          const candidates = libraryPremiereCandidates({
+            libraryItems,
+            progress: allProgress,
+            watched: watchedItems,
+            now
+          });
+          const nextEntries = await refreshLibraryPremiereEntries({
+            candidates,
+            entries: readLibraryPremiereCache(),
+            now,
+            mapWithConcurrency,
+            shouldContinue,
+            // Android builds these cards from the cached calendar schedule.
+            // The add-on meta already carries the first episode date and art;
+            // a TMDB enrichment pass here only multiplied the startup requests.
+            fetchMeta: async (entry) => {
+              const result = await withTimeout(metaRepository.getMetaFromAllAddons(entry.type || "series", entry.id), 3500, null);
+              return result?.status === "success" ? result.data : null;
+            }
+          });
+          if (ProfileManager.getActiveProfileId() !== profileId) {
+            return;
+          }
+          writeLibraryPremiereCache(nextEntries);
+          if (
+            this.homeLoadToken !== loadToken ||
+            (shouldContinue && !shouldContinue()) ||
+            (typeof Router?.getCurrent === "function" && Router.getCurrent() !== "home")
+          ) {
+            return;
+          }
+          const base = (this.continueWatchingDisplay || []).filter((item) => !item?.isPremiere);
+          const eligible = nextEntries.filter((entry) => isPremiereStillEligible(entry, { progress: allProgress, watched: watchedItems }));
+          const premieres = buildLibraryPremiereCards(eligible, {
+            now: Date.now(),
+            showUnaired: this.layoutPrefs?.showUnairedNextUp !== false,
+            dismissedKeys: new Set(ContinueWatchingPreferences.getDismissedNextUpKeys()),
+            shownItems: base
+          });
+          const merged = mergeLibraryPremiereCards(base, premieres);
+          const nextDisplay = sortContinueWatchingItemsForDisplay(merged, this.layoutPrefs?.continueWatchingSortMode).slice(
+            0,
+            CW_MAX_VISIBLE_ITEMS
+          );
+          const signature = JSON.stringify(nextDisplay);
+          if (signature === JSON.stringify(this.continueWatchingDisplay || [])) {
+            return;
+          }
+          this.continueWatchingDisplay = nextDisplay;
+          this.persistContinueWatchingSnapshot?.();
+          this.syncContinueWatchingHeroFromFocusedCard?.();
+          this.scheduleContinueWatchingReleaseRefresh?.();
+          this.requestBackgroundRender?.();
+        })().finally(() => {
+          if (this._libraryPremiereRefreshPromise === promise) {
+            this._libraryPremiereRefreshPromise = null;
+          }
+        });
+        this._libraryPremiereRefreshPromise = promise;
+      }, 5000);
+    },
     async enrichContinueWatching(items = [], options = {}) {
       const shouldContinue = typeof options?.shouldContinue === "function" ? options.shouldContinue : null;
       const pendingEnrichmentSaves = [];
+      const allItems = Array.isArray(items) ? items : [];
+      // Only the cards the row mounts on first paint need the cold-start
+      // lookup burst; the rest stay visible from local progress and cache.
+      const progressiveRendering = String(this.layoutPrefs?.continueWatchingSortMode || "") !== "split_upcoming";
+      const enrichLimit =
+        this.isPerformanceConstrained?.() === true && progressiveRendering
+          ? Math.max(1, Number(this.getContinueWatchingRenderBatchSize?.() || 18))
+          : allItems.length;
+      const itemsToEnrich = allItems.slice(0, enrichLimit);
+      const cachedOverflowItems = allItems.slice(enrichLimit).map((item) => applyCachedContinueWatchingEnrichment(item));
       const [enrichedInProgressItems, nextUpItems] = await Promise.all([
-        mapWithConcurrency(items || [], CW_MAX_ENRICHMENT_CONCURRENCY, async (item) => {
+        mapWithConcurrency(itemsToEnrich, CW_MAX_ENRICHMENT_CONCURRENCY, async (item) => {
           // A superseded Home load must not keep enriching or writing cache entries.
           if (shouldContinue && !shouldContinue()) {
             return item;
@@ -171,7 +320,7 @@ export function createHomeScreenMethods27() {
           }
           return this.buildNextUpItems({
             allProgress: options?.allProgress || [],
-            inProgressItems: items || [],
+            inProgressItems: allItems,
             nextUpProgressCandidates: options?.nextUpProgressCandidates || [],
             watchedItems: options?.watchedItems || []
           });
@@ -182,7 +331,7 @@ export function createHomeScreenMethods27() {
         saveContinueWatchingEnrichments(pendingEnrichmentSaves);
       }
 
-      const inProgressItems = dedupeContinueWatchingInProgress(enrichedInProgressItems);
+      const inProgressItems = dedupeContinueWatchingInProgress([...enrichedInProgressItems, ...cachedOverflowItems]);
       const inProgressSeriesIds = new Set(
         inProgressItems
           .filter((item) => isSeriesTypeForContinueWatching(item?.contentType || item?.type))
@@ -194,8 +343,25 @@ export function createHomeScreenMethods27() {
         ...inProgressItems,
         ...nextUpItems.filter((item) => !inProgressSeriesIds.has(String(item?.contentId || "").trim()))
       ];
+      const withPremieres =
+        typeof this.applyCachedLibraryPremieres === "function"
+          ? this.applyCachedLibraryPremieres(combinedItems, {
+              allProgress: options?.allProgress || [],
+              watchedItems: options?.watchedItems || []
+            })
+          : combinedItems;
+      if (typeof this.refreshLibraryPremieresInBackground === "function") {
+        this.refreshLibraryPremieresInBackground({
+          allProgress: options?.allProgress || [],
+          watchedItems: options?.watchedItems || [],
+          shouldContinue
+        });
+      }
 
-      return sortContinueWatchingItemsForDisplay(combinedItems, this.layoutPrefs?.continueWatchingSortMode).slice(0, CW_MAX_VISIBLE_ITEMS);
+      return sortContinueWatchingItemsForDisplay(
+        withPremieres.filter((item) => !isLiveContinueWatchingItem(item)),
+        this.layoutPrefs?.continueWatchingSortMode
+      ).slice(0, CW_MAX_VISIBLE_ITEMS);
     },
     ensureContinueWatchingHeroEpisodeRating(hero = this.heroItem) {
       if (!hero || hero.heroSource !== "continueWatching") {

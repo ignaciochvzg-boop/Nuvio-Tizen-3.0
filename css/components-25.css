@@ -338,6 +338,23 @@
   white-space: nowrap;
 }
 
+.debug-console-frame-pace {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 14px 22px;
+  border-radius: 20px;
+  border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+  background: var(--card-bg, #181d25);
+  color: rgba(255, 255, 255, 0.86);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 20px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow: hidden;
+}
+
 .debug-console-log-frame {
   position: relative;
   flex: 1 1 auto;
@@ -368,12 +385,15 @@
 
 /* Older Tizen/webOS flex engines can expand the nested flex item to its
    content height, leaving nothing for scrollTop to move. Give the log viewport
-   a physical height while preserving the normal flexible layout elsewhere. */
+   a physical height while preserving the normal flexible layout elsewhere.
+   The header grows with the boot-timing line and the Tizen diagnostics button;
+   cap the viewport so its bottom stays above the TV edge (#2103). */
 
 html.legacy-tizen .debug-console-log-frame,
 html.legacy-webos .debug-console-log-frame {
   flex: 0 0 auto;
-  min-height: 240px;
+  min-height: 200px;
+  max-height: calc(100vh - 470px);
 }
 
 html.legacy-tizen .debug-console-log-frame {

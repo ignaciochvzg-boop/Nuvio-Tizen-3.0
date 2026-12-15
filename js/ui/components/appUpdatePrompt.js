@@ -1,4 +1,5 @@
 import { I18n } from "../../i18n/index.js";
+import { resolveHomebrewInstaller } from "../../core/update/homebrewUpdateInstaller.js";
 import { NuvioDialog } from "./nuvioDialog.js";
 import { QrCodeGenerator } from "../../core/qr/qrCodeGenerator.js";
 import { FORK_README_UPDATE_URL } from "../../config/forkInfo.js";
@@ -6,6 +7,8 @@ import { FORK_README_UPDATE_URL } from "../../config/forkInfo.js";
 function t(key, fallback, params = {}) {
   return I18n.t(key, params, { fallback });
 }
+
+let installInProgress = false;
 
 function normalizeReleaseNoteLine(rawLine) {
   return String(rawLine || "")
@@ -63,7 +66,12 @@ export function buildReleaseNotesContent(notes, documentRef = globalThis.documen
 
 export function showAppUpdatePrompt(
   update,
-  { documentRef = globalThis.document, onClose, onDismissVersion } = {}
+  {
+    documentRef = globalThis.document,
+    onClose,
+    onDismissVersion,
+    resolveInstaller = resolveHomebrewInstaller
+  } = {}
 ) {
   if (!update || !documentRef?.body) {
     return null;
@@ -86,6 +94,10 @@ export function showAppUpdatePrompt(
   const notes = buildReleaseNotesContent(update.notes, documentRef);
   content.appendChild(notes);
 
+  const error = documentRef.createElement("div");
+  error.className = "nuvio-dialog-error";
+
+  let installer = null;
   let dialog = null;
   let closed = false;
   const notifyClosed = () => {
@@ -102,6 +114,38 @@ export function showAppUpdatePrompt(
     dialog = null;
     notifyClosed();
     activeDialog?.destroy();
+  };
+
+  const install = async () => {
+    if (installInProgress || !installer) {
+      return;
+    }
+    installInProgress = true;
+    error.parentNode?.removeChild(error);
+    const setLabel = (text) => dialog?.setButtonLabel("install", text);
+    const downloading = t("update_downloading_ellipsis", "Downloading…");
+    setLabel(downloading);
+    try {
+      // webOS closes the app while replacing it, so this usually never resolves.
+      await installer.install(({ installing, percent }) => {
+        if (installing) {
+          setLabel(t("update_installing_ellipsis", "Installing…"));
+        } else {
+          setLabel(percent === null ? downloading : `${downloading} ${percent}%`);
+        }
+      });
+      close();
+    } catch (failure) {
+      console.warn("Homebrew Channel update failed", failure);
+      error.textContent = t(
+        "update_homebrew_failed",
+        "The update could not be installed. Try again, or use Nuvio TV Installer."
+      );
+      content.appendChild(error);
+      setLabel(t("action_retry", "Retry"));
+    } finally {
+      installInProgress = false;
+    }
   };
 
   dialog = new NuvioDialog({
@@ -152,6 +196,32 @@ export function showAppUpdatePrompt(
     }
   });
   dialog.mount(documentRef.body);
+
+  // Probe Homebrew Channel after the prompt is already visible, then upgrade it.
+  if (!installInProgress) {
+    resolveInstaller(update)
+      .then((resolved) => {
+        if (!resolved || closed) {
+          return;
+        }
+        installer = resolved;
+        dialog?.setSubtitle(
+          t(
+            "update_homebrew_available",
+            "Install this update through Homebrew Channel. The app closes when it is done."
+          )
+        );
+        dialog?.setButtons(
+          [
+            { key: "install", label: t("update_install", "Install"), onAction: install },
+            { key: "close", label: t("update_close", "Close"), onAction: close }
+          ],
+          { actionsClassName: "app-update-actions app-update-actions-install" }
+        );
+      })
+      .catch(() => {});
+  }
+
   return dialog;
 }
 
@@ -240,5 +310,6 @@ export function showAppUpdateHowToDialog(update, { documentRef = globalThis.docu
     }
   });
   dialog.mount(documentRef.body);
+
   return dialog;
 }

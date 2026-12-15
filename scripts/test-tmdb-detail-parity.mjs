@@ -89,7 +89,8 @@ async function setup() {
           }));
           b.onLoad(
             {
-              filter: /(?:config|tmdbSettingsStore|pluginServiceClient)\.js$|platform[\\/]index\.js$/
+              filter:
+                /(?:config|tmdbSettingsStore|pluginServiceClient)\.js$|platform[\\/]index\.js$/
             },
             ({ path }) => {
               const contents = path.endsWith("config.js")
@@ -449,7 +450,10 @@ test("season posters load with episodes off without applying episode fields", as
     .enrichMeta.call({ params: { itemId: "7", itemType: "series" } }, meta);
 
   assert.equal(result.videos[0].title, "Addon title");
-  assert.equal(api.TmdbMetadataService.seasonPoster("7", 1), "https://image.tmdb.org/t/p/w500/season1.jpg");
+  assert.equal(
+    api.TmdbMetadataService.seasonPoster("7", 1),
+    "https://image.tmdb.org/t/p/w500/season1.jpg"
+  );
 });
 
 test("season posters are fetched and cached while Episodes is off, like Android TV", async () => {

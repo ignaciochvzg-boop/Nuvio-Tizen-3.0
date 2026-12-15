@@ -12,6 +12,7 @@ export function createDiscoverScreenMethods01() {
     LayoutPreferences,
     buildWatchedTitleIdSet,
     isTitleItemWatched,
+    renderTitleStatusBadge,
     renderTitleWatchedBadge,
     getSidebarProfileState,
     renderLoadingIndicator,
@@ -247,16 +248,19 @@ export function createDiscoverScreenMethods01() {
       this.catalogs = [];
       addons.forEach((addon) => {
         addon.catalogs.forEach((catalog) => {
-          // Only skip catalogs that REQUIRE a search query (truly search-only).
-          // Catalogs that merely support optional search are still browsable and
-          // belong in Discover (e.g. some addons declare an optional search extra).
-          const isSearchOnly = (catalog.extra || []).some(
-            (extra) =>
-              String(extra?.name || "")
-                .trim()
-                .toLowerCase() === "search" && Boolean(extra?.isRequired)
-          );
-          if (isSearchOnly) return;
+          // Skip catalogs that require an extra parameter Discover cannot supply
+          // (such as search, calendarVideosIds, or similar). Discover only supplies
+          // genre and skip extras, while catalogs with optional extras remain browsable.
+          const hasUnsupportedRequiredExtra = (catalog.extra || []).some((extra) => {
+            if (!extra?.isRequired) {
+              return false;
+            }
+            const extraName = String(extra?.name || "")
+              .trim()
+              .toLowerCase();
+            return extraName !== "genre" && extraName !== "skip";
+          });
+          if (hasUnsupportedRequiredExtra) return;
           const type = String(catalog.apiType || "").trim();
           if (!type) return;
           this.catalogs.push({
@@ -315,6 +319,8 @@ export function createDiscoverScreenMethods01() {
         : "Choose a catalog to start browsing";
     },
     renderDiscoverCards(selectedCatalog = null) {
+      // Android's Landscape Poster Mode applies to Discover too, not only Home.
+      const forceLandscape = Boolean(this.layoutPrefs?.modernLandscapePostersEnabled);
       // Tizen fast path: paged catalogs accumulate hundreds of items across
       // loads. Render bounded windows and expand as focus or scrolling nears
       // the current end. Finite sets render fully.
@@ -329,10 +335,28 @@ export function createDiscoverScreenMethods01() {
           : allItems;
       return renderItems.length
         ? renderItems
-            .map((item) => customPosterForItem(item, "search"))
-            .map(
-              (item, index) => `
-                  <article class="discover-card seeall-card focusable"
+            .map((item) => {
+              const isLandscape =
+                forceLandscape ||
+                String(item.posterShape || "")
+                  .trim()
+                  .toLowerCase() === "landscape";
+              return {
+                isLandscape,
+                item: customPosterForItem(item, "search", isLandscape ? "landscape" : "poster")
+              };
+            })
+            .map(({ item, isLandscape }, index) => {
+              // Android uses the backdrop family when Landscape Poster Mode
+              // forces a portrait item wide, and the addon's own poster when
+              // only that item declares itself landscape.
+              const cardImage = isLandscape
+                ? forceLandscape
+                  ? item.landscapePoster || item.background || item.backdrop || item.poster
+                  : item.poster || item.landscapePoster || item.background || item.backdrop
+                : item.poster;
+              return `
+                  <article class="discover-card seeall-card focusable${isLandscape ? " is-landscape" : ""}"
                             data-action="openDetail"
                             data-item-id="${escapeHtml(item.id || "")}"
                             data-item-type="${escapeHtml(item.type || selectedCatalog?.type || "movie")}"
@@ -347,11 +371,17 @@ export function createDiscoverScreenMethods01() {
                             data-item-index="${index}">
                      <div class="seeall-card-poster-wrap">
                        ${
-                         item.poster
-                           ? `<img class="seeall-card-poster-image" ${posterFallbackAttributes(item)} data-src="${escapeHtml(item.poster)}" alt="" loading="lazy" decoding="async" />`
+                         cardImage
+                           ? `<img class="seeall-card-poster-image" ${posterFallbackAttributes(item, isLandscape && forceLandscape)} data-src="${escapeHtml(cardImage)}" alt="" loading="lazy" decoding="async" />`
                            : `<div class="seeall-card-poster placeholder"></div>`
                        }
-                       ${isTitleItemWatched(item, this.watchedTitleIds) ? renderTitleWatchedBadge() : ""}
+                       ${
+                         typeof renderTitleStatusBadge === "function"
+                           ? renderTitleStatusBadge(item, this.watchedTitleIds)
+                           : isTitleItemWatched(item, this.watchedTitleIds)
+                             ? renderTitleWatchedBadge()
+                             : ""
+                       }
                      </div>
                      ${
                        this.layoutPrefs?.posterLabelsEnabled !== false
@@ -362,8 +392,8 @@ export function createDiscoverScreenMethods01() {
                          : ""
                      }
                    </article>
-                 `
-            )
+                 `;
+            })
             .join("")
         : `<div class="seeall-empty">${escapeHtml(t("catalog_see_all_empty_title", {}, "No items available"))}</div>`;
     },

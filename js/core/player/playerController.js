@@ -130,7 +130,9 @@ export {
   resolveWebOsSubtitleFontSizeLevel
 };
 const MIN_PROGRESS_SYNC_DURATION_MS = 1000;
-const WATCH_PROGRESS_SAVE_INTERVAL_MS = 90_000;
+// Android saves every 90 s, but its exit push survives the app stopping. A TV
+// switched off cuts the network first, so checkpoint and push every 60 s.
+const WATCH_PROGRESS_SAVE_INTERVAL_MS = 60_000;
 const WATCH_PROGRESS_SAVE_THRESHOLD_MS = 5_000;
 const WEBOS_AUDIO_TRACK_SELECTION_TIMEOUT_MS = 4000;
 const AVPLAY_BUFFER_FOR_PLAY_SECONDS = 5;
@@ -330,6 +332,7 @@ export const PlayerController = {
   appliedAvPlayExternalSubtitleDelayKey: "",
   avplayTickTimer: null,
   avplayReady: false,
+  avplayPlaybackStarted: false,
   avplayEnded: false,
   avplayCurrentTimeMs: 0,
   avplayDurationMs: 0,
@@ -354,6 +357,7 @@ export const PlayerController = {
   currentPlaybackHeaders: {},
   currentPlaybackMediaSourceType: null,
   currentClearKeys: null,
+  clearKeyAudioDisabled: false,
   preparedClearKeySet: null,
   clearKeySession: null,
   clearKeyPlaybackUrl: "",

@@ -21,7 +21,8 @@ function buildHarness({ stiffness = 180, dampingRatio = 0.95, isTvRuntime = true
     internals: {
       MODERN_HOME_CONSTANTS: {
         springScrollStiffness: stiffness,
-        springScrollDampingRatio: dampingRatio
+        springScrollDampingRatio: dampingRatio,
+        constrainedVerticalScrollDurationMs: 90
       },
       findHomeFocusIdentityMatch: () => null,
       MODERN_CAMERA_PAN_EASING: (t) => t
@@ -622,4 +623,25 @@ test("createHomeRowWindow keeps IntersectionObserver mutations deferred across 3
 
   rowWindow.destroy();
   assert.equal(docListeners.has("keydown"), false, "destroy removes keydown listener");
+});
+
+test("constrained TV snaps both axes immediately (fork immediate policy)", () => {
+  const { screen } = buildHarness({ isTvRuntime: true });
+  screen.shouldUseImmediateFocusScroll = () => true;
+
+  // Sync 1.5.9: el fork conserva el snap inmediato en ambos ejes sobre TVs
+  // constrained (ver test-home-focus-scroll-policy); upstream introdujo un
+  // tween vertical de 90 ms en homeScreenMethods-02 y este test lo fijaba.
+  const { container, yWrites } = createTrackedContainer();
+  screen.animateSpringScroll(container, "y", 200);
+  assert.deepEqual(yWrites, [200], "vertical move snaps in a single write");
+  assert.equal(container.scrollTop, 200);
+
+  const { container: classic, yWrites: classicWrites } = createTrackedContainer();
+  screen.animateScroll(classic, "y", 200, 0);
+  assert.deepEqual(classicWrites, [200], "classic/grid vertical scroll also snaps");
+
+  const { container: track, xWrites } = createTrackedContainer();
+  screen.animateSpringScroll(track, "x", 200);
+  assert.deepEqual(xWrites, [200], "horizontal scroll keeps the immediate policy");
 });
