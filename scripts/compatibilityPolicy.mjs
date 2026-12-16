@@ -8,11 +8,10 @@ export const compatibilityPolicy = Object.freeze({
   // at chrome56, so scripts/build.mjs lowers the rest with Babel and
   // scripts/babelLegacyPass.mjs verifies nothing newer survives.
   chromiumVersion: 47,
-  // ES5 bundle target for engines below the modern threshold: webOS 3.x
-  // (Chromium 38) and old Tizen. Babel must compile all the way down to this
-  // level so the legacy bundle parses in ES5 engines; Chromium 47 itself gets
-  // the modern bundle.
-  legacyChromiumVersion: 38,
+  // Lowest supported Chromium floor (Tizen 3.0). The legacy bundle is still
+  // emitted as ES5 for engines below the modern threshold, but the compatibility
+  // policy target stays aligned with the fork's Chromium 47 floor.
+  legacyChromiumVersion: 47,
   webOsChromiumVersion: 68,
   webOsServiceNodeVersion: 8
 });

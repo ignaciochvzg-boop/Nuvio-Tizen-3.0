@@ -47,6 +47,40 @@ test("dist index asks the boot guard for the matching bundles", async () => {
   assert.doesNotMatch(index, /src="core-js\.bundle\.js/);
 });
 
+test("the legacy URLSearchParams polyfill stays replaceable for the core-js bundle", async () => {
+  // Chromium 47 has no native URLSearchParams, so the synchronous polyfill runs
+  // first and the deferred core-js bundle later installs its own implementation.
+  // If the polyfill locks the global as non-writable/non-configurable,
+  // core-js/internals/define-global-property.js:11 throws on boot.
+  const vm = await import("node:vm");
+  const [polyfill, coreJs] = await Promise.all([
+    readFile(path.join(rootDir, "dist", "assets", "libs", "url-search-params-polyfill.js"), "utf8"),
+    readFile(path.join(rootDir, "dist", "core-js.legacy.bundle.js"), "utf8")
+  ]);
+  const context = vm.createContext({
+    DOMException: globalThis.DOMException || class DOMException extends Error {}
+  });
+  vm.runInContext("delete globalThis.URL; delete globalThis.URLSearchParams;", context);
+  vm.runInContext(polyfill, context, { filename: "url-search-params-polyfill.js" });
+  const descriptor = vm.runInContext(
+    `(function () {
+      var d = Object.getOwnPropertyDescriptor(globalThis, "URLSearchParams");
+      return [d.writable, d.configurable];
+    })()`,
+    context
+  );
+  // vm-wrapped arrays have a different prototype, so compare the booleans.
+  assert.deepEqual(Array.from(descriptor), [true, true]);
+  assert.doesNotThrow(() =>
+    vm.runInContext(coreJs, context, { filename: "core-js.legacy.bundle.js" })
+  );
+  assert.equal(
+    vm.runInContext(`new URLSearchParams("a=1&a=2&b=3").toString()`, context),
+    "a=1&a=2&b=3"
+  );
+  assert.equal(vm.runInContext(`typeof URLSearchParams.prototype.delete`, context), "function");
+});
+
 test("legacy CSS emits static custom-property fallbacks and a grid fallback", async () => {
   const css = await readFile(path.join(rootDir, "dist", "css", "bundle.css"), "utf8");
   const root = postcss.parse(css, { from: "dist/css/bundle.css" });

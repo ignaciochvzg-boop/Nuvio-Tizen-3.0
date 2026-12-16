@@ -1156,6 +1156,34 @@ async function copyLegacyPolyfills() {
       cp(path.join(nodeModules, source), path.join(libsDir, target))
     )
   );
+
+  // url-search-params-polyfill locks the global as non-writable/non-configurable
+  // (`Object.defineProperty(self, 'URLSearchParams', { value })`). On Chromium 47
+  // the legacy core-js bundle then exports its own URLSearchParams through
+  // core-js/internals/define-global-property.js:11, whose strict-mode fallback
+  // assignment throws `Cannot assign to read only property 'URLSearchParams'`
+  // and leaves the app stuck on the boot overlay. Keep the polyfill's
+  // descriptor replaceable so core-js can install its implementation.
+  const urlSearchParamsAsset = path.join(libsDir, "url-search-params-polyfill.js");
+  const urlSearchParamsSource = await readFile(urlSearchParamsAsset, "utf8");
+  const urlSearchParamsLocked = `Object.defineProperty(self, 'URLSearchParams', {
+        value: propValue
+    });`;
+  const urlSearchParamsUnlocked = `Object.defineProperty(self, 'URLSearchParams', {
+        value: propValue,
+        configurable: true,
+        writable: true
+    });`;
+  if (!urlSearchParamsSource.includes(urlSearchParamsLocked)) {
+    throw new Error(
+      "url-search-params-polyfill source changed: expected the locked URLSearchParams defineProperty block."
+    );
+  }
+  await writeFile(
+    urlSearchParamsAsset,
+    urlSearchParamsSource.replace(urlSearchParamsLocked, urlSearchParamsUnlocked),
+    "utf8"
+  );
 }
 
 async function buildSubtitleAutoSyncWorker() {
@@ -1362,6 +1390,12 @@ function legacyBabelPlugin() {
         "@babel/preset-env",
         {
           targets: { chrome: String(compatibilityPolicy.legacyChromiumVersion) },
+          // The legacy bundle is emitted with esbuild target: ["es5"] and
+          // test-legacy-bundles parses it as ES5. Chromium 47 supports syntax
+          // (rest/spread, shorthand methods, ...) that esbuild cannot lower to
+          // ES5, so Babel must force all transforms even though the policy
+          // target is 47.
+          forceAllTransforms: true,
           modules: false,
           useBuiltIns: false
         }

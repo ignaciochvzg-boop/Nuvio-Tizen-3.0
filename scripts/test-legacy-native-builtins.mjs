@@ -131,7 +131,14 @@ test("the legacy core-js bundle still polyfills the neighbours of the kept built
   // does not have. Run the built bundle where these methods are missing.
   const { runInNewContext } = await import("node:vm");
   const source = await readFile(path.join(rootDir, "dist", "core-js.legacy.bundle.js"), "utf8");
-  const context = { globalThis: null };
+  // Chromium 47 has a native DOMException, so the legacy core-js bundle only
+  // carries the stack/to-string-tag patches (the constructor module is not
+  // required for Chrome 47). Node's vm sandbox has no DOMException, so provide
+  // a browser-like global to run that bundle faithfully.
+  const context = {
+    globalThis: null,
+    DOMException: globalThis.DOMException || class DOMException extends Error {}
+  };
   context.globalThis = context;
   runInNewContext(
     `delete String.prototype.replaceAll;
