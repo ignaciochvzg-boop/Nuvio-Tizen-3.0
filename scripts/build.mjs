@@ -1425,6 +1425,10 @@ function legacyBabelPlugin() {
 
 async function buildLegacyBundle() {
   const { version } = await readAppMetadata();
+  // La TV Tizen 3.0 ejecuta este bundle (boot-guard la clasifica como legacy),
+  // así que también necesita la revisión del fork inline: sin este define el
+  // aviso de Ajustes y nuvio.lastRunVersion pierden el sufijo -t<revisión>.
+  const forkRevision = await readForkRevision();
   const guardSource = await readFile(path.join(rootDir, "boot-guard.js"), "utf8");
   if (
     !guardSource.includes(
@@ -1454,7 +1458,8 @@ async function buildLegacyBundle() {
     plugins: [legacyBabelPlugin()],
     define: {
       "process.env.NODE_ENV": '"production"',
-      __NUVIO_APP_VERSION__: JSON.stringify(version)
+      __NUVIO_APP_VERSION__: JSON.stringify(version),
+      __NUVIO_FORK_REVISION__: JSON.stringify(forkRevision)
     },
     legalComments: "none"
   });

@@ -52,6 +52,18 @@ test("paquete Tizen 3.0 lean", async (t) => {
     assert.ok(!configXml.includes(">Nuvio</author>"));
   });
 
+  await t.test("revisión del fork inline en el bundle legacy", async () => {
+    // Tizen 3.0 (Chromium 47) ejecuta app.bundle.legacy.js: si buildLegacyBundle
+    // no define __NUVIO_FORK_REVISION__, FORK_REVISION queda en 0 y Ajustes y
+    // nuvio.lastRunVersion pierden el sufijo -t<revisión> (sync 1.5.9).
+    assert.ok(entries.includes("app.bundle.legacy.js"), "Falta app.bundle.legacy.js");
+    const legacy = await zip.file("app.bundle.legacy.js").async("string");
+    assert.ok(
+      !legacy.includes("__NUVIO_FORK_REVISION__"),
+      "app.bundle.legacy.js debe llevar inline la revisión de fork.json"
+    );
+  });
+
   await t.test("versión de paquete X.Y.Z.R", () => {
     const { version } = JSON.parse(readFileSync(path.join(rootDir, "package.json"), "utf8"));
     const fork = JSON.parse(readFileSync(path.join(rootDir, "fork.json"), "utf8"));
