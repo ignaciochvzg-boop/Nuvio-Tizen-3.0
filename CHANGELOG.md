@@ -1,5 +1,7 @@
 ## Fork Tizen 3.0 - lean build
 
+- Servicio local propio de cabeceras de reproducción en `127.0.0.1:29217` para Tizen 3.0: reescribe fuentes HLS con `Referer`/`Origin`/`Authorization`/cabeceras propias a `hls.js` sobre MSE, deja `Cookie`/`User-Agent` directos, valida destinos y redirecciones y mantiene el aviso de proxy no disponible si no arranca
+
 ### Login por QR con el servicio oficial de Nuvio de fábrica (1.5.2-t5)
 
 - `local.example.properties` incluye las credenciales públicas del backend oficial de Nuvio que distribuye la app original (`NuvioTV-Tizen-1.5.7.wgt` → `nuvio.env.js`), así que el login por QR funciona sin crear ni configurar un proyecto Supabase propio; el fork sigue siendo la misma app adaptada a Tizen 3.0, no un servicio aparte

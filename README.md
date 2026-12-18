@@ -27,6 +27,13 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 
 - **Torrents / streams P2P**: **no funcionan en Tizen**. No es una omisión de este port: la propia aplicación lo indica en pantalla (_«Torrent/P2P streaming is not supported on this TV»_) y su código desactiva el motor P2P en Tizen. Útil solo con addons HTML.
 
+## Servicio local de cabeceras (Tizen 3.0)
+
+El paquete de Tizen 3.0 incluye un `<tizen:service>` propio (`NuvioTV001.PlaybackHeadersService`, `services/tizen/playback-headers-service.js`) que solo escucha en `127.0.0.1:29217` y se arranca de forma perezosa (`type="ui" on-boot="false" auto-restart="false"`). Cuando una fuente HLS declara cabeceras que AVPlay no puede enviar (`Referer`, `Origin`, `Authorization` o cabeceras propias), el reproductor reescribe la URL al servicio local y reproduce con `hls.js` sobre MSE; `Cookie` y `User-Agent` siguen yendo directos. El servicio inyecta las cabeceras declaradas, soporta `Range`, streaming y CORS, valida cada destino con `dns.lookup` (bloquea loopback, direcciones privadas, link-local, CGNAT y multicast, también tras redirecciones) y no desactiva la verificación TLS: en el Node 4.4.3 de Tizen 3.0 usa el bundle CA empaquetado (`services/plugin-ca.pem`).
+
+- **Requisitos:** paquete generado con `package-tizen.mjs` (el servicio se incluye por defecto en Tizen < 5; `--no-playback-headers-service` o `TIZEN_INCLUDE_PLAYBACK_HEADERS_SERVICE=false` lo omiten). El paquete declara `feature web.service` y el privilegio `application.launch`: en Tizen 3.0 el servicio se arranca con `tizen.application.launch(serviceId)` (`wrt:service.startService` no existe en la TV probada y queda solo como alternativa para Tizen ≥ 5).
+- **Limitaciones:** solo resuelve las cabeceras declaradas por la fuente; no evade DRM ni CORS del CDN, y algunos CDN con TLS antiguo pueden fallar si su CA no está en el bundle empaquetado. Si el servicio no arranca o no responde, se mantiene el aviso actual `Tizen playback proxy unavailable; declared request headers cannot be forwarded` sin pantalla en blanco.
+
 ## Rendimiento medido (UN58MU6120F)
 
 > Cifras **medidas en 1.4.4** (no se han vuelto a medir con números tras el sync a 1.5.2; las 8 pruebas de aceptación de V1–V6 se ejecutaron en la TV y pasaron sin regresión visible).
@@ -301,7 +308,7 @@ Instalar un `.wgt` nuevo **encima** (mismo package id y mismo certificado) conse
 - `Node.isConnected` polyfill (posters del inicio).
 - `startFragPrefetch` activado (primer fragmento de vídeo antes).
 - Política de compatibilidad: Tizen 2017 / 3.0 / Chromium 47.
-- Paquete lean para Tizen 3.0: sin EngineFS/Plugin service, sin QuickJS/WASM/plugin-worker (Chromium 47 no soporta WebAssembly).
+- Paquete lean para Tizen 3.0: sin EngineFS/Plugin service, sin QuickJS/WASM/plugin-worker (Chromium 47 no soporta WebAssembly); incluye el servicio local propio de cabeceras de reproducción en loopback (ver [Servicio local de cabeceras](#servicio-local-de-cabeceras-tizen-30)).
 - Autor propio en `config.xml`; se conserva el package id (`NuvioTV001`) para que actualizar no borre sesión ni claves.
 - Prueba automática del contenido del paquete (`npm run test:tizen-lean`).
 - Optimizaciones de rendimiento V1–V6 (métricas, calidad de imagen, snapshot del Inicio, ventana de arranque de 30 elementos, efectos reducidos) descritas en [Optimizaciones de rendimiento](#optimizaciones-de-rendimiento-v1v6).
