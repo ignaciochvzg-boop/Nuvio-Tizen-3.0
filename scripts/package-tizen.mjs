@@ -30,8 +30,10 @@ const tizenPluginServiceRelativePath = "services/tizen/plugin-service.js";
 const tizenPluginServiceSourceRelativePath = "services/plugin-http.cjs";
 // Mozilla root store for the Node 4 service runtime of Tizen 5.5 (see plugin-http.cjs).
 const tizenPluginServiceCaRelativePath = "services/plugin-ca.pem";
+const tizenPlaybackHeadersServiceRelativePath = "services/tizen/playback-headers-service.js";
 const tizenEngineFsServicePort = 2710;
 const tizenPluginServicePort = 2711;
+const tizenPlaybackHeadersServicePort = 29217;
 
 function buildTizenServiceBridgeMarkup(enabled) {
   if (!enabled) return "";
@@ -101,11 +103,14 @@ function buildConfigXml({
   version,
   includeEngineFsService,
   includePluginService,
+  includePlaybackHeadersService,
   serviceMetadataXml = ""
 }) {
   const engineFsServiceId = `${packageId}.EngineFsService`;
   const pluginServiceId = `${packageId}.PluginService`;
-  const hasLocalService = includeEngineFsService || includePluginService;
+  const playbackHeadersServiceId = `${packageId}.PlaybackHeadersService`;
+  const hasLocalService =
+    includeEngineFsService || includePluginService || includePlaybackHeadersService;
   const serviceFeature = hasLocalService
     ? '  <feature name="http://tizen.org/feature/web.service"/>\n'
     : "";
@@ -133,6 +138,16 @@ function buildConfigXml({
   </tizen:service>
 `
     : "";
+  const playbackHeadersService = includePlaybackHeadersService
+    ? `  <tizen:service id="${playbackHeadersServiceId}" type="ui" auto-restart="false" on-boot="false">
+    <tizen:content src="${tizenPlaybackHeadersServiceRelativePath}"/>
+    <tizen:name>Nuvio Playback Headers Service</tizen:name>
+    <tizen:icon src="icon.png"/>
+    <tizen:description>Loopback HTTP proxy that forwards declared playback request headers</tizen:description>
+    <tizen:category name="http://tizen.org/category/service"/>
+  </tizen:service>
+`
+    : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets" id="${defaultWidgetUri}" version="${version}" viewmodes="maximized">
   <access origin="*" subdomains="true"/>
@@ -146,7 +161,7 @@ ${serviceFeature}  <icon src="icon.png"/>
   <tizen:privilege name="http://tizen.org/privilege/unlimitedstorage"/>
 ${applicationLaunchPrivilege}  <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
   <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
-${engineFsService}${pluginService}  <tizen:profile name="tv-samsung"/>
+${engineFsService}${pluginService}${playbackHeadersService}  <tizen:profile name="tv-samsung"/>
   <tizen:setting screen-orientation="landscape" context-menu="enable" background-support="disable" encryption="disable" install-location="auto"/>
 </widget>
 `;
@@ -198,9 +213,13 @@ function validateStoreServiceOptions({
   }
 }
 
-function buildIndexHtml({ includeEngineFsService = false, includePluginService = false } = {}) {
+function buildIndexHtml({
+  includeEngineFsService = false,
+  includePluginService = false,
+  includePlaybackHeadersService = false
+} = {}) {
   const pluginServiceBridge = buildTizenServiceBridgeMarkup(
-    includeEngineFsService || includePluginService
+    includeEngineFsService || includePluginService || includePlaybackHeadersService
   );
   return `<!DOCTYPE html>
 <html lang="en" class="no-flex-gap no-css-grid no-css-math no-backdrop-filter no-aspect-ratio">
@@ -243,13 +262,18 @@ function buildMainJs({
   packageId,
   includeEngineFsService,
   includePluginService,
+  includePlaybackHeadersService,
   bundleChunks,
   lazyChunkNames = []
 }) {
   const engineFsServiceId = `${packageId}.EngineFsService`;
   const pluginServiceId = `${packageId}.PluginService`;
+  const playbackHeadersServiceId = `${packageId}.PlaybackHeadersService`;
   const configuredServiceId = includeEngineFsService ? engineFsServiceId : "";
   const configuredPluginServiceId = includePluginService ? pluginServiceId : "";
+  const configuredPlaybackHeadersServiceId = includePlaybackHeadersService
+    ? playbackHeadersServiceId
+    : "";
   const chunkScriptCalls = (bundleChunks && bundleChunks.length ? bundleChunks : ["app.bundle.js"])
     .map((chunkName) => `  loadScript(${JSON.stringify(chunkName)});`)
     .join("\n");
@@ -265,6 +289,8 @@ window.__NUVIO_TIZEN_ENGINEFS_SERVICE_ENABLED__ = ${includeEngineFsService};
 window.__NUVIO_TIZEN_ENGINEFS_SERVICE_ID__ = ${JSON.stringify(configuredServiceId)};
 window.__NUVIO_TIZEN_PLUGIN_SERVICE_ENABLED__ = ${includePluginService};
 window.__NUVIO_TIZEN_PLUGIN_SERVICE_ID__ = ${JSON.stringify(configuredPluginServiceId)};
+window.__NUVIO_TIZEN_PLAYBACK_HEADERS_SERVICE_ENABLED__ = ${includePlaybackHeadersService};
+window.__NUVIO_TIZEN_PLAYBACK_HEADERS_SERVICE_ID__ = ${JSON.stringify(configuredPlaybackHeadersServiceId)};
 
 var tvInput = window.tizen && window.tizen.tvinputdevice;
 if (tvInput && typeof tvInput.registerKey === "function") {
@@ -436,6 +462,20 @@ async function stageTizenPluginService() {
   ]);
 }
 
+async function stageTizenPlaybackHeadersService() {
+  await mkdir(path.join(stagingDir, "services", "tizen"), { recursive: true });
+  await Promise.all([
+    cp(
+      path.join(rootDir, tizenPlaybackHeadersServiceRelativePath),
+      path.join(stagingDir, tizenPlaybackHeadersServiceRelativePath)
+    ),
+    cp(
+      path.join(rootDir, tizenPluginServiceCaRelativePath),
+      path.join(stagingDir, tizenPluginServiceCaRelativePath)
+    )
+  ]);
+}
+
 async function copyDistFolder(folderName) {
   const source = path.join(distDir, folderName);
   if (!(await pathExists(source))) {
@@ -451,6 +491,7 @@ async function stagePackage({
   envSourcePath,
   includeEngineFsService,
   includePluginService,
+  includePlaybackHeadersService,
   serviceMetadataXml
 }) {
   await rm(stagingDir, { recursive: true, force: true });
@@ -479,13 +520,18 @@ async function stagePackage({
         version,
         includeEngineFsService,
         includePluginService,
+        includePlaybackHeadersService,
         serviceMetadataXml
       }),
       "utf8"
     ),
     writeFile(
       path.join(stagingDir, "index.html"),
-      buildIndexHtml({ includeEngineFsService, includePluginService }),
+      buildIndexHtml({
+        includeEngineFsService,
+        includePluginService,
+        includePlaybackHeadersService
+      }),
       "utf8"
     )
   ]);
@@ -517,6 +563,7 @@ async function stagePackage({
       packageId,
       includeEngineFsService,
       includePluginService,
+      includePlaybackHeadersService,
       bundleChunks,
       lazyChunkNames
     }),
@@ -547,6 +594,9 @@ async function stagePackage({
   }
   if (includePluginService) {
     await stageTizenPluginService();
+  }
+  if (includePlaybackHeadersService) {
+    await stageTizenPlaybackHeadersService();
   }
 
   if (envSourcePath) {
@@ -589,6 +639,10 @@ function parseArgs(argv) {
   const storeBuild = isTruthy(process.env.TIZEN_STORE_BUILD);
   const configuredIncludeService = process.env.TIZEN_INCLUDE_ENGINEFS_SERVICE;
   const configuredIncludePluginService = process.env.TIZEN_INCLUDE_PLUGIN_SERVICE;
+  const configuredIncludePlaybackHeadersService =
+    process.env.TIZEN_INCLUDE_PLAYBACK_HEADERS_SERVICE;
+  const includePlaybackHeadersByDefault =
+    Number.parseInt(compatibilityPolicy.tizenRequiredVersion, 10) < 5;
   const options = {
     outDir: rootDir,
     appId: process.env.TIZEN_APP_ID || defaultTizenAppId,
@@ -599,6 +653,10 @@ function parseArgs(argv) {
       configuredIncludeService == null ? false : isTruthy(configuredIncludeService),
     includePluginService:
       configuredIncludePluginService == null ? false : isTruthy(configuredIncludePluginService),
+    includePlaybackHeadersService:
+      configuredIncludePlaybackHeadersService == null
+        ? includePlaybackHeadersByDefault
+        : isTruthy(configuredIncludePlaybackHeadersService),
     signingProfile: process.env.TIZEN_SECURITY_PROFILE || "",
     tizenCli: process.env.TIZEN_CLI || "tizen",
     serviceMetadataXml: String(process.env.TIZEN_SERVICE_METADATA_XML || "").trim(),
@@ -629,6 +687,10 @@ function parseArgs(argv) {
       options.includePluginService = true;
     } else if (arg === "--no-plugin-service") {
       options.includePluginService = false;
+    } else if (arg === "--include-playback-headers-service") {
+      options.includePlaybackHeadersService = true;
+    } else if (arg === "--no-playback-headers-service") {
+      options.includePlaybackHeadersService = false;
     } else if (arg === "--sign-profile") {
       options.signingProfile = argv[index + 1] || "";
       index += 1;
@@ -754,15 +816,21 @@ function assertTizenStoragePrivilege(configXml) {
 
 function assertTizenServiceManifest(
   configXml,
-  { requireEngineFsService = false, requirePluginService = false } = {}
+  {
+    requireEngineFsService = false,
+    requirePluginService = false,
+    requirePlaybackHeadersService = false
+  } = {}
 ) {
   const packageId = readTizenPackageId(configXml);
-  if ((requireEngineFsService || requirePluginService) && !packageId) {
+  const hasRequiredService =
+    requireEngineFsService || requirePluginService || requirePlaybackHeadersService;
+  if (hasRequiredService && !packageId) {
     throw new Error("Tizen WGT config.xml is missing the application package id.");
   }
 
   const missingManifestEntry = [];
-  if (requireEngineFsService || requirePluginService) {
+  if (hasRequiredService) {
     if (!/<feature\s+name=["']http:\/\/tizen\.org\/feature\/web\.service["']/i.test(configXml)) {
       missingManifestEntry.push("web.service feature");
     }
@@ -790,6 +858,16 @@ function assertTizenServiceManifest(
   ) {
     missingManifestEntry.push("Plugin service declaration");
   }
+  if (
+    requirePlaybackHeadersService &&
+    !hasTizenServiceEntry(
+      configXml,
+      `${packageId}.PlaybackHeadersService`,
+      tizenPlaybackHeadersServiceRelativePath
+    )
+  ) {
+    missingManifestEntry.push("Playback Headers service declaration");
+  }
   if (missingManifestEntry.length) {
     throw new Error(
       `Tizen WGT config.xml is missing required service metadata: ${missingManifestEntry.join(", ")}.`
@@ -800,7 +878,8 @@ function assertTizenServiceManifest(
 
 function requiredTizenServiceFiles({
   requireEngineFsService = false,
-  requirePluginService = false
+  requirePluginService = false,
+  requirePlaybackHeadersService = false
 }) {
   return [
     ...(requireEngineFsService
@@ -831,14 +910,23 @@ function requiredTizenServiceFiles({
           tizenPluginServiceSourceRelativePath,
           tizenPluginServiceCaRelativePath
         ]
+      : []),
+    ...(requirePlaybackHeadersService
+      ? [tizenPlaybackHeadersServiceRelativePath, tizenPluginServiceCaRelativePath]
       : [])
   ];
 }
 
 async function assertTizenServicePackage(
   outputPath,
-  { requireEngineFsService = false, requirePluginService = false } = {}
+  {
+    requireEngineFsService = false,
+    requirePluginService = false,
+    requirePlaybackHeadersService = false
+  } = {}
 ) {
+  const hasRequiredService =
+    requireEngineFsService || requirePluginService || requirePlaybackHeadersService;
   const zip = await JSZip.loadAsync(await readFile(outputPath));
   const configEntry = zip.file("config.xml");
   if (!configEntry) {
@@ -848,18 +936,20 @@ async function assertTizenServicePackage(
   assertTizenStoragePrivilege(configXml);
   const packageId = assertTizenServiceManifest(configXml, {
     requireEngineFsService,
-    requirePluginService
+    requirePluginService,
+    requirePlaybackHeadersService
   });
 
   const missingServiceEntry = requiredTizenServiceFiles({
     requireEngineFsService,
-    requirePluginService
+    requirePluginService,
+    requirePlaybackHeadersService
   }).find((fileName) => !zip.file(fileName));
   if (missingServiceEntry) {
     throw new Error(`Tizen WGT is missing the packaged service file ${missingServiceEntry}.`);
   }
 
-  if (requireEngineFsService || requirePluginService) {
+  if (hasRequiredService) {
     const mainEntry = zip.file("main.js");
     if (!mainEntry) {
       throw new Error("Tizen WGT is missing main.js for the packaged service identifiers.");
@@ -878,6 +968,12 @@ async function assertTizenServicePackage(
       throw new Error("Tizen WGT main.js does not enable the PluginService.");
     }
     if (
+      requirePlaybackHeadersService &&
+      !/__NUVIO_TIZEN_PLAYBACK_HEADERS_SERVICE_ENABLED__\s*=\s*true\b/.test(mainJs)
+    ) {
+      throw new Error("Tizen WGT main.js does not enable the playback headers service.");
+    }
+    if (
       requireEngineFsService &&
       !mainJs.includes(JSON.stringify(`${packageId}.EngineFsService`))
     ) {
@@ -890,12 +986,20 @@ async function assertTizenServicePackage(
         `Tizen WGT main.js does not reference the declared PluginService id ${packageId}.PluginService.`
       );
     }
-    if (requireEngineFsService && /11470|11471/.test(mainJs)) {
-      throw new Error("Tizen WGT EngineFS/PluginService must not contain fallback ports.");
+    if (
+      requirePlaybackHeadersService &&
+      !mainJs.includes(JSON.stringify(`${packageId}.PlaybackHeadersService`))
+    ) {
+      throw new Error(
+        `Tizen WGT main.js does not reference the declared playback headers service id ${packageId}.PlaybackHeadersService.`
+      );
+    }
+    if ((requireEngineFsService || requirePlaybackHeadersService) && /11470|11471/.test(mainJs)) {
+      throw new Error("Tizen WGT local services must not contain fallback ports.");
     }
   }
 
-  if (requireEngineFsService || requirePluginService) {
+  if (hasRequiredService) {
     const indexEntry = zip.file("index.html");
     if (!indexEntry) {
       throw new Error("Tizen WGT is missing index.html for the Tizen service bridge.");
@@ -978,11 +1082,42 @@ async function assertTizenServicePackage(
       }
     }
   }
+
+  if (requirePlaybackHeadersService) {
+    const serviceEntry = zip.file(tizenPlaybackHeadersServiceRelativePath);
+    const serviceSource = await serviceEntry.async("string");
+    if (!serviceSource.includes(`var PORT = ${tizenPlaybackHeadersServicePort};`)) {
+      throw new Error("Tizen playback headers service must use the fixed port 29217.");
+    }
+    if (!serviceSource.includes('var HOST = "127.0.0.1";')) {
+      throw new Error("Tizen playback headers service must bind only to 127.0.0.1.");
+    }
+    if (
+      /rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|FALLBACK_PORT|candidateIndex/.test(
+        serviceSource
+      )
+    ) {
+      throw new Error(
+        "Tizen playback headers service must keep certificate verification and the fixed loopback port."
+      );
+    }
+    if (
+      /require\(["'][^"']*(?:enginefs-service|plugin-service|plugin-http)[^"']*["']\)/.test(
+        serviceSource
+      )
+    ) {
+      throw new Error("Tizen playback headers service must remain independent of other services.");
+    }
+  }
 }
 
 async function assertSignedTizenPackage(
   outputPath,
-  { requireEngineFsService = false, requirePluginService = false } = {}
+  {
+    requireEngineFsService = false,
+    requirePluginService = false,
+    requirePlaybackHeadersService = false
+  } = {}
 ) {
   const zip = await JSZip.loadAsync(await readFile(outputPath));
   const requiredFiles = ["config.xml", "author-signature.xml", "signature1.xml"];
@@ -1006,7 +1141,8 @@ async function assertSignedTizenPackage(
   }
   await assertTizenServicePackage(outputPath, {
     requireEngineFsService,
-    requirePluginService
+    requirePluginService,
+    requirePlaybackHeadersService
   });
 }
 
@@ -1015,7 +1151,8 @@ async function packageWithOfficialTizenCli({
   signingProfile,
   tizenCli,
   requireEngineFsService,
-  requirePluginService
+  requirePluginService,
+  requirePlaybackHeadersService
 }) {
   await rm(signedOutputDir, { recursive: true, force: true });
   await mkdir(signedOutputDir, { recursive: true });
@@ -1037,7 +1174,8 @@ async function packageWithOfficialTizenCli({
   await cp(signedPackagePath, outputPath);
   await assertSignedTizenPackage(outputPath, {
     requireEngineFsService,
-    requirePluginService
+    requirePluginService,
+    requirePlaybackHeadersService
   });
 }
 
@@ -1072,7 +1210,8 @@ async function packageTizen() {
       signingProfile: options.signingProfile,
       tizenCli: options.tizenCli,
       requireEngineFsService: options.storeBuild,
-      requirePluginService: options.storeBuild
+      requirePluginService: options.storeBuild,
+      requirePlaybackHeadersService: options.includePlaybackHeadersService
     });
   } else {
     const zip = new JSZip();
@@ -1084,7 +1223,8 @@ async function packageTizen() {
     await writeFile(outputPath, buffer);
     await assertTizenServicePackage(outputPath, {
       requireEngineFsService: options.includeEngineFsService,
-      requirePluginService: options.includePluginService
+      requirePluginService: options.includePluginService,
+      requirePlaybackHeadersService: options.includePlaybackHeadersService
     });
   }
 
@@ -1097,6 +1237,9 @@ async function packageTizen() {
   );
   console.log(`Tizen EngineFS service packaged: ${options.includeEngineFsService ? "yes" : "no"}`);
   console.log(`Tizen Plugin service packaged: ${options.includePluginService ? "yes" : "no"}`);
+  console.log(
+    `Tizen Playback Headers service packaged: ${options.includePlaybackHeadersService ? "yes" : "no"}`
+  );
   console.log(
     `Runtime env bundled from: ${options.envSourcePath || path.join(distDir, "nuvio.env.js")}`
   );

@@ -153,6 +153,17 @@ export function createPlayerControllerMethods18() {
           }
         }
         let preferredEngine = forceEngine || this.choosePlaybackEngine(url, sourceType, itemType);
+        if (
+          !forceEngine &&
+          Platform.isTizen() &&
+          this.isTizenHlsSource(url, sourceType) &&
+          this.canUseHlsJs() &&
+          TizenPlaybackProxy.shouldUsePlaybackHeadersService(requestHeaders)
+        ) {
+          // Tizen 3.0: declared headers AVPlay cannot send go through the
+          // packaged loopback headers service and hls.js over MSE.
+          preferredEngine = "hls.js";
+        }
         if (this.currentClearKeys) {
           // ClearKey only exists in the MSE path: the native pipelines cannot be
           // handed any key. DASH and HLS run on their MSE engine whatever the
@@ -374,7 +385,7 @@ export function createPlayerControllerMethods18() {
           this.isPlaying = false;
           this.stopProgressSaving();
           this.syncPlaybackKeepAwake?.();
-          throw new Error("Tizen playback proxy unavailable; declared request headers cannot be forwarded");
+          throw new Error(TizenPlaybackProxy.getUnavailableMessage());
         }
         const nativeFallbackEngine = this.isLikelyHlsMimeType(sourceType)
           ? "native-hls"
@@ -394,7 +405,7 @@ export function createPlayerControllerMethods18() {
               this.isPlaying = false;
               this.stopProgressSaving();
               this.syncPlaybackKeepAwake?.();
-              throw new Error("AVPlay could not start HLS while the Tizen playback proxy was unavailable");
+              throw new Error(TizenPlaybackProxy.getUnavailableMessage());
             }
             const isRemoteProgressiveTizenSource =
               Platform.isTizen() && nativeFallbackEngine === "native-file" && this.isRemoteDirectHttpSource(playbackUrl);

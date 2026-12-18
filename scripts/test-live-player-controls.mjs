@@ -820,6 +820,43 @@ test("slow first byte waits 15s like Android on fragments, keys and manifest", (
   assert.equal(config.manifestLoadPolicy.default.maxLoadTimeMs, 60000);
 });
 
+test("HLS setup no reenvía cabeceras declaradas a la URL local del servicio", () => {
+  const config = PlayerController.buildHlsConfig({
+    Referer: "https://player.example/watch",
+    Origin: "https://player.example",
+    "X-Nuvio-Test": "custom value"
+  });
+  const xhrHeaders = [];
+  const xhr = {
+    setRequestHeader(name, value) {
+      xhrHeaders.push([name, value]);
+    }
+  };
+  config.xhrSetup(xhr, "https://cdn.example/video/master.m3u8");
+  assert.deepEqual(xhrHeaders, [["X-Nuvio-Test", "custom value"]]);
+  xhrHeaders.length = 0;
+  config.xhrSetup(
+    xhr,
+    "http://127.0.0.1:29217/stream-proxy?url=https%3A%2F%2Fcdn.example%2Fmaster.m3u8"
+  );
+  config.xhrSetup(xhr, "http://localhost:29217/fetch?url=https%3A%2F%2Fcdn.example%2Fdata.json");
+  assert.deepEqual(xhrHeaders, []);
+
+  const remoteRequest = config.fetchSetup({ url: "https://cdn.example/video/master.m3u8" }, {});
+  assert.equal(remoteRequest.headers.get("X-Nuvio-Test"), "custom value");
+  assert.equal(remoteRequest.headers.get("Referer"), null);
+  const localRequest = config.fetchSetup(
+    { url: "http://127.0.0.1:29217/stream-proxy?url=https%3A%2F%2Fcdn.example%2Fmaster.m3u8" },
+    {}
+  );
+  assert.equal(localRequest.headers.get("X-Nuvio-Test"), null);
+  const localFetchRequest = config.fetchSetup(
+    { url: "http://127.0.0.1:29217/fetch?url=https%3A%2F%2Fcdn.example%2Fdata.json" },
+    {}
+  );
+  assert.equal(localFetchRequest.headers.get("X-Nuvio-Test"), null);
+});
+
 test("post-play window hides the skip button and keeps the playback surface", () => {
   const classes = new Set();
   const skipButton = {

@@ -21,6 +21,26 @@ const HLS_FIRST_BYTE_TIMEOUT_MS = 15000;
 // exactly the hls.js default total time for the manifest request.
 const HLS_MANIFEST_MAX_LOAD_MS = 60000;
 
+// Tizen 3.0 declared headers that AVPlay or browser XHR cannot set (Referer,
+// Origin, Authorization, custom headers) travel in the local playback headers
+// service query string. Requests hls.js makes to that loopback service must not
+// add those headers again: Referer/Origin are forbidden in XHR and would only
+// trigger a CORS preflight or a 403 from the browser.
+function isLocalPlaybackHeadersProxyUrl(value = "") {
+  try {
+    const parsed = new URL(String(value || "").trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return false;
+    }
+    if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(parsed.hostname)) {
+      return false;
+    }
+    return parsed.pathname === "/stream-proxy" || parsed.pathname === "/fetch";
+  } catch (_) {
+    return false;
+  }
+}
+
 export function createPlayerControllerMethods13() {
   const {
     Platform,
@@ -100,7 +120,14 @@ export function createPlayerControllerMethods13() {
             errorRetry: { maxNumRetry: 8, retryDelayMs: 1000, maxRetryDelayMs: 20000, backoff: "linear" }
           }
         },
-        xhrSetup: (xhr) => {
+        // normalizePlaybackHeaders() filters out Referer/Origin/User-Agent/
+        // Cookie/Range/Sec-*; never try to set them from xhrSetup. Local
+        // playback headers service URLs already carry the declared headers in
+        // their query string.
+        xhrSetup: (xhr, requestUrl) => {
+          if (isLocalPlaybackHeadersProxyUrl(requestUrl)) {
+            return;
+          }
           Object.entries(forwardedHeaders).forEach(([headerName, headerValue]) => {
             try {
               xhr.setRequestHeader(headerName, headerValue);
@@ -111,13 +138,15 @@ export function createPlayerControllerMethods13() {
         },
         fetchSetup: (context, initParams = {}) => {
           const headers = new Headers(initParams.headers || {});
-          Object.entries(forwardedHeaders).forEach(([headerName, headerValue]) => {
-            try {
-              headers.set(headerName, headerValue);
-            } catch (_) {
-              // Ignore forbidden/unsupported browser headers.
-            }
-          });
+          if (!isLocalPlaybackHeadersProxyUrl(context?.url)) {
+            Object.entries(forwardedHeaders).forEach(([headerName, headerValue]) => {
+              try {
+                headers.set(headerName, headerValue);
+              } catch (_) {
+                // Ignore forbidden/unsupported browser headers.
+              }
+            });
+          }
           return new Request(context.url, {
             ...initParams,
             headers

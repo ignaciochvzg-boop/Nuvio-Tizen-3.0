@@ -6,6 +6,10 @@
 // and seeks fine on the same TV.
 import assert from "node:assert/strict";
 
+// Field trace on Tizen 6.0: the local proxy under test is the EngineFS proxy,
+// not the packaged Tizen 3.0 playback-headers service.
+globalThis.__NUVIO_TIZEN_PLAYBACK_HEADERS_SERVICE_ENABLED__ = false;
+
 const storage = new Map();
 globalThis.localStorage = {
   getItem: (k) => storage.get(k) ?? null,

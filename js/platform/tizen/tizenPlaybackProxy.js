@@ -1,21 +1,19 @@
 import { createPlaybackProxyRedirectTrace } from "../playbackProxyRedirectTrace.js";
 import { TizenEngineFsService } from "./tizenEngineFsService.js";
+import {
+  TizenPlaybackHeadersService,
+  buildPlaybackHeadersProxyUrl,
+  classifyTizenPlaybackHeaders,
+  hasUnsupportedTizenPlaybackHeaders,
+  isPlaybackHeadersProxyUrl,
+  isPlaybackHeadersServiceAvailableForRuntime,
+  normalizePlaybackHeaderEntries
+} from "./tizenPlaybackHeadersService.js";
 
 const NATIVE_AVPLAY_REQUEST_HEADERS = new Set(["cookie", "user-agent"]);
 const HLS_BROWSER_RESTRICTED_HEADERS = new Set(["cookie", "user-agent"]);
 const BROWSER_HLS_ENGINES = new Set(["hls.js", "native-hls"]);
-const HOP_BY_HOP_HEADERS = new Set(["connection", "content-length", "host", "range", "transfer-encoding"]);
-
-function normalizeHeaderEntries(headers = {}) {
-  if (!headers || typeof headers !== "object") {
-    return [];
-  }
-  return Object.entries(headers)
-    .map(([key, value]) => [String(key || "").trim(), String(value ?? "").trim()])
-    .filter(([key, value]) => key && value)
-    .filter(([key]) => !HOP_BY_HOP_HEADERS.has(key.toLowerCase()))
-    .filter(([key, value]) => !key.includes("\r") && !key.includes("\n") && !value.includes("\r") && !value.includes("\n"));
-}
+export const TIZEN_PLAYBACK_PROXY_UNAVAILABLE_MESSAGE = "Tizen playback proxy unavailable; declared request headers cannot be forwarded";
 
 function parseHttpUrl(value = "") {
   try {
@@ -30,6 +28,9 @@ function parseHttpUrl(value = "") {
 }
 
 function isLocalProxyUrl(value = "") {
+  if (isPlaybackHeadersProxyUrl(value)) {
+    return true;
+  }
   const parsed = parseHttpUrl(value);
   if (!parsed || !["127.0.0.1", "localhost", "::1", "[::1]"].includes(parsed.hostname)) {
     return false;
@@ -38,13 +39,13 @@ function isLocalProxyUrl(value = "") {
 }
 
 export function hasTizenUnsupportedPlaybackHeaders(headers = {}) {
-  return normalizeHeaderEntries(headers).some(([key]) => !NATIVE_AVPLAY_REQUEST_HEADERS.has(key.toLowerCase()));
+  return hasUnsupportedTizenPlaybackHeaders(headers);
 }
 
 export function buildTizenPlaybackProxyUrl(baseUrl, sourceUrl, headers = {}, traceId = null) {
   const base = parseHttpUrl(baseUrl);
   const source = parseHttpUrl(sourceUrl);
-  const entries = normalizeHeaderEntries(headers);
+  const entries = normalizePlaybackHeaderEntries(headers);
   if (!base || !source) {
     return "";
   }
@@ -63,6 +64,21 @@ export function buildTizenPlaybackProxyUrl(baseUrl, sourceUrl, headers = {}, tra
 }
 
 export const TizenPlaybackProxy = {
+  getUnavailableMessage() {
+    return TIZEN_PLAYBACK_PROXY_UNAVAILABLE_MESSAGE;
+  },
+
+  getPlaybackHeadersMode(headers = {}) {
+    if (!isPlaybackHeadersServiceAvailableForRuntime()) {
+      return "none";
+    }
+    return classifyTizenPlaybackHeaders(headers);
+  },
+
+  shouldUsePlaybackHeadersService(headers = {}) {
+    return isPlaybackHeadersServiceAvailableForRuntime() && hasUnsupportedTizenPlaybackHeaders(headers);
+  },
+
   requiresProxy(sourceUrl = "", headers = {}, { playbackEngine = "", resolveRedirects = true } = {}) {
     const engine = String(playbackEngine || "")
       .trim()
@@ -71,7 +87,7 @@ export const TizenPlaybackProxy = {
     // so keep those declared source headers on the EngineFS request instead.
     const browserHlsNeedsRestrictedHeaders =
       BROWSER_HLS_ENGINES.has(engine) &&
-      normalizeHeaderEntries(headers).some(([key]) => HLS_BROWSER_RESTRICTED_HEADERS.has(key.toLowerCase()));
+      normalizePlaybackHeaderEntries(headers).some(([key]) => HLS_BROWSER_RESTRICTED_HEADERS.has(key.toLowerCase()));
     return Boolean(
       parseHttpUrl(sourceUrl) &&
       !isLocalProxyUrl(sourceUrl) &&
@@ -90,9 +106,12 @@ export const TizenPlaybackProxy = {
       return { status: "not-required", url: originalUrl, proxied: false };
     }
 
+    const usesPlaybackHeadersService = isPlaybackHeadersServiceAvailableForRuntime();
     let service;
     try {
-      service = await TizenEngineFsService.ensureStarted({ purpose: "playback-proxy" });
+      service = usesPlaybackHeadersService
+        ? await TizenPlaybackHeadersService.ensureStarted({ purpose: "playback-proxy" })
+        : await TizenEngineFsService.ensureStarted({ purpose: "playback-proxy" });
     } catch (error) {
       return {
         status: "unavailable",
@@ -111,8 +130,14 @@ export const TizenPlaybackProxy = {
       };
     }
 
-    const redirectTrace = createPlaybackProxyRedirectTrace(baseUrl);
-    const proxyUrl = buildTizenPlaybackProxyUrl(baseUrl, originalUrl, headers, redirectTrace?.id);
+    let proxyUrl = "";
+    let redirectTrace = null;
+    if (usesPlaybackHeadersService) {
+      proxyUrl = buildPlaybackHeadersProxyUrl(baseUrl, originalUrl, headers);
+    } else {
+      redirectTrace = createPlaybackProxyRedirectTrace(baseUrl);
+      proxyUrl = buildTizenPlaybackProxyUrl(baseUrl, originalUrl, headers, redirectTrace?.id);
+    }
     if (!proxyUrl) {
       return {
         status: "unavailable",
@@ -128,7 +153,7 @@ export const TizenPlaybackProxy = {
       proxied: true,
       redirectReportUrl: redirectTrace?.reportUrl || null,
       baseUrl,
-      headerNames: normalizeHeaderEntries(headers).map(([key]) => key)
+      headerNames: normalizePlaybackHeaderEntries(headers).map(([key]) => key)
     };
   }
 };

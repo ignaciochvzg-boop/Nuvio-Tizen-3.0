@@ -34,11 +34,36 @@ test("paquete Tizen 3.0 lean", async (t) => {
   const entries = Object.keys(zip.files);
   const configXml = await zip.file("config.xml").async("string");
 
-  await t.test("sin servicios Tizen", () => {
-    assert.equal(entries.filter((name) => name.startsWith("services/")).length, 0);
-    assert.ok(!configXml.includes("tizen:service"));
-    assert.ok(!configXml.includes("feature/web.service"));
-    assert.ok(!configXml.includes("privilege/application.launch"));
+  await t.test("servicio local de cabeceras empaquetado en Tizen 3.0", async () => {
+    const servicePath = "services/tizen/playback-headers-service.js";
+    assert.ok(entries.includes(servicePath), "Falta el servicio local de cabeceras");
+    assert.ok(entries.includes("services/plugin-ca.pem"), "Falta el bundle CA del servicio");
+    assert.ok(
+      configXml.includes('<feature name="http://tizen.org/feature/web.service"/>'),
+      "config.xml debe declarar web.service"
+    );
+    assert.ok(
+      configXml.includes("http://tizen.org/privilege/application.launch"),
+      "config.xml debe declarar application.launch"
+    );
+    assert.match(
+      configXml,
+      /<tizen:service id="NuvioTV001\.PlaybackHeadersService" type="ui" auto-restart="false" on-boot="false">[\s\S]*?<tizen:content src="services\/tizen\/playback-headers-service\.js"\/>/
+    );
+    const mainJs = await zip.file("main.js").async("string");
+    assert.match(mainJs, /__NUVIO_TIZEN_PLAYBACK_HEADERS_SERVICE_ENABLED__\s*=\s*true\b/);
+    assert.ok(mainJs.includes('"NuvioTV001.PlaybackHeadersService"'));
+    const indexHtml = await zip.file("index.html").async("string");
+    assert.match(indexHtml, /import \* as service from "wrt:service"/);
+    const serviceSource = await zip.file(servicePath).async("string");
+    assert.ok(serviceSource.includes("var PORT = 29217;"));
+    assert.ok(serviceSource.includes('var HOST = "127.0.0.1";'));
+    assert.ok(!/rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED/.test(serviceSource));
+    assert.ok(!configXml.includes(".EngineFsService"));
+    assert.ok(!configXml.includes(".PluginService"));
+    assert.ok(!entries.includes("services/tizen/enginefs-service.js"));
+    assert.ok(!entries.includes("services/tizen/plugin-service.js"));
+    assert.ok(!entries.includes("services/plugin-http.cjs"));
   });
 
   await t.test("sin WASM ni QuickJS ni plugin-worker", () => {
