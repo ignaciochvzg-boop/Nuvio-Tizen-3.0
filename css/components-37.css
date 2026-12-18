@@ -298,7 +298,7 @@
 
 .player-sources-filter.focused {
   border-color: var(--player-focus-ring);
-  box-shadow: none;
+  box-shadow: 0 0 0 min(0.21vw, 4px) var(--player-focus-ring);
 }
 
 .player-sources-list {

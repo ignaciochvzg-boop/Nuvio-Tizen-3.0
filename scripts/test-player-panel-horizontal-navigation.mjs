@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 const storage = new Map();
 globalThis.localStorage = {
   getItem: (k) => storage.get(k) ?? null,
@@ -56,6 +57,37 @@ sources.sourcesFocus = { zone: "list", index: 0 };
 sources.moveSourcesFocus("left");
 assert.equal(sources.sourceFilter, "all", "All is a boundary");
 assert.deepEqual(sources.sourcesFocus, { zone: "list", index: 0 });
+
+// Left from the list must leave visible focus on the previous addon chip:
+// the filter changes and sourcesFocus moves to that chip so syncSourcesFocusDom
+// marks it focused, with the same focus ring as the rest of the player.
+sources.sourceFilter = "B";
+sources.sourcesFocus = { zone: "list", index: 0 };
+sources.synced = 0;
+sources.syncSourcesFocusDom = function () {
+  this.synced += 1;
+};
+await sources.handleSourcesPanelKey(key(37));
+assert.equal(sources.sourceFilter, "A");
+assert.deepEqual(sources.sourcesFocus, { zone: "filter", index: 1 });
+assert.equal(sources.synced, 1, "left from the list must sync real DOM focus");
+
+const components37 = readFileSync(new URL("../css/components-37.css", import.meta.url), "utf8");
+const filterFocusBlocks = [
+  ...components37.matchAll(/\.player-sources-filter\.focused\s*\{([^}]*)\}/g)
+].map((match) => match[1]);
+assert.ok(filterFocusBlocks.length > 0, "components-37.css must style the focused source filter");
+const filterFocusBlock = filterFocusBlocks.find((block) => /box-shadow/.test(block)) || "";
+assert.doesNotMatch(
+  filterFocusBlock,
+  /box-shadow:\s*none/,
+  "focused source filter must not cancel the focus ring"
+);
+assert.match(
+  filterFocusBlock,
+  /box-shadow:\s*0 0 0 min\(0\.21vw, 4px\) var\(--player-focus-ring\)/,
+  "focused source filter must use the player focus ring like the top buttons"
+);
 
 // Sources chips: Left/Right select the filter right away, Down enters the list from its first result.
 sources.sourcesFocus = { zone: "filter", index: 0 };
