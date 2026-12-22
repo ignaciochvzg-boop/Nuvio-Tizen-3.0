@@ -20,8 +20,10 @@ import {
 } from "../../core/player/sourceFallback.js";
 import {
   SUBTITLE_APPEARANCE_DEFAULTS,
-  normalizeSubtitleAppearance
+  normalizeSubtitleAppearance,
+  normalizeSubtitleFontId
 } from "../../core/player/subtitleAppearance.js";
+import { SubtitleFontStore } from "../../core/player/subtitleFonts.js";
 import {
   AUTO_SYNC_DEFAULT_TOLERANCE_MS,
   AUTO_SYNC_TOLERANCE_OPTIONS_MS
@@ -37,7 +39,7 @@ const KEY = "playerSettings";
 
 export const MIN_POST_PLAY_MOVIE_THRESHOLD_PERCENT = 80;
 export const MAX_POST_PLAY_MOVIE_THRESHOLD_PERCENT = 100;
-export const DEFAULT_POST_PLAY_MOVIE_THRESHOLD_PERCENT = 90;
+export const DEFAULT_POST_PLAY_MOVIE_THRESHOLD_PERCENT = 96;
 
 const DEFAULTS = {
   autoplayNextEpisode: false,
@@ -69,7 +71,6 @@ const DEFAULTS = {
   // chapters panel. Chapters still feed skip intro when it is off.
   chaptersEnabled: false,
   chapterTitleEnabled: true,
-  subtitleRenderMode: "native",
   subtitleStyle: {
     fontSize: 100,
     textColor: "#FFFFFF",
@@ -87,7 +88,6 @@ const DEFAULTS = {
     showOnlyPreferredLanguages: false,
     autoSyncEnabled: true,
     autoSyncToleranceMs: AUTO_SYNC_DEFAULT_TOLERANCE_MS,
-    autoSyncThorough: true,
     hdrStyleEnabled: false,
     hdrTextColor: "#FFFFFF",
     hdrBrightness: HDR_BRIGHTNESS_DEFAULT,
@@ -111,7 +111,9 @@ const DEFAULTS = {
   // rules only, FULL = rules plus a Range probe per visible link.
   hideUnplayableStreamsMode: "FULL",
   streamAutoPlayTimeoutSeconds: 3,
-  // Android "Fallback to next matching source on failure" (device-local, not synced).
+  // Android "Fallback to next matching source on failure" (synced like Android).
+  streamAutoPlayNextEpisodeFallbackEnabled: true,
+  preloadNextEpisodeSources: false,
   streamAutoPlayFallbackOnFailure: false,
   streamAutoPlayFallbackMaxSources: SOURCE_FALLBACK_MAX_SOURCES_DEFAULT,
   streamAutoPlayFallbackStartupTimeoutSeconds: SOURCE_STARTUP_TIMEOUT_SECONDS_DEFAULT
@@ -320,6 +322,9 @@ export function normalizePlayerSettings(settings = {}) {
   subtitleStyle.verticalOffsetContract = SUBTITLE_VERTICAL_OFFSET_CONTRACT;
   subtitleStyle.textOpacity = normalizeSubtitleTextOpacity(subtitleStyle.textOpacity);
   Object.assign(subtitleStyle, normalizeSubtitleAppearance(subtitleStyle));
+  subtitleStyle.fontId = normalizeSubtitleFontId(
+    SubtitleFontStore.get().currentId(subtitleStyle.fontId)
+  );
   let preferredLanguage = normalizeSelectableSubtitleLanguageCode(
     subtitleStyle.preferredLanguage ?? persistentSettings.subtitleLanguage,
     DEFAULTS.subtitleStyle.preferredLanguage
@@ -411,6 +416,9 @@ export function normalizePlayerSettings(settings = {}) {
     hideUnplayableStreamsMode: normalizeHideUnplayableStreamsMode(
       persistentSettings.hideUnplayableStreamsMode ?? DEFAULTS.hideUnplayableStreamsMode
     ),
+    streamAutoPlayNextEpisodeFallbackEnabled:
+      persistentSettings.streamAutoPlayNextEpisodeFallbackEnabled !== false,
+    preloadNextEpisodeSources: persistentSettings.preloadNextEpisodeSources === true,
     streamAutoPlayFallbackOnFailure: persistentSettings.streamAutoPlayFallbackOnFailure === true,
     streamAutoPlayFallbackMaxSources: normalizeIntInRange(
       persistentSettings.streamAutoPlayFallbackMaxSources,
@@ -481,7 +489,6 @@ export function normalizePlayerSettings(settings = {}) {
       autoSyncEnabled: subtitleStyle.autoSyncEnabled === true,
       autoSyncToleranceMs: normalizeAutoSyncToleranceMs(subtitleStyle),
       autoSyncToleranceChosen: subtitleStyle.autoSyncToleranceChosen === true,
-      autoSyncThorough: subtitleStyle.autoSyncThorough !== false,
       hdrStyleEnabled: subtitleStyle.hdrStyleEnabled === true,
       hdrTextColor: normalizeHdrTextColor(subtitleStyle.hdrTextColor),
       hdrBrightness: normalizeHdrBrightness(subtitleStyle.hdrBrightness),
@@ -511,7 +518,21 @@ const store = createProfileScopedStore({
 // changes and storage clears remain visible without an invalidation protocol.
 let cachedRead = null;
 
-function getPlayerSettingsForProfile(profileId) {
+function deepFreezeValue(value) {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) {
+    return value;
+  }
+  Object.freeze(value);
+  Object.keys(value).forEach((key) => deepFreezeValue(value[key]));
+  return value;
+}
+
+// Built on the first read-only hit so mutable get() callers never pay for it.
+function cachedSnapshot(entry) {
+  return entry.snapshot || (entry.snapshot = deepFreezeValue(JSON.parse(entry.value)));
+}
+
+function getPlayerSettingsForProfile(profileId, { readOnly = false } = {}) {
   const normalizedProfileId =
     String(profileId ?? ProfileManager.getActiveProfileId() ?? "1").trim() || "1";
   let raw;
@@ -519,11 +540,13 @@ function getPlayerSettingsForProfile(profileId) {
     raw = localStorage.getItem(KEY);
   } catch (_) {
     cachedRead = null;
-    return store.getForProfile(normalizedProfileId);
+    const value = store.getForProfile(normalizedProfileId);
+    return readOnly ? deepFreezeValue(JSON.parse(JSON.stringify(value))) : value;
   }
   if (cachedRead && cachedRead.profileId === normalizedProfileId && cachedRead.raw === raw) {
-    // Callers can mutate nested settings without changing subsequent reads.
-    return JSON.parse(cachedRead.value);
+    // Hot read-only callers share one frozen snapshot; mutating callers still
+    // get an independent copy so nested edits cannot leak into later reads.
+    return readOnly ? cachedSnapshot(cachedRead) : JSON.parse(cachedRead.value);
   }
   cachedRead = null;
   const value = store.getForProfile(normalizedProfileId);
@@ -535,12 +558,25 @@ function getPlayerSettingsForProfile(profileId) {
       persisted !== null &&
       JSON.stringify(JSON.parse(persisted)?.profiles?.[normalizedProfileId]) === serializedValue
     ) {
-      cachedRead = { profileId: normalizedProfileId, raw: persisted, value: serializedValue };
+      cachedRead = {
+        profileId: normalizedProfileId,
+        raw: persisted,
+        value: serializedValue,
+        snapshot: null
+      };
     }
   } catch (_) {
     // Storage may be unavailable; retain the existing uncached behavior.
   }
-  return value;
+  if (!readOnly) {
+    return value;
+  }
+  if (cachedRead) {
+    return cachedSnapshot(cachedRead);
+  }
+  // Storage could not be memoized on this call (for example it changed while
+  // migrating); return a frozen copy without caching it.
+  return deepFreezeValue(JSON.parse(JSON.stringify(value)));
 }
 
 function isSubtitleLanguageChoice(language) {
@@ -570,6 +606,12 @@ export const PlayerSettingsStore = {
 
   get() {
     return getPlayerSettingsForProfile();
+  },
+
+  // Frozen read-only views for hot paths (player ticks). Repeated reads of an
+  // unchanged profile reuse one object with no JSON clone per call.
+  getSnapshot() {
+    return getPlayerSettingsForProfile(undefined, { readOnly: true });
   },
 
   replaceForProfile(profileId, nextValue, options = {}) {

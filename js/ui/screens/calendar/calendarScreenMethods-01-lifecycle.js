@@ -1,4 +1,5 @@
 /* eslint-disable no-unused-vars */
+import { requestAppExit } from "../../navigation/appExit.js";
 import * as internals from "./calendarScreen.js";
 
 export function createCalendarScreenMethods01() {
@@ -282,7 +283,7 @@ export function createCalendarScreenMethods01() {
         event?.preventDefault?.();
         const focused = this.getFocusedNode();
         if (this.isSidebarNode(focused)) {
-          Platform.exitApp();
+          requestAppExit();
           return;
         }
         if (focused?.closest?.(".calendar-header")) {
@@ -356,6 +357,14 @@ export function createCalendarScreenMethods01() {
       }
       if ([37, 38, 39, 40].includes(code)) {
         if (!allowDpadRepeat(this, event, { horizontalMs: 80, verticalMs: 112 })) {
+          return;
+        }
+        if (this.handleCalendarDpadNavigation(code, focused)) {
+          event?.preventDefault?.();
+          const next = this.getFocusedNode();
+          if (next) {
+            this.scrollCalendarNode(next);
+          }
           return;
         }
         if (ScreenUtils.handleDpadNavigation(event, this.container, ".focusable")) {

@@ -44,7 +44,11 @@ export { TmdbService } from "../../../core/tmdb/tmdbService.js";
 
 export { TmdbMetadataService } from "../../../core/tmdb/tmdbMetadataService.js";
 
-export { supportsMembershipFor } from "../../../core/tracking/trackingLibraryMembership.js";
+export {
+  supportsMembershipFor,
+  toggleMembershipSelection,
+  membershipHasSavedItemForSource
+} from "../../../core/tracking/trackingLibraryMembership.js";
 
 export { TmdbSettingsStore } from "../../../data/local/tmdbSettingsStore.js";
 

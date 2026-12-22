@@ -204,6 +204,9 @@ export function createHomeScreenMethods02() {
         // Camera-follow callers must honor the same immediate policy as focus moves.
         this.cancelScrollAnimation(container, axis);
         container[property] = nextValue;
+        if (axis === "y") {
+          this.onHomeViewportVerticalScrollFrame?.(container, nextValue);
+        }
         return;
       }
       const startValue = Number(container[property] || 0);
@@ -214,6 +217,9 @@ export function createHomeScreenMethods02() {
         // back to the right and never settle (Fase 15, hipótesis 3).
         this.cancelScrollAnimation(container, axis);
         container[property] = nextValue;
+        if (axis === "y") {
+          this.onHomeViewportVerticalScrollFrame?.(container, nextValue);
+        }
         return;
       }
       const prefersReducedMotion = globalThis?.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
@@ -228,6 +234,9 @@ export function createHomeScreenMethods02() {
       if (prefersReducedMotion || effectiveDuration <= 0) {
         this.cancelScrollAnimation(container, axis);
         container[property] = nextValue;
+        if (axis === "y") {
+          this.onHomeViewportVerticalScrollFrame?.(container, nextValue);
+        }
         return;
       }
 
@@ -265,6 +274,9 @@ export function createHomeScreenMethods02() {
         if (nextRounded !== lastWrittenPosition) {
           container[property] = nextRounded;
           lastWrittenPosition = nextRounded;
+          if (axis === "y") {
+            this.onHomeViewportVerticalScrollFrame?.(container, nextRounded);
+          }
         }
         if (progress < 1) {
           existing[key] = requestAnimationFrame(tick);
@@ -299,6 +311,9 @@ export function createHomeScreenMethods02() {
       if (prefersReducedMotion) {
         this.cancelScrollAnimation(container, axis);
         container[property] = nextValue;
+        if (axis === "y") {
+          this.onHomeViewportVerticalScrollFrame?.(container, nextValue);
+        }
         return;
       }
 
@@ -388,6 +403,9 @@ export function createHomeScreenMethods02() {
             container[property] = targetPos;
             state.lastWrittenPosition = targetPos;
           }
+          if (axis === "y") {
+            this.onHomeViewportVerticalScrollFrame?.(container, targetPos);
+          }
           existing[key] = null;
           springMap.set(container, existing);
           this.untrackScrollContainerIfIdle?.(container);
@@ -398,6 +416,9 @@ export function createHomeScreenMethods02() {
         if (nextRounded !== state.lastWrittenPosition) {
           container[property] = nextRounded;
           state.lastWrittenPosition = nextRounded;
+          if (axis === "y") {
+            this.onHomeViewportVerticalScrollFrame?.(container, nextRounded);
+          }
         }
 
         state.raf = requestAnimationFrame(tick);

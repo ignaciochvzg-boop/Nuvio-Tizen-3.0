@@ -71,6 +71,8 @@ export { MdbListSettingsStore } from "../../../data/local/mdbListSettingsStore.j
 
 export { AnimeSkipSettingsStore } from "../../../data/local/animeSkipSettingsStore.js";
 
+export { AudioSyncSettingsStore } from "../../../data/local/audioSyncSettingsStore.js";
+
 export {
   DEBRID_SETTINGS_DEFAULTS,
   DEBRID_SORT_PROFILES,
@@ -276,7 +278,6 @@ export {
   normalizeTmdbLanguageCode,
   labelForSubtitlePlaybackLanguage,
   subtitleLanguageOptionCode,
-  renderModeLabel,
   escapeSelector,
   plannedSubtitle,
   focusKeySelector,

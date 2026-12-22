@@ -165,6 +165,7 @@ function buildWebOsIndexHtml({ webOsScriptPath = "" } = {}) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <title>${appName}</title>
+  <link rel="preload" as="image" href="assets/brand/ic_splash_logo.webp" />
   <script src="assets/runtime/webos-timezone-shim.js"></script>
   <script src="assets/runtime/legacy-features.js"></script>
   <link rel="stylesheet" href="css/bundle.css" />
@@ -267,7 +268,12 @@ async function stageService() {
     cp(
       path.join(webOsServiceSourceDir, "runtime", "media-http.cjs"),
       path.join(serviceStageDir, "runtime", "media-http.cjs")
-    )
+    ),
+    cp(
+      path.join(rootDir, "services", "tizen", "runtime", "usenet-provider-tune.cjs"),
+      path.join(serviceStageDir, "runtime", "usenet-provider-tune.cjs")
+    ),
+    cp(path.join(rootDir, "services", "plugin-ca.pem"), path.join(serviceStageDir, "plugin-ca.pem"))
   ]);
 
   await build({

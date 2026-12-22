@@ -12,7 +12,7 @@ import {
   isFollowedLibraryEntry,
   isSeriesLikeContentType,
   isServerContentId,
-  isSimklPausedOrDroppedEntry,
+  isPausedOrDroppedEntry,
   releaseStartYear,
   videoSeriesId
 } from "../../../core/tracking/libraryEntryFilters.js";
@@ -25,20 +25,21 @@ export const PREMIERE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const PREMIERE_CACHE_VERSION = 1;
 const PREMIERE_CACHE_MAX_ENTRIES = 200;
 
-function profileId() {
-  return String(ProfileManager.getActiveProfileId() || "1");
+function profileId(explicit = null) {
+  return String(explicit ?? ProfileManager.getActiveProfileId() ?? "1");
 }
 
-export function readLibraryPremiereCache() {
+export function readLibraryPremiereCache(profileIdValue = null) {
   const all = LocalStore.get(LIBRARY_PREMIERE_CACHE_KEY, {});
-  const bucket = all && typeof all === "object" ? all[profileId()] : null;
+  const key = profileId(profileIdValue);
+  const bucket = all && typeof all === "object" ? all[key] : null;
   return bucket?.version === PREMIERE_CACHE_VERSION && Array.isArray(bucket.entries)
     ? bucket.entries
     : [];
 }
 
-export function writeLibraryPremiereCache(entries = []) {
-  const key = profileId();
+export function writeLibraryPremiereCache(entries = [], profileIdValue = null) {
+  const key = profileId(profileIdValue);
   const all = LocalStore.get(LIBRARY_PREMIERE_CACHE_KEY, {});
   const next = all && typeof all === "object" ? { ...all } : {};
   next[key] = {
@@ -52,8 +53,22 @@ export function writeLibraryPremiereCache(entries = []) {
   LocalStore.set(LIBRARY_PREMIERE_CACHE_KEY, Object.fromEntries(trimmed));
 }
 
-export function clearLibraryPremiereCache() {
-  LocalStore.remove(LIBRARY_PREMIERE_CACHE_KEY);
+export function clearLibraryPremiereCache(profileIdValue = null) {
+  const all = LocalStore.get(LIBRARY_PREMIERE_CACHE_KEY, {});
+  if (!all || typeof all !== "object") {
+    return;
+  }
+  const key = profileId(profileIdValue);
+  if (!Object.prototype.hasOwnProperty.call(all, key)) {
+    return;
+  }
+  const next = { ...all };
+  delete next[key];
+  if (Object.keys(next).length) {
+    LocalStore.set(LIBRARY_PREMIERE_CACHE_KEY, next);
+  } else {
+    LocalStore.remove(LIBRARY_PREMIERE_CACHE_KEY);
+  }
 }
 
 function releaseTimeMs(value) {
@@ -99,7 +114,7 @@ export function libraryPremiereCandidates({
         !isSeriesLikeContentType(entry?.type || entry?.apiType) ||
         isServerContentId(id) ||
         !isFollowedLibraryEntry(entry) ||
-        isSimklPausedOrDroppedEntry(entry)
+        isPausedOrDroppedEntry(entry)
       ) {
         return false;
       }
@@ -152,6 +167,7 @@ export function buildLibraryPremiereCacheEntry(entry = {}, meta = null, now = Da
       releaseInfo: String(meta?.releaseInfo || entry.releaseInfo || ""),
       genres: Array.isArray(meta?.genres) ? meta.genres.filter(Boolean) : [],
       imdbRating: numberOrNull(meta?.imdbRating ?? meta?.imdb_rating),
+      language: String(meta?.language || ""),
       imdbId: entry.imdbId || meta?.imdbId || null,
       tmdbId: entry.tmdbId ?? meta?.tmdbId ?? null,
       traktId: entry.traktId ?? meta?.traktId ?? null
@@ -159,8 +175,8 @@ export function buildLibraryPremiereCacheEntry(entry = {}, meta = null, now = Da
     video: video
       ? {
           id: String(video.id || ""),
-          title: String(video.title || ""),
-          overview: String(video.overview || ""),
+          title: String(video.title || meta?.episodeTitle || ""),
+          overview: String(video.overview || meta?.episodeDescription || ""),
           thumbnail: video.thumbnail || null,
           released: String(video.released || ""),
           runtimeMinutes: numberOrNull(video.runtimeMinutes ?? video.runtime),
@@ -214,6 +230,7 @@ export function premiereCardFromCache(entry = {}, { now = Date.now(), showUnaire
     releaseInfo: series.releaseInfo || "",
     genres: series.genres || [],
     imdbRating: series.imdbRating || null,
+    language: series.language || "",
     episodeImdbRating: entry.video.imdbRating || null,
     runtimeMinutes: entry.video.runtimeMinutes || 0,
     imdbId: series.imdbId || null,
@@ -231,8 +248,12 @@ function normalizedName(value) {
     .trim();
 }
 
-export function hasLibraryPremiereCache({ now = Date.now(), showUnaired = true } = {}) {
-  return readLibraryPremiereCache().some((entry) =>
+export function hasLibraryPremiereCache({
+  now = Date.now(),
+  showUnaired = true,
+  profileId: profileIdValue = null
+} = {}) {
+  return readLibraryPremiereCache(profileIdValue).some((entry) =>
     Boolean(premiereCardFromCache(entry, { now, showUnaired }))
   );
 }
@@ -266,6 +287,12 @@ export function buildLibraryPremiereCards(
     });
 }
 
+const refreshedThisLaunch = new Set();
+
+export function __resetLibraryPremiereLaunchRefreshForTests() {
+  refreshedThisLaunch.clear();
+}
+
 export async function refreshLibraryPremiereEntries({
   candidates = [],
   entries = [],
@@ -277,9 +304,15 @@ export async function refreshLibraryPremiereEntries({
   const byId = new Map(
     (Array.isArray(entries) ? entries : []).map((entry) => [String(entry.id), entry])
   );
+  // Android d9cd4d40: the card's enrichment is fetched again once per app start and after a day.
   const stale = candidates.filter((entry) => {
     const cached = byId.get(String(entry.id));
-    return !cached || !cached.video || now - Number(cached.fetchedAt || 0) > PREMIERE_CACHE_TTL_MS;
+    return (
+      !cached ||
+      !cached.video ||
+      !refreshedThisLaunch.has(String(entry.id)) ||
+      now - Number(cached.fetchedAt || 0) > PREMIERE_CACHE_TTL_MS
+    );
   });
   if (stale.length && typeof fetchMeta === "function") {
     await mapWithConcurrency(stale, 3, async (entry) => {
@@ -293,6 +326,7 @@ export async function refreshLibraryPremiereEntries({
       const cached = buildLibraryPremiereCacheEntry(entry, meta, now);
       if (cached) {
         byId.set(String(entry.id), cached);
+        refreshedThisLaunch.add(String(entry.id));
       }
     });
   }

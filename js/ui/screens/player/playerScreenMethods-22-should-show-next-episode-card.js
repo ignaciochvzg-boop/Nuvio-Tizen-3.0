@@ -78,7 +78,7 @@ export function createPlayerScreenMethods22() {
       ) {
         return false;
       }
-      const settings = PlayerSettingsStore.get();
+      const settings = PlayerSettingsStore.getSnapshot();
       return shouldShowNextEpisodeCardRule({
         positionSeconds: position,
         durationSeconds: duration,
@@ -108,7 +108,7 @@ export function createPlayerScreenMethods22() {
       if (!this.isNaturalPlaybackCompletionEligible(durationSeconds)) {
         return false;
       }
-      const settings = PlayerSettingsStore.get();
+      const settings = PlayerSettingsStore.getSnapshot();
       const leadSeconds = Math.min(30, Math.max(10, Number(settings.streamAutoPlayTimeoutSeconds) || 0));
       const postCreditsSkipStart = postCreditsSkipStartSeconds(settings.skipIntroEnabled ? this.skipIntervals : [], durationSeconds);
       return (
@@ -162,7 +162,8 @@ export function createPlayerScreenMethods22() {
       if (!nextEpisode?.videoId || !isSeriesItemType(itemType) || nextEpisode.hasAired === false) {
         return;
       }
-      if (!force && !this.shouldPrefetchNextEpisodeStreams()) {
+      // Android searches ahead only with "Preload Next Episode Sources" on.
+      if (!force && (PlayerSettingsStore.getSnapshot().preloadNextEpisodeSources !== true || !this.shouldPrefetchNextEpisodeStreams())) {
         return;
       }
       const priorityBingeGroup = this.getCurrentStreamBingeGroup();

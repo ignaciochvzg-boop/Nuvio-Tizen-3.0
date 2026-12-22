@@ -56,6 +56,8 @@ export function createPlayerControllerMethods09() {
         this.configureAvPlayBuffering();
       } catch (error) {
         this.lastPlaybackErrorCode = this.mapAvPlayErrorToMediaCode([error?.name, error?.message].filter(Boolean).join(": ") || error);
+        this.cancelProxyRedirectObservation?.();
+        this.cancelProxyRedirectObservation = null;
         this.teardownAvPlay();
         this.playbackEngine = "none";
         return false;
@@ -170,6 +172,8 @@ export function createPlayerControllerMethods09() {
             this.avplayReady = false;
             this.avplayPlaybackStarted = false;
             this.avplayPreparedHandled = false;
+            this.cancelProxyRedirectObservation?.();
+            this.cancelProxyRedirectObservation = null;
             // Close the native session on completion so the TV leaves HDR while
             // post-play is shown; the final frame is not retained without
             // setVideoStillMode().
@@ -234,6 +238,8 @@ export function createPlayerControllerMethods09() {
             if (this.avplayPlaybackStarted) {
               this.avplayPlaybackStarted = false;
               this.avplayPreparedHandled = false;
+              this.cancelProxyRedirectObservation?.();
+              this.cancelProxyRedirectObservation = null;
               this.closeNativeAvPlaySession(avplay, { clearListener: false });
             }
             this.emitVideoEvent("error", {
@@ -314,6 +320,8 @@ export function createPlayerControllerMethods09() {
         this.lastPlaybackErrorCode = this.mapAvPlayErrorToMediaCode(errorValue);
         this.isPlaying = false;
         this.syncPlaybackKeepAwake();
+        this.cancelProxyRedirectObservation?.();
+        this.cancelProxyRedirectObservation = null;
         this.teardownAvPlay();
         this.playbackEngine = "none";
         this.emitVideoEvent("error", {

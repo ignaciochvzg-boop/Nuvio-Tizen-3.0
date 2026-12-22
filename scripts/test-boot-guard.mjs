@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -107,9 +107,13 @@ function createHarness({
 
   const requests = [];
   const keyListeners = [];
+  const frames = [];
   const window = {
     addEventListener(type, listener) {
       if (type === "keydown") keyListeners.push(listener);
+    },
+    removeEventListener(type, listener) {
+      if (type === "keydown") assert.equal(keyListeners[0], listener);
     },
     clearTimeout() {},
     console: {
@@ -138,10 +142,11 @@ function createHarness({
   };
 
   if (launchIntro) {
-    window.XMLHttpRequest = function FakeRequest() {
-      requests.push(this);
-      this.open = () => {};
-      this.send = () => {};
+    window.requestAnimationFrame = (callback) => frames.push(callback);
+    window.Image = function FakeImage() {
+      const image = document.createElement("img");
+      requests.push(image);
+      return image;
     };
   }
 
@@ -156,7 +161,8 @@ function createHarness({
     timers,
     window,
     requests,
-    keyListeners
+    keyListeners,
+    frames
   };
 }
 
@@ -382,53 +388,194 @@ test("direct Home keeps the splash until its loading gate releases or another ro
 
 const MODERN_TV = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5) Chrome/85.0.4183.93 TV Safari/537.36";
 
-test("the launch intro holds the splash and keys until the animation completes", () => {
-  const { document, guard, timers, window, requests, keyListeners } = createHarness({
+test("every launch WebP frame is full-canvas and overwrites without blending", async () => {
+  // Partial animated WebP frames that alpha-blend over the previous canvas can
+  // leave pale ghost trails on Tizen 5 / older webOS. Keep whole-canvas frames
+  // with no-blend so every frame replaces the previous artwork cleanly.
+  const brandDir = path.join(rootDir, "assets", "brand");
+  const files = (await readdir(brandDir)).filter((name) => /^splash.*\.webp$/.test(name));
+  assert.equal(files.length, 6);
+  for (const file of files) {
+    const webp = await readFile(path.join(brandDir, file));
+    const icon = await readFile(path.join(brandDir, file.replace("splash", "ic_splash_logo")));
+    let frames = 0;
+    let totalDuration = 0;
+    for (let offset = 12; offset < webp.length;) {
+      const size = webp.readUInt32LE(offset + 4);
+      if (webp.toString("ascii", offset, offset + 4) === "ANMF") {
+        const header = offset + 8;
+        const x = webp.readUIntLE(header, 3) * 2;
+        const y = webp.readUIntLE(header + 3, 3) * 2;
+        const width = webp.readUIntLE(header + 6, 3) + 1;
+        const height = webp.readUIntLE(header + 9, 3) + 1;
+        const duration = webp.readUIntLE(header + 12, 3);
+        const flags = webp[header + 15];
+        const subchunk = webp.toString("ascii", header + 16, header + 20);
+        assert.equal(x, 0, `${file} frame ${frames} x offset`);
+        assert.equal(y, 0, `${file} frame ${frames} y offset`);
+        assert.equal(width, 512, `${file} frame ${frames} width`);
+        assert.equal(height, 352, `${file} frame ${frames} height`);
+        assert.equal(flags & 2, 2, `${file} frame ${frames} must use no-blend`);
+        assert.equal(flags & 1, 0, `${file} frame ${frames} must not dispose`);
+        assert.equal(subchunk, frames === 0 ? "VP8 " : "VP8L", `${file} frame ${frames} encoding`);
+        if (frames === 0) {
+          assert.ok(webp.subarray(header + 16, header + size).equals(icon.subarray(12)), file);
+        }
+        // Round absolute timestamps to avoid accumulating 17 ms rounding drift.
+        const expected =
+          frames === 0
+            ? 68
+            : Math.round(((frames + 1) * 1000) / 60) - Math.round((frames * 1000) / 60);
+        assert.equal(duration, expected, `${file} frame ${frames} duration`);
+        frames += 1;
+        totalDuration += duration;
+      }
+      offset += 8 + size + (size % 2);
+    }
+    assert.equal(frames, 72, `${file} frame count`);
+    assert.equal(totalDuration, 1251, `${file} intro duration`);
+  }
+});
+
+function driveFrames(frames, count, start = 400, interval = 16.67) {
+  for (let i = 0; i < count; i++) {
+    frames.shift()(start + i * interval);
+  }
+}
+
+test("the intro waits for Home, steady frames and the last WebP frame before fading", () => {
+  const { document, guard, timers, requests, keyListeners, frames } = createHarness({
     launchIntro: true,
     userAgent: MODERN_TV
   });
   const splash = document.getElementById("nuvio-startup-splash");
-  assert.equal(splash.className, "is-launch-intro");
-  const script = document.body.children.find((child) => child.tagName === "SCRIPT");
-  assert.equal(script.src, "assets/libs/lottie_light.min.js");
-
-  const listeners = {};
-  window.lottie = {
-    loadAnimation: () => ({
-      addEventListener: (type, callback) => (listeners[type] = callback),
-      play() {},
-      setSubframe() {},
-      getDuration: () => 1.2,
-      destroy() {}
-    })
-  };
-  requests[0].responseText = "{}";
-  requests[0].onload();
-  script.onload();
-  timers.find((timer) => timer.delay === 350).callback();
-  assert.equal(splash.className, "is-launch-intro is-launch-intro-playing");
-
+  assert.match(splash.innerHTML, /ic_splash_logo/);
   let blocked = 0;
   const key = (keyCode) =>
     keyListeners[0]({ keyCode, preventDefault: () => blocked++, stopPropagation() {} });
   key(13);
   key(10009);
   assert.equal(blocked, 1);
-
-  guard.ready();
+  guard.ready(true);
+  assert.equal(frames.length, 0);
+  guard.ready(false);
+  guard.ready(false);
+  assert.equal(frames.length, 1);
+  driveFrames(frames, 10, 0);
+  assert.equal(requests[0].src, undefined);
+  driveFrames(frames, 9);
+  assert.equal(requests[0].src, undefined);
+  driveFrames(frames, 1, 550);
+  assert.equal(requests[0].src, "assets/brand/splash.webp");
+  assert.equal(requests[0].parentNode, splash);
+  requests[0].onload();
+  assert.equal(splash.className, "is-launch-intro is-launch-intro-playing");
   assert.equal(guard.isSplashVisible(), true);
-  listeners.complete();
+  timers.find((timer) => timer.delay === 1350).callback();
   assert.equal(splash.className, "is-launch-intro is-launch-intro-done");
   assert.equal(guard.isSplashVisible(), false);
   key(13);
   assert.equal(blocked, 1);
 });
 
-test("a launch intro that cannot load falls back to the plain splash", () => {
-  const { document, requests } = createHarness({ launchIntro: true, userAgent: MODERN_TV });
+test("the launch intro plays the selected launcher icon WebP", () => {
+  const { document, guard, requests, frames } = createHarness({
+    launchIntro: true,
+    userAgent: MODERN_TV,
+    storage: { appIconOption: "arctic_blue" }
+  });
   const splash = document.getElementById("nuvio-startup-splash");
-  requests[0].onerror();
-  assert.equal(splash.className, "");
+  assert.match(splash.innerHTML, /assets\/brand\/ic_splash_logo_arctic_blue\.webp/);
+  guard.ready();
+  driveFrames(frames, 10, 400, 16.67);
+  assert.equal(requests[0].src, "assets/brand/splash_arctic_blue.webp");
+
+  const quoted = createHarness({
+    launchIntro: true,
+    userAgent: MODERN_TV,
+    storage: { appIconOption: '"rose_gold"' }
+  });
+  assert.match(
+    quoted.document.getElementById("nuvio-startup-splash").innerHTML,
+    /ic_splash_logo_rose_gold\.webp/
+  );
+  quoted.guard.ready();
+  driveFrames(quoted.frames, 10, 400, 16.67);
+  assert.equal(quoted.requests[0].src, "assets/brand/splash_rose_gold.webp");
+});
+
+test("static launch and unknown selections use the launcher icon artwork", () => {
+  const staticHarness = createHarness({
+    launchIntro: true,
+    userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 3.0) Chrome/47.0.2526.69 TV Safari/537.36",
+    storage: { appIconOption: "emerald" }
+  });
+  const staticSplash = staticHarness.document.getElementById("nuvio-startup-splash");
+  assert.equal(staticSplash.className, "is-launch-intro is-launch-intro-static");
+  assert.match(staticSplash.innerHTML, /assets\/brand\/ic_splash_logo_emerald\.webp/);
+  assert.equal(staticHarness.requests.length, 0);
+
+  const fallback = createHarness({
+    launchIntro: true,
+    userAgent: MODERN_TV,
+    storage: { appIconOption: "not-a-real-icon" }
+  });
+  assert.match(
+    fallback.document.getElementById("nuvio-startup-splash").innerHTML,
+    /assets\/brand\/ic_splash_logo\.webp/
+  );
+  fallback.guard.ready();
+  driveFrames(fallback.frames, 10, 400, 16.67);
+  assert.equal(fallback.requests[0].src, "assets/brand/splash.webp");
+});
+
+test("a busy webOS startup releases the static icon without playing a late animation", () => {
+  const { document, guard, requests, timers, frames } = createHarness({
+    launchIntro: true,
+    userAgent: "Mozilla/5.0 (Web0S; Linux/SmartTV) Chrome/132.0.6834.207",
+    extraWindow: { webOSSystem: {} }
+  });
+  guard.ready();
+  driveFrames(frames, 20, 400, 33);
+  timers.find((timer) => timer.delay === 3000).callback();
+  driveFrames(frames, 1, 3020);
+  assert.equal(frames.length, 0);
+  assert.equal(requests[0].src, undefined);
+  assert.equal(
+    document.getElementById("nuvio-startup-splash").className,
+    "is-launch-intro is-launch-intro-static"
+  );
+  assert.equal(guard.isSplashVisible(), false);
+});
+
+test("a screen with no steady frames keeps the icon when Home releases the splash", () => {
+  const { guard, timers, frames } = createHarness({ launchIntro: true, userAgent: MODERN_TV });
+  guard.ready(true);
+  assert.equal(guard.isSplashVisible(), true);
+  assert.equal(timers.length, 0);
+  guard.ready(false);
+  timers.find((timer) => timer.delay === 3000).callback();
+  assert.equal(guard.isSplashVisible(), false);
+  assert.equal(frames.length, 1);
+});
+
+test("a failed or timed-out image cannot restart the intro", () => {
+  for (const timeout of [false, true]) {
+    const { guard, timers, frames, requests } = createHarness({
+      launchIntro: true,
+      userAgent: MODERN_TV
+    });
+    guard.ready();
+    driveFrames(frames, 10);
+    if (timeout) timers.at(-1).callback();
+    else requests[0].onerror();
+    assert.equal(guard.isSplashVisible(), false);
+    requests[0].onload();
+    assert.equal(
+      timers.some((timer) => timer.delay === 1350),
+      false
+    );
+  }
 });
 
 test("without the Startup Splash only the launch frame shows and Home keeps its loader", () => {
@@ -446,12 +593,12 @@ test("without the Startup Splash only the launch frame shows and Home keeps its 
   assert.equal(timers.at(-1).delay, 400);
 });
 
-test("TVs confirmed slow and old engines show the icon without loading the player", () => {
+test("TVs confirmed slow and old engines show the icon without loading the animation", () => {
   const slow = { tier: "constrained", slowSessions: 2, at: Date.now() };
   const cases = [
     { userAgent: MODERN_TV, storage: { "nuvio.tvMeasuredTier": JSON.stringify(slow) } },
     { userAgent: MODERN_TV, storage: { "nuvio.debug.forceTvTier": "constrained" } },
-    { userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 3.0) Chrome/46.0.2490.76 TV Safari/537.36" }
+    { userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 3.0) Chrome/47.0.2526.69 TV Safari/537.36" }
   ];
   for (const options of cases) {
     const { document, guard, requests } = createHarness({ launchIntro: true, ...options });
@@ -474,6 +621,34 @@ test("TVs confirmed slow and old engines show the icon without loading the playe
     storage: { "nuvio.tvMeasuredTier": JSON.stringify(stale) }
   });
   assert.equal(requests.length, 1);
+});
+
+test("a Samsung TV without a Chrome token still plays the intro", () => {
+  const { document, guard, requests, frames } = createHarness({
+    launchIntro: true,
+    userAgent:
+      "Mozilla/5.0 (SMART-TV; LINUX; Tizen 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/5.0 TV Safari/537.36"
+  });
+  assert.equal(
+    document.getElementById("nuvio-startup-splash").className,
+    "is-launch-intro is-launch-intro-animate"
+  );
+  guard.ready();
+  driveFrames(frames, 10, 400, 16.67);
+  assert.equal(requests[0].src, "assets/brand/splash.webp");
+});
+
+test("a pre-2018 Samsung TV without a Chrome token keeps the static icon", () => {
+  const { document, requests } = createHarness({
+    launchIntro: true,
+    userAgent:
+      "Mozilla/5.0 (SMART-TV; LINUX; Tizen 3.0) AppleWebKit/537.36 (KHTML, like Gecko) Version/5.0 TV Safari/537.36"
+  });
+  assert.equal(
+    document.getElementById("nuvio-startup-splash").className,
+    "is-launch-intro is-launch-intro-static"
+  );
+  assert.equal(requests.length, 0);
 });
 
 test("a launch that opens content or asks for reduced motion keeps the regular splash", () => {

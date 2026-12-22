@@ -40,7 +40,7 @@ function escapeHtml(value) {
 
 export const CatalogOrderScreen = {
   async mount() {
-    if (ExperienceModeStore.isEssential()) {
+    if (ExperienceModeStore.isEssential() || !addonRepository.canEdit()) {
       await Router.navigate("plugin", {}, { replaceHistory: true, skipStackPush: true });
       return;
     }

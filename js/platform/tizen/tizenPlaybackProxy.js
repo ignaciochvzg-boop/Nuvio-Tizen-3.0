@@ -1,4 +1,5 @@
 import { createPlaybackProxyRedirectTrace } from "../playbackProxyRedirectTrace.js";
+import { normalizeHttpHeaderEntries } from "../../core/player/httpHeaderValidation.js";
 import { TizenEngineFsService } from "./tizenEngineFsService.js";
 import {
   TizenPlaybackHeadersService,
@@ -14,6 +15,11 @@ const NATIVE_AVPLAY_REQUEST_HEADERS = new Set(["cookie", "user-agent"]);
 const HLS_BROWSER_RESTRICTED_HEADERS = new Set(["cookie", "user-agent"]);
 const BROWSER_HLS_ENGINES = new Set(["hls.js", "native-hls"]);
 export const TIZEN_PLAYBACK_PROXY_UNAVAILABLE_MESSAGE = "Tizen playback proxy unavailable; declared request headers cannot be forwarded";
+const HOP_BY_HOP_HEADERS = new Set(["connection", "content-length", "host", "range", "transfer-encoding"]);
+
+function normalizeHeaderEntries(headers = {}) {
+  return normalizeHttpHeaderEntries(headers, HOP_BY_HOP_HEADERS);
+}
 
 function parseHttpUrl(value = "") {
   try {

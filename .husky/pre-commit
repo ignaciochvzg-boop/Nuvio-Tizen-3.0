@@ -1,3 +1,4 @@
+#!/bin/sh
 # Prettier SOLO sobre los archivos staged (ACMR), filtrados a los tipos que
 # prettier formatea. Evita que falten falsos positivos de archivos con estilo
 # heredado que no tocó el commit. Ver .tizen-private/BLOQUEOS.md (hook EOL).
@@ -7,4 +8,3 @@ files=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '\.(js|mjs|js
 if [ -n "$files" ]; then
   printf '%s\n' "$files" | xargs -r -n 40 npx prettier --check
 fi
-
