@@ -507,7 +507,7 @@ test("the launch intro plays the selected launcher icon WebP", () => {
 test("static launch and unknown selections use the launcher icon artwork", () => {
   const staticHarness = createHarness({
     launchIntro: true,
-    userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 3.0) Chrome/47.0.2526.69 TV Safari/537.36",
+    userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 3.0) Chrome/46.0.2490.76 TV Safari/537.36",
     storage: { appIconOption: "emerald" }
   });
   const staticSplash = staticHarness.document.getElementById("nuvio-startup-splash");
@@ -598,7 +598,7 @@ test("TVs confirmed slow and old engines show the icon without loading the anima
   const cases = [
     { userAgent: MODERN_TV, storage: { "nuvio.tvMeasuredTier": JSON.stringify(slow) } },
     { userAgent: MODERN_TV, storage: { "nuvio.debug.forceTvTier": "constrained" } },
-    { userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 3.0) Chrome/47.0.2526.69 TV Safari/537.36" }
+    { userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 3.0) Chrome/46.0.2490.76 TV Safari/537.36" }
   ];
   for (const options of cases) {
     const { document, guard, requests } = createHarness({ launchIntro: true, ...options });

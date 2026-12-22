@@ -20,6 +20,9 @@ const FORBIDDEN_PATTERNS = ["localStorage.clear(", "sessionStorage.clear(", "Loc
 //   shouldClearAccountData; los caminos keepAccountData no lo alcanzan).
 const WHITELIST_DIR_PREFIXES = ["js/core/storage/"];
 const WHITELIST_FILE_BASENAMES = new Set(["accountLocalDataReset.js"]);
+// Prueba de upstream (webOS self-update) que limpia un localStorage simulado
+// en memoria (createMemoryStorage), nunca el almacenamiento real de la TV.
+const WHITELIST_EXACT_FILES = new Set(["js/core/update/webosSelfUpdate.test.mjs"]);
 
 async function collectJsFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -38,6 +41,9 @@ async function collectJsFiles(dir) {
 function isWhitelisted(relativePath) {
   const normalized = relativePath.split(path.sep).join("/");
   if (WHITELIST_DIR_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+    return true;
+  }
+  if (WHITELIST_EXACT_FILES.has(normalized)) {
     return true;
   }
   return WHITELIST_FILE_BASENAMES.has(path.basename(normalized));

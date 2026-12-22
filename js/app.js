@@ -278,23 +278,6 @@ async function checkForAppUpdateOnStartup() {
   }
 }
 
-async function checkRelease() {
-  const update = await getLatestAppUpdateWithRetry({ currentVersion: APP_VERSION });
-  if (!update) {
-    return;
-  }
-  if (await autoUpdate(update, { isBusy: () => Router.getCurrent() === "player" })) {
-    return;
-  }
-  const dismissedTag = LocalStore.get(UPDATE_DISMISSED_TAG_KEY, null);
-  if (!shouldShowUpdate({ isRemoteNewer: true, dismissedTag, updateTag: update.tag })) {
-    return;
-  }
-  showAppUpdatePrompt(update, {
-    onClose: () => LocalStore.set(UPDATE_DISMISSED_TAG_KEY, update.tag)
-  });
-}
-
 function isSignedOutRouteAllowed() {
   return SIGNED_OUT_ALLOWED_ROUTES.has(Router.getCurrent());
 }
