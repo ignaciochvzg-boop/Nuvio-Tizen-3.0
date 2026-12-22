@@ -104,11 +104,17 @@ test("only official GitHub release assets and GitHub redirects are accepted", ()
 });
 
 test("the detached install script is valid POSIX shell", () => {
-  const result = spawnSync("/bin/sh", ["-n"], {
+  const shell = [
+    "/bin/sh",
+    "C:\\Program Files\\Git\\bin\\sh.exe",
+    "C:\\Program Files\\Git\\usr\\bin\\sh.exe"
+  ].find((candidate) => fs.existsSync(candidate));
+  assert.ok(shell, "a POSIX sh is required to validate the detached install script");
+  const result = spawnSync(shell, ["-n"], {
     input: updaterModule.buildInstallScript(),
     encoding: "utf8"
   });
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0, result.stderr || String(result.error || ""));
 });
 
 test("downloads, verifies and stages a release for LG's developer install service", async () => {

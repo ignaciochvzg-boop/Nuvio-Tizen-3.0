@@ -42,6 +42,9 @@ export function classifyStream(stream, caps = {}, options = {}) {
     }
     return { verdict: "no", reason: "no-url" };
   }
+  if (options.resolvable === true && (/^magnet:/i.test(url) || stream.infoHash)) {
+    return { verdict: "maybe", reason: "resolvable" };
+  }
   if (!/^https?:\/\//i.test(url)) {
     return { verdict: "no", reason: "scheme" };
   }

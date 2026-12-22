@@ -1,6 +1,7 @@
 import { access, cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
@@ -19,6 +20,7 @@ const signedOutputDir = path.join(cacheDir, "tizen-signed-output");
 const requireConfiguredRuntimeEnv = /^(1|true|yes|on)$/i.test(
   String(process.env.NUVIO_REQUIRE_LOCAL_PROPERTIES || "")
 );
+const requireFromRoot = createRequire(import.meta.url);
 
 const appName = "Nuvio TV";
 const defaultTizenPackageId = "NuvioTV001";
@@ -411,11 +413,39 @@ async function stageTizenEngineFsService() {
       path.join(stagingDir, tizenEngineFsServiceRelativePath)
     ),
     cp(
+      path.join(rootDir, "services", "tizen", "service-refresh-watch.cjs"),
+      path.join(stagingDir, "services", "tizen", "service-refresh-watch.cjs")
+    ),
+    cp(
       path.join(rootDir, "services", "tizen", "runtime"),
       path.join(stagingDir, tizenEngineFsRuntimeDirRelativePath),
       { recursive: true }
+    ),
+    // The media and subtitle readers verify HTTPS against these roots on
+    // Node 4.4.3, also when the plugin service is not packaged.
+    cp(
+      path.join(rootDir, tizenPluginServiceCaRelativePath),
+      path.join(stagingDir, tizenPluginServiceCaRelativePath)
     )
   ]);
+  // The Tizen 5 web service runtime may not expose Node's Module loader
+  // helpers. enginefs-service.js then falls back to require() on this file,
+  // so ship the patched runtime itself instead of relying on runtime rewriting.
+  const { buildTizenMediaRuntimeSource } = requireFromRoot(
+    path.join(rootDir, "services", "tizen", "runtime", "tizen-media-runtime-patch.cjs")
+  );
+  const stagedMediaRuntimePath = path.join(
+    stagingDir,
+    `${tizenEngineFsRuntimeDirRelativePath}/media-http.cjs`
+  );
+  await writeFile(
+    stagedMediaRuntimePath,
+    buildTizenMediaRuntimeSource(
+      await readFile(stagedMediaRuntimePath, "utf8"),
+      stagedMediaRuntimePath
+    ),
+    "utf8"
+  );
   // R7c (port selectivo upstream 1.5.2): assets DTS/TrueHD -> AC3 que
   // services/webos/src/audioTranscode.js sirve bajo /audio-transcode/assets.
   // Await fuera del Promise.all: compite con la copia recursiva de runtime/
@@ -450,6 +480,18 @@ async function stageTizenPluginService() {
     cp(
       path.join(rootDir, "services/custom-poster-config.cjs"),
       path.join(stagingDir, "services/custom-poster-config.cjs")
+    ),
+    cp(
+      path.join(rootDir, "services/tizen/service-refresh-watch.cjs"),
+      path.join(stagingDir, "services/tizen/service-refresh-watch.cjs")
+    ),
+    cp(
+      path.join(rootDir, "services/subtitle-font-upload.cjs"),
+      path.join(stagingDir, "services/subtitle-font-upload.cjs")
+    ),
+    cp(
+      path.join(rootDir, "services/phone-config.cjs"),
+      path.join(stagingDir, "services/phone-config.cjs")
     ),
     cp(
       path.join(rootDir, tizenPluginServiceSourceRelativePath),
@@ -886,9 +928,18 @@ function requiredTizenServiceFiles({
       ? [
           tizenEngineFsServiceRelativePath,
           `${tizenEngineFsRuntimeDirRelativePath}/media-http.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/tizen-media-runtime-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/playback-proxy-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/usenet-nzb-selection-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/usenet-provider-test-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/usenet-stats-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/usenet-provider-tune-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/usenet-provider-tune.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/proxy-redirect-report-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/playback-user-agent-fallback-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/playback-http2-fallback-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/playback-connection-reuse-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/playback-redirect-pinning-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/tx3g-subtitle-parser.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/tx3g-subtitle-service.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/embedded-text-subtitle-parser.cjs`,
@@ -908,11 +959,17 @@ function requiredTizenServiceFiles({
       ? [
           tizenPluginServiceRelativePath,
           tizenPluginServiceSourceRelativePath,
-          tizenPluginServiceCaRelativePath
+          tizenPluginServiceCaRelativePath,
+          "services/tizen/service-refresh-watch.cjs",
+          "services/subtitle-font-upload.cjs",
+          "services/phone-config.cjs"
         ]
       : []),
     ...(requirePlaybackHeadersService
       ? [tizenPlaybackHeadersServiceRelativePath, tizenPluginServiceCaRelativePath]
+      : []),
+    ...(requireEngineFsService || requirePluginService
+      ? ["services/tizen/service-refresh-watch.cjs"]
       : [])
   ];
 }
@@ -947,6 +1004,25 @@ async function assertTizenServicePackage(
   }).find((fileName) => !zip.file(fileName));
   if (missingServiceEntry) {
     throw new Error(`Tizen WGT is missing the packaged service file ${missingServiceEntry}.`);
+  }
+  if (requireEngineFsService) {
+    const runtimeEntry = zip.file(`${tizenEngineFsRuntimeDirRelativePath}/media-http.cjs`);
+    const runtimeSource = runtimeEntry ? await runtimeEntry.async("string") : "";
+    for (const marker of [
+      "/* NUVIO_CACHE_ROUTES */",
+      "/* NUVIO_USENET_NZB_SELECTION */",
+      "/* NUVIO_USENET_PROVIDER_TEST */",
+      "/* NUVIO_USENET_STATS */",
+      "/* NUVIO_USENET_STATS_ROUTE */",
+      "/* NUVIO_USENET_PROVIDER_TUNE */",
+      "/* NUVIO_TRACKS_READER_FIXES */",
+      "/* NUVIO_PROXY_REDIRECT_PINNING */",
+      "/* NUVIO_FIX_PROXY */"
+    ]) {
+      if (!runtimeSource.includes(marker)) {
+        throw new Error(`Tizen WGT EngineFS runtime is missing ${marker}.`);
+      }
+    }
   }
 
   if (hasRequiredService) {
