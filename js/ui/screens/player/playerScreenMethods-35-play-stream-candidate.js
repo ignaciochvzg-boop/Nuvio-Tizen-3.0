@@ -978,6 +978,8 @@ export function createPlayerScreenMethods35() {
         clearTimeout(this.playbackStallTimer);
         this.playbackStallTimer = null;
       }
+      this.playbackStallBaselineSeconds = null;
+      this.playbackStallBaselineKnown = false;
     }
   };
 }

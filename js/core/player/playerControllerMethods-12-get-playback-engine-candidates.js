@@ -197,6 +197,10 @@ export function createPlayerControllerMethods12() {
     },
     teardownHlsInstance() {
       this.clearHlsBufferStallWarning();
+      if (this.hlsPlaybackDiagnostics) {
+        this.hlsPlaybackDiagnostics.active = false;
+        this.hlsPlaybackDiagnostics.destroyedAt = Date.now();
+      }
       if (!this.hlsInstance) {
         return;
       }

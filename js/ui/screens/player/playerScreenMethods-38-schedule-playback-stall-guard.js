@@ -34,6 +34,24 @@ export function createPlayerScreenMethods38() {
         Number.isFinite(Number(timeoutOverrideMs)) && Number(timeoutOverrideMs) > 0
           ? Number(timeoutOverrideMs)
           : this.getPlaybackStallTimeoutMs({ startup });
+      // readyState alone can stay at HAVE_ENOUGH_DATA while the decoder or the
+      // hls.js forward buffer is frozen (MM0). Remember where playback was so
+      // the stall guard can require real progress before clearing buffering.
+      let baselineSeconds = null;
+      try {
+        const currentRaw =
+          typeof PlayerController.getCurrentTimeSeconds === "function"
+            ? PlayerController.getCurrentTimeSeconds()
+            : PlayerController.video?.currentTime;
+        const parsedCurrent = Number(currentRaw);
+        if (Number.isFinite(parsedCurrent)) {
+          baselineSeconds = parsedCurrent;
+        }
+      } catch (_) {
+        baselineSeconds = null;
+      }
+      this.playbackStallBaselineSeconds = baselineSeconds;
+      this.playbackStallBaselineKnown = baselineSeconds != null;
       this.playbackStallTimer = setTimeout(async () => {
         this.playbackStallTimer = null;
         if (
@@ -62,12 +80,32 @@ export function createPlayerScreenMethods38() {
           }
         }
         if (readyState >= 3 && !startup) {
-          this.loadingVisible = false;
-          this.bufferingActive = false;
-          this.clearBufferingSpinnerTimer?.();
-          this.updateLoadingVisibility();
-          this.updateUiTick();
-          return;
+          let currentSeconds = null;
+          try {
+            const currentRaw =
+              typeof PlayerController.getCurrentTimeSeconds === "function"
+                ? PlayerController.getCurrentTimeSeconds()
+                : PlayerController.video?.currentTime;
+            const parsedCurrent = Number(currentRaw);
+            if (Number.isFinite(parsedCurrent)) {
+              currentSeconds = parsedCurrent;
+            }
+          } catch (_) {
+            currentSeconds = null;
+          }
+          const baselineSeconds = Number(this.playbackStallBaselineSeconds);
+          const hasProgressSignal = Boolean(this.playbackStallBaselineKnown) && Number.isFinite(baselineSeconds) && currentSeconds != null;
+          const advancedSinceSchedule = !hasProgressSignal || currentSeconds > baselineSeconds + 0.25;
+          if (advancedSinceSchedule) {
+            this.loadingVisible = false;
+            this.bufferingActive = false;
+            this.clearBufferingSpinnerTimer?.();
+            this.updateLoadingVisibility();
+            this.updateUiTick();
+            return;
+          }
+          // Ready state without progress is still a frozen pipeline; fall
+          // through to the bounded recovery ladder instead of clearing here.
         }
 
         if (startup && this.currentEngineFsStream) {

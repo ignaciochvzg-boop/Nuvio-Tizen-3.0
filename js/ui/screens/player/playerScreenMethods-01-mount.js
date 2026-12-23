@@ -181,6 +181,8 @@ export function createPlayerScreenMethods01() {
       this.engineFsCleanupInFlight = new Set();
 
       initializePlayerMountState.call(this, params, initialStreamUrl);
+      this.installPlaybackDiagnostics?.();
+      this.resetPlaybackDegradationWatchdog?.({ reason: "mount" });
       // Android PlayerDebugStatsOverlay: the HUD waits for the first frame on its own.
       this.syncPlayerStatsHud?.();
       const playerSettings = PlayerSettingsStore.get();

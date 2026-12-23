@@ -53,6 +53,92 @@ var server = null;
 var started = false;
 var caList;
 var caLoaded = false;
+var httpAgent = null;
+var httpsAgent = null;
+var KEEP_ALIVE_MSECS = 1000;
+var MAX_SOCKETS = 32;
+var MAX_FREE_SOCKETS = 8;
+var stats = createEmptyStats();
+
+function createEmptyStats() {
+  return {
+    totalRequests: 0,
+    proxyRequests: 0,
+    fetchRequests: 0,
+    streamRequests: 0,
+    upstreamRequests: 0,
+    upstreamErrors: 0,
+    activeExchanges: 0,
+    maxActiveExchanges: 0,
+    completed: 0,
+    failed: 0,
+    timeouts: 0,
+    aborted: 0,
+    redirects: 0,
+    blocked: 0
+  };
+}
+
+function getStats() {
+  var snapshot = {};
+  Object.keys(stats).forEach(function (key) {
+    snapshot[key] = stats[key];
+  });
+  snapshot.keepAliveHttp = Boolean(httpAgent);
+  snapshot.keepAliveHttps = Boolean(httpsAgent);
+  return snapshot;
+}
+
+function getKeepAliveAgent(transport, isHttps) {
+  if (!transport || typeof transport.Agent !== "function") return null;
+  if (isHttps) {
+    if (!httpsAgent) {
+      try {
+        httpsAgent = new transport.Agent({
+          keepAlive: true,
+          keepAliveMsecs: KEEP_ALIVE_MSECS,
+          maxSockets: MAX_SOCKETS,
+          maxFreeSockets: MAX_FREE_SOCKETS
+        });
+      } catch (_) {
+        httpsAgent = null;
+      }
+    }
+    return httpsAgent;
+  }
+  if (!httpAgent) {
+    try {
+      httpAgent = new transport.Agent({
+        keepAlive: true,
+        keepAliveMsecs: KEEP_ALIVE_MSECS,
+        maxSockets: MAX_SOCKETS,
+        maxFreeSockets: MAX_FREE_SOCKETS
+      });
+    } catch (_) {
+      httpAgent = null;
+    }
+  }
+  return httpAgent;
+}
+
+function destroyAgents() {
+  try {
+    if (httpAgent && typeof httpAgent.destroy === "function") httpAgent.destroy();
+  } catch (_) {}
+  try {
+    if (httpsAgent && typeof httpsAgent.destroy === "function") httpsAgent.destroy();
+  } catch (_) {}
+  httpAgent = null;
+  httpsAgent = null;
+}
+
+function discardIncoming(incoming) {
+  if (!incoming) return;
+  try {
+    if (typeof incoming.destroy === "function") incoming.destroy();
+    else if (typeof incoming.resume === "function") incoming.resume();
+  } catch (_) {}
+}
 
 function log(event, details) {
   try {
@@ -465,32 +551,71 @@ function createExchange(response, clientRequest, mode, localOrigin, declaredHead
     localOrigin: localOrigin,
     declaredHeaders: declaredHeaders,
     settled: false,
+    finished: false,
+    outcome: "",
     activeRequest: null,
     activeResponse: null,
     requestTimer: null,
     hardTimer: null
   };
+  stats.proxyRequests += 1;
+  if (mode === "fetch") stats.fetchRequests += 1;
+  else stats.streamRequests += 1;
+  stats.activeExchanges += 1;
+  if (stats.activeExchanges > stats.maxActiveExchanges) {
+    stats.maxActiveExchanges = stats.activeExchanges;
+  }
   response.on("close", function () {
-    if (exchange.settled && exchange.finished) return;
+    if (exchange.finished) return;
+    if (!exchange.settled) exchange.settled = true;
     abortExchange(exchange);
-    exchange.settled = true;
     clearExchangeTimers(exchange);
+    if (!exchange.outcome) finishExchange(exchange, "aborted");
   });
   response.on("finish", function () {
     exchange.finished = true;
     clearExchangeTimers(exchange);
+    releaseExchangeUpstream(exchange);
+    if (!exchange.outcome) finishExchange(exchange, "completed");
   });
   response.on("error", function (error) {
     log("response error", errorSummary(error));
+    if (!exchange.settled) exchange.settled = true;
     abortExchange(exchange);
+    clearExchangeTimers(exchange);
+    if (!exchange.outcome) finishExchange(exchange, "aborted");
   });
   return exchange;
 }
 
+function finishExchange(exchange, outcome) {
+  if (exchange.outcome) return;
+  exchange.outcome = outcome;
+  if (outcome === "completed") stats.completed += 1;
+  else if (outcome === "failed") stats.failed += 1;
+  else if (outcome === "aborted") stats.aborted += 1;
+  if (stats.activeExchanges > 0) stats.activeExchanges -= 1;
+}
+
 function clearExchangeTimers(exchange) {
+  if (exchange.requestTimer) {
+    clearTimeout(exchange.requestTimer);
+    exchange.requestTimer = null;
+  }
   if (exchange.hardTimer) {
     clearTimeout(exchange.hardTimer);
     exchange.hardTimer = null;
+  }
+}
+
+function releaseExchangeUpstream(exchange) {
+  var request = exchange.activeRequest;
+  exchange.activeRequest = null;
+  exchange.activeResponse = null;
+  if (request) {
+    try {
+      if (typeof request.setTimeout === "function") request.setTimeout(0);
+    } catch (_) {}
   }
 }
 
@@ -498,22 +623,31 @@ function startHardTimer(exchange) {
   if (exchange.hardTimer) return;
   exchange.hardTimer = setTimeout(function () {
     exchange.hardTimer = null;
-    abortExchange(exchange);
+    if (exchange.settled) return;
     failExchange(exchange, 504, "Upstream timeout");
   }, UPSTREAM_TIMEOUT_MS);
 }
 
 function abortExchange(exchange) {
-  try {
-    if (exchange.activeRequest && typeof exchange.activeRequest.abort === "function") {
-      exchange.activeRequest.abort();
-    }
-  } catch (_) {}
-  try {
-    if (exchange.activeResponse && typeof exchange.activeResponse.destroy === "function") {
-      exchange.activeResponse.destroy();
-    }
-  } catch (_) {}
+  var request = exchange.activeRequest;
+  var incoming = exchange.activeResponse;
+  exchange.activeRequest = null;
+  exchange.activeResponse = null;
+  if (request) {
+    try {
+      if (typeof request.setTimeout === "function") request.setTimeout(0);
+    } catch (_) {}
+    try {
+      if (typeof request.abort === "function") request.abort();
+      else if (typeof request.destroy === "function") request.destroy();
+    } catch (_) {}
+  }
+  if (incoming) {
+    try {
+      if (typeof incoming.destroy === "function") incoming.destroy();
+      else if (typeof incoming.resume === "function") incoming.resume();
+    } catch (_) {}
+  }
 }
 
 function failExchange(exchange, statusCode, message) {
@@ -521,6 +655,8 @@ function failExchange(exchange, statusCode, message) {
   exchange.settled = true;
   clearExchangeTimers(exchange);
   abortExchange(exchange);
+  if (statusCode === 504) stats.timeouts += 1;
+  finishExchange(exchange, "failed");
   log("upstream failed", { statusCode: statusCode, message: message });
   var response = exchange.response;
   if (!response.headersSent) {
@@ -536,6 +672,7 @@ function commitBufferedResponse(exchange, statusCode, upstreamHeaders, body, kee
   if (exchange.settled) return;
   exchange.settled = true;
   clearExchangeTimers(exchange);
+  releaseExchangeUpstream(exchange);
   var response = exchange.response;
   var headers = copyResponseHeaders(upstreamHeaders);
   delete headers["content-encoding"];
@@ -596,12 +733,7 @@ function handleFetchResponse(exchange, incoming, statusCode, parsed, method) {
   }
   var declaredLength = Number(headers["content-length"]);
   if (isFinite(declaredLength) && declaredLength > MAX_FETCH_BODY_BYTES) {
-    incoming.resume();
-    if (typeof incoming.destroy === "function") {
-      try {
-        incoming.destroy();
-      } catch (_) {}
-    }
+    discardIncoming(incoming);
     failExchange(exchange, 413, "Response body too large");
     return;
   }
@@ -678,17 +810,22 @@ function requestUpstream(targetUrl, parsed, address, method, headers, redirectsL
   var http = require("http");
   var https = require("https");
   var url = require("url");
-  var transport = parsed.protocol === "https:" ? https : http;
+  var isHttps = parsed.protocol === "https:";
+  var transport = isHttps ? https : http;
   var requestHeaders = copyForwardableHeaders(headers);
   requestHeaders.Host = parsed.host;
   var requestOptions = {
     hostname: address || parsed.hostname,
-    port: parsed.port || (parsed.protocol === "https:" ? 443 : 80),
+    port: parsed.port || (isHttps ? 443 : 80),
     path: parsed.path || "/",
     method: method,
     headers: requestHeaders
   };
-  if (parsed.protocol === "https:") {
+  var agent = getKeepAliveAgent(transport, isHttps);
+  if (agent) {
+    requestOptions.agent = agent;
+  }
+  if (isHttps) {
     var serverName = String(parsed.hostname || "").replace(/^\[|\]$/g, "");
     if (serverName) requestOptions.servername = serverName;
     var legacyCa = legacyTrustedCa();
@@ -696,20 +833,19 @@ function requestUpstream(targetUrl, parsed, address, method, headers, redirectsL
   }
 
   var upstreamRequest;
+  stats.upstreamRequests += 1;
   try {
     upstreamRequest = transport.request(requestOptions, function (incoming) {
       exchange.activeResponse = incoming;
       if (exchange.settled) {
-        try {
-          incoming.resume();
-        } catch (_) {}
+        discardIncoming(incoming);
         return;
       }
       var statusCode = Number(incoming.statusCode || 502);
       var incomingHeaders = incoming.headers || {};
       if (statusCode >= 300 && statusCode < 400 && incomingHeaders.location) {
         if (redirectsLeft <= 0) {
-          incoming.resume();
+          discardIncoming(incoming);
           failExchange(exchange, 502, "Too many redirects");
           return;
         }
@@ -717,18 +853,21 @@ function requestUpstream(targetUrl, parsed, address, method, headers, redirectsL
         try {
           nextUrl = url.resolve(targetUrl, incomingHeaders.location);
         } catch (_) {
-          incoming.resume();
+          discardIncoming(incoming);
           failExchange(exchange, 502, "Invalid redirect location");
           return;
         }
-        incoming.resume();
+        discardIncoming(incoming);
+        releaseExchangeUpstream(exchange);
         validateTargetUrl(nextUrl, function (validationError, nextParsed, nextAddress) {
           if (exchange.settled) return;
           if (validationError) {
             var redirectStatus = validationError.statusCode === 403 ? 403 : 502;
+            if (redirectStatus === 403) stats.blocked += 1;
             failExchange(exchange, redirectStatus, "Redirect blocked: " + validationError.message);
             return;
           }
+          stats.redirects += 1;
           requestUpstream(
             nextUrl,
             nextParsed,
@@ -771,7 +910,7 @@ function requestUpstream(targetUrl, parsed, address, method, headers, redirectsL
         exchange.response.writeHead(statusCode, copyResponseHeaders(incomingHeaders));
       } catch (_) {
         exchange.settled = false;
-        incoming.resume();
+        discardIncoming(incoming);
         failExchange(exchange, 502, "Invalid upstream response headers");
         return;
       }
@@ -784,6 +923,7 @@ function requestUpstream(targetUrl, parsed, address, method, headers, redirectsL
       incoming.pipe(exchange.response);
     });
   } catch (requestError) {
+    stats.upstreamErrors += 1;
     failExchange(
       exchange,
       502,
@@ -798,12 +938,12 @@ function requestUpstream(targetUrl, parsed, address, method, headers, redirectsL
   upstreamRequest.setTimeout(UPSTREAM_TIMEOUT_MS, function () {
     if (exchange.settled) return;
     log("upstream timeout", { host: parsed.host });
-    abortExchange(exchange);
     failExchange(exchange, 504, "Upstream timeout");
   });
 
   upstreamRequest.on("error", function (error) {
     if (exchange.settled) return;
+    stats.upstreamErrors += 1;
     failExchange(
       exchange,
       502,
@@ -824,6 +964,7 @@ function handleProxyRoute(request, response, method, pathname) {
   validateTargetUrl(proxyQuery.target, function (validationError, parsed, address) {
     if (validationError) {
       var validationStatus = validationError.statusCode || 403;
+      if (validationStatus === 403) stats.blocked += 1;
       sendJson(response, validationStatus, { error: validationError.message });
       return;
     }
@@ -854,7 +995,9 @@ function handleProxyRoute(request, response, method, pathname) {
 }
 
 function handleRequest(request, response) {
+  stats.totalRequests += 1;
   if (!isLoopbackRequest(request)) {
+    stats.blocked += 1;
     log("rejected non-loopback client", {
       remoteAddress: request && request.socket ? request.socket.remoteAddress : null
     });
@@ -896,6 +1039,11 @@ function handleRequest(request, response) {
     return;
   }
 
+  if (method === "GET" && pathname === "/stats") {
+    sendJson(response, 200, { ok: true, stats: getStats() });
+    return;
+  }
+
   if (pathname === "/fetch" || pathname === "/stream-proxy") {
     if (method !== "GET" && method !== "HEAD") {
       try {
@@ -912,6 +1060,7 @@ function handleRequest(request, response) {
 }
 
 function stopService() {
+  destroyAgents();
   if (!started) return;
   started = false;
   log("onStop", { host: HOST, port: PORT });
@@ -928,6 +1077,8 @@ function startService() {
     log("onStart ignored", { reason: "already started" });
     return;
   }
+  stats = createEmptyStats();
+  destroyAgents();
   started = true;
   try {
     var http = require("http");
@@ -960,6 +1111,7 @@ module.exports.parseProxyQuery = parseProxyQuery;
 module.exports.buildStreamProxyPath = buildStreamProxyPath;
 module.exports.rewriteManifest = rewriteManifest;
 module.exports.legacyTrustedCa = legacyTrustedCa;
+module.exports.getStats = getStats;
 module.exports._constants = {
   HOST: HOST,
   PORT: PORT,
@@ -970,5 +1122,8 @@ module.exports._constants = {
   MAX_PROXY_URL_CHARS: MAX_PROXY_URL_CHARS,
   MAX_DECLARED_HEADERS: MAX_DECLARED_HEADERS,
   UPSTREAM_TIMEOUT_MS: UPSTREAM_TIMEOUT_MS,
-  MAX_REDIRECTS: MAX_REDIRECTS
+  MAX_REDIRECTS: MAX_REDIRECTS,
+  KEEP_ALIVE_MSECS: KEEP_ALIVE_MSECS,
+  MAX_SOCKETS: MAX_SOCKETS,
+  MAX_FREE_SOCKETS: MAX_FREE_SOCKETS
 };

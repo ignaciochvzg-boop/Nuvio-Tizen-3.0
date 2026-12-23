@@ -56,48 +56,64 @@ const FAKE_DNS = {
   "internal.example.test": "10.0.0.5"
 };
 
-function loadServiceWithFakeUpstream(plan) {
+function loadServiceWithFakeUpstream(plan, { withAgent = false } = {}) {
   const calls = [];
-  const makeTransport = (moduleName) => ({
-    request(options, callback) {
-      const request = new EventEmitter();
-      request.setTimeout = (_ms, _handler) => request;
-      request.abort = () => {
-        request.aborted = true;
+  const agents = [];
+  const makeTransport = (moduleName) => {
+    const transport = {
+      request(options, callback) {
+        const request = new EventEmitter();
+        request.setTimeout = (_ms, _handler) => request;
+        request.abort = () => {
+          request.aborted = true;
+        };
+        request.end = () => {
+          const call = { moduleName, options };
+          calls.push(call);
+          process.nextTick(() => {
+            if (request.aborted) return;
+            const result = plan(call) || {};
+            if (result.error) {
+              request.emit("error", result.error);
+              return;
+            }
+            const incoming = new PassThrough();
+            incoming.statusCode = result.status || 200;
+            incoming.headers = result.headers || {};
+            callback(incoming);
+            if (result.streamGate) {
+              incoming.write(result.firstChunk || "");
+              result.streamGate.then(() => {
+                if (incoming.destroyed) return;
+                incoming.write(result.lastChunk || "");
+                incoming.end();
+              });
+              return;
+            }
+            if (result.body !== undefined) {
+              incoming.end(result.body);
+              return;
+            }
+            incoming.end();
+          });
+        };
+        return request;
+      }
+    };
+    if (withAgent) {
+      transport.Agent = class FakeAgent {
+        constructor(options) {
+          this.options = options;
+          this.destroyed = false;
+          agents.push(this);
+        }
+        destroy() {
+          this.destroyed = true;
+        }
       };
-      request.end = () => {
-        const call = { moduleName, options };
-        calls.push(call);
-        process.nextTick(() => {
-          if (request.aborted) return;
-          const result = plan(call) || {};
-          if (result.error) {
-            request.emit("error", result.error);
-            return;
-          }
-          const incoming = new PassThrough();
-          incoming.statusCode = result.status || 200;
-          incoming.headers = result.headers || {};
-          callback(incoming);
-          if (result.streamGate) {
-            incoming.write(result.firstChunk || "");
-            result.streamGate.then(() => {
-              if (incoming.destroyed) return;
-              incoming.write(result.lastChunk || "");
-              incoming.end();
-            });
-            return;
-          }
-          if (result.body !== undefined) {
-            incoming.end(result.body);
-            return;
-          }
-          incoming.end();
-        });
-      };
-      return request;
     }
-  });
+    return transport;
+  };
   const fakeModules = {
     http: makeTransport("http"),
     https: makeTransport("https"),
@@ -115,7 +131,7 @@ function loadServiceWithFakeUpstream(plan) {
     { filename: "playback-headers-service.js" }
   );
   factory(exports, fakeRequire, { exports }, path.join(rootDir, "services", "tizen"));
-  return { service: exports, calls };
+  return { service: exports, calls, agents };
 }
 
 async function startLoopbackServer(handler) {
@@ -723,5 +739,160 @@ test("degradación: sin servicio el proxy devuelve unavailable y no toca la URL"
     } else {
       globalThis.tizen = originalTizen;
     }
+  }
+});
+
+test("/stats: solo loopback, contadores y /ping exacto sin Agent en transporte falso", async () => {
+  const { service: fakeService, calls } = loadServiceWithFakeUpstream(({ options }) => ({
+    status: 200,
+    headers: { "content-type": "application/json" },
+    body: Buffer.from(JSON.stringify({ path: options.path }))
+  }));
+  const local = await startLoopbackServer(fakeService.handleRequest);
+  try {
+    const ping = await fetch(`${local.baseUrl}/ping`);
+    assert.equal(ping.status, 200);
+    assert.deepEqual(await ping.json(), { ok: true });
+
+    const statsBefore = await (await fetch(`${local.baseUrl}/stats`)).json();
+    assert.equal(statsBefore.ok, true);
+    assert.equal(statsBefore.stats.proxyRequests, 0);
+    assert.equal(statsBefore.stats.keepAliveHttp, false);
+    assert.equal(statsBefore.stats.keepAliveHttps, false);
+
+    const proxied = await fetch(
+      buildPlaybackHeadersFetchUrl(local.baseUrl, "https://cdn.example.test/one.json", {
+        Referer: "https://player.example/watch"
+      })
+    );
+    assert.equal(proxied.status, 200);
+    assert.equal(await proxied.text(), '{"path":"/one.json"}');
+    assert.equal(
+      calls[0].options.agent,
+      undefined,
+      "sin Agent en el transporte falso no se inyecta agent"
+    );
+
+    const stats = fakeService.getStats();
+    assert.equal(stats.proxyRequests, 1);
+    assert.equal(stats.fetchRequests, 1);
+    assert.equal(stats.streamRequests, 0);
+    assert.equal(stats.upstreamRequests, 1);
+    assert.equal(stats.completed, 1);
+    assert.equal(stats.failed, 0);
+    assert.equal(stats.activeExchanges, 0);
+    assert.equal(stats.maxActiveExchanges, 1);
+
+    const nonLoopback = new EventEmitter();
+    nonLoopback.headersSent = false;
+    nonLoopback.statusCode = 0;
+    nonLoopback.body = "";
+    nonLoopback.writeHead = (code) => {
+      nonLoopback.statusCode = code;
+      nonLoopback.headersSent = true;
+    };
+    nonLoopback.end = (chunk) => {
+      if (chunk) nonLoopback.body += String(chunk);
+    };
+    fakeService.handleRequest(
+      {
+        socket: { remoteAddress: "192.168.1.5" },
+        headers: {},
+        url: "/stats",
+        method: "GET",
+        resume() {}
+      },
+      nonLoopback
+    );
+    assert.equal(nonLoopback.statusCode, 403);
+    assert.equal(fakeService.getStats().blocked, 1);
+  } finally {
+    await local.close();
+  }
+});
+
+test("keep-alive: Agent reutilizado con opciones acotadas y destruido en onStop", async () => {
+  const {
+    service: fakeService,
+    calls,
+    agents
+  } = loadServiceWithFakeUpstream(
+    () => ({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      body: '{"ok":true}'
+    }),
+    { withAgent: true }
+  );
+  const local = await startLoopbackServer(fakeService.handleRequest);
+  try {
+    for (const name of ["a.json", "b.json"]) {
+      const response = await fetch(
+        buildPlaybackHeadersFetchUrl(local.baseUrl, `https://cdn.example.test/${name}`, {})
+      );
+      assert.equal(response.status, 200);
+      await response.text();
+    }
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].options.agent);
+    assert.equal(
+      calls[0].options.agent,
+      calls[1].options.agent,
+      "mismo Agent keep-alive por transporte"
+    );
+    assert.equal(agents.length, 1);
+    assert.equal(agents[0].options.keepAlive, true);
+    assert.equal(agents[0].options.maxSockets, fakeService._constants.MAX_SOCKETS);
+    assert.equal(agents[0].options.maxFreeSockets, fakeService._constants.MAX_FREE_SOCKETS);
+    assert.equal(agents[0].options.keepAliveMsecs, fakeService._constants.KEEP_ALIVE_MSECS);
+    assert.equal(fakeService.getStats().keepAliveHttps, true);
+    assert.equal(fakeService.getStats().completed, 2);
+    assert.equal(fakeService.getStats().activeExchanges, 0);
+
+    fakeService.onStop();
+    assert.equal(agents[0].destroyed, true);
+    assert.equal(fakeService.getStats().keepAliveHttps, false);
+  } finally {
+    await local.close();
+  }
+});
+
+test("cliente que aborta un stream: destruye incoming, limpia exchange y contabiliza aborted", async () => {
+  let release = null;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const { service: fakeService, calls } = loadServiceWithFakeUpstream(() => ({
+    status: 200,
+    headers: { "content-type": "video/mp2t" },
+    streamGate: gate,
+    firstChunk: Buffer.from("A"),
+    lastChunk: Buffer.from("B")
+  }));
+  const local = await startLoopbackServer(fakeService.handleRequest);
+  try {
+    const response = await fetch(
+      buildPlaybackHeadersProxyUrl(local.baseUrl, "https://cdn.example.test/live/segment.ts", {})
+    );
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    const first = await reader.read();
+    assert.deepEqual(Array.from(first.value || []), [0x41]);
+    await reader.cancel();
+    release();
+
+    const deadline = Date.now() + 2000;
+    let stats = fakeService.getStats();
+    while (stats.activeExchanges !== 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      stats = fakeService.getStats();
+    }
+    assert.equal(stats.activeExchanges, 0);
+    assert.ok(stats.aborted >= 1);
+    assert.equal(stats.maxActiveExchanges, 1);
+    assert.equal(calls.length, 1);
+  } finally {
+    release();
+    await local.close();
   }
 });

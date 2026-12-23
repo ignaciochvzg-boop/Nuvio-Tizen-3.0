@@ -216,6 +216,7 @@ export function createPlayerScreenMethods32() {
 
       this.syncPauseOverlayState();
       if (runSlowTick) {
+        this.checkPlaybackDegradation?.(Date.now());
         this.renderNextEpisodeCard();
       }
       syncHtmlSubtitleClearance(this);

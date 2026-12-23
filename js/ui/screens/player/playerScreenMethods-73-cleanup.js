@@ -14,6 +14,8 @@ export function createPlayerScreenMethods73() {
       }
     },
     cleanup() {
+      this.uninstallPlaybackDiagnostics?.();
+      this.disposePlaybackDegradationWatchdog?.();
       this.closeStreamInfo({ restore: false });
       this.stopPlayerStatsHud?.();
       this.stopTrackingBeforeTeardown();

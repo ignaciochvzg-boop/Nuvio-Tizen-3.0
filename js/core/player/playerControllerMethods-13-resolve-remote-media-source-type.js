@@ -2,8 +2,110 @@ import { createStreamRedirectReporter } from "./streamRedirect.js";
 import { applyAdaptiveRequestHeaders } from "./adaptiveRequestHeaders.js";
 import { createClearKeyPlaylistLoader } from "./clearKeyEme.js";
 import { stripAudioAdaptationSets } from "./dashVideoOnlyManifest.js";
+import { TizenCapabilities } from "../../platform/tizen/tizenCapabilities.js";
 /* eslint-disable no-unused-vars */
 import * as internals from "./playerController.js";
+
+// Tizen 3.0 (Chromium 47) decodes 1080p H.264 softly and has little memory for
+// a 50 s HLS forward buffer, so long sessions degrade until playback crawls.
+// Lean mode bounds the buffer and caps ABR at 720p. Explicit opt-out:
+// globalThis.__NUVIO_TIZEN3_LEAN_HLS__ === false. Other platforms keep the
+// upstream values.
+const TIZEN3_LEAN_HLS_MAX_BUFFER_SECONDS = 30;
+const TIZEN3_LEAN_HLS_MAX_LEVEL_HEIGHT = 720;
+const TIZEN3_LEAN_HLS_MAX_LEVEL_BITRATE = 3000000;
+
+function readTizenMajorYear(Platform) {
+  try {
+    const explicit = String(globalThis.__NUVIO_TIZEN_VERSION__ || "").trim();
+    if (explicit) {
+      return Number(explicit.split(".")[0]) || 0;
+    }
+  } catch (_) {
+    // Fall through to capabilities/UA detection.
+  }
+  try {
+    const capabilities = TizenCapabilities.get();
+    if (capabilities?.tizenVersionKnown) {
+      return Number(capabilities.tizenMajorVersion || 0);
+    }
+  } catch (_) {
+    // Test stubs may not wire TizenCapabilities.
+  }
+  try {
+    const match = String(globalThis.navigator?.userAgent || "").match(/Tizen[\s/]([0-9]+)/i);
+    return match ? Number(match[1]) || 0 : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+function isTizen3LeanHlsEnabled(Platform) {
+  if (globalThis.__NUVIO_TIZEN3_LEAN_HLS__ === false) {
+    return false;
+  }
+  try {
+    if (!Platform?.isTizen?.()) {
+      return false;
+    }
+  } catch (_) {
+    return false;
+  }
+  return readTizenMajorYear(Platform) === 3;
+}
+
+function summarizeHlsLevelsForDiagnostics(levels) {
+  if (!Array.isArray(levels) || !levels.length) {
+    return [];
+  }
+  return levels.slice(0, 16).map((level, index) => ({
+    index,
+    bitrate: Number.isFinite(Number(level?.bitrate)) ? Number(level.bitrate) : null,
+    width: Number.isFinite(Number(level?.width)) ? Number(level.width) : null,
+    height: Number.isFinite(Number(level?.height)) ? Number(level.height) : null,
+    name: String(level?.name || "").slice(0, 80) || null
+  }));
+}
+
+function resolveTizen3LeanLevelCap(levels) {
+  if (!Array.isArray(levels) || !levels.length) {
+    return -1;
+  }
+  let bestEligibleHeightIndex = -1;
+  let minKnownHeight = Infinity;
+  let minKnownHeightIndex = -1;
+  let bestEligibleBitrateIndex = -1;
+  let minBitrate = Infinity;
+  let minBitrateIndex = -1;
+  for (let index = 0; index < levels.length; index += 1) {
+    const level = levels[index] || {};
+    const height = Number(level.height);
+    const bitrate = Number(level.bitrate);
+    if (Number.isFinite(height) && height > 0) {
+      if (height <= TIZEN3_LEAN_HLS_MAX_LEVEL_HEIGHT && index > bestEligibleHeightIndex) {
+        bestEligibleHeightIndex = index;
+      }
+      if (height < minKnownHeight) {
+        minKnownHeight = height;
+        minKnownHeightIndex = index;
+      }
+    }
+    if (Number.isFinite(bitrate) && bitrate > 0) {
+      if (bitrate <= TIZEN3_LEAN_HLS_MAX_LEVEL_BITRATE && index > bestEligibleBitrateIndex) {
+        bestEligibleBitrateIndex = index;
+      }
+      if (bitrate < minBitrate) {
+        minBitrate = bitrate;
+        minBitrateIndex = index;
+      }
+    }
+  }
+  if (bestEligibleHeightIndex >= 0) return bestEligibleHeightIndex;
+  if (minKnownHeightIndex >= 0) return minKnownHeightIndex;
+  if (bestEligibleBitrateIndex >= 0) return bestEligibleBitrateIndex;
+  if (minBitrateIndex >= 0) return minBitrateIndex;
+  return -1;
+}
 
 const HLS_MAX_NETWORK_RECOVERY_ATTEMPTS = 2;
 const HLS_NETWORK_RECOVERY_DELAY_MS = 1500;
@@ -72,6 +174,8 @@ export function createPlayerControllerMethods13() {
     buildHlsConfig(requestHeaders = {}) {
       const forwardedHeaders = this.headersForHls ? this.headersForHls(requestHeaders) : this.normalizePlaybackHeaders(requestHeaders);
       const isWebOs = Platform.isWebOS();
+      const tizen3LeanHls = isTizen3LeanHlsEnabled(Platform);
+      const maxBufferSeconds = tizen3LeanHls ? TIZEN3_LEAN_HLS_MAX_BUFFER_SECONDS : HLS_MAX_BUFFER_SECONDS;
       const isLivePlayback = this.isLivePlaybackItemType();
       const Hls = hlsJsEngine.getConstructor();
       const clearKeyLoader = this.currentClearKeys && Hls ? createClearKeyPlaylistLoader(Hls) : null;
@@ -81,8 +185,8 @@ export function createPlayerControllerMethods13() {
         lowLatencyMode: false,
         initialLiveManifestSize: isWebOs && isLivePlayback ? WEBOS_LIVE_INITIAL_MANIFEST_SIZE : 1,
         backBufferLength: HLS_BACK_BUFFER_SECONDS,
-        maxBufferLength: HLS_MAX_BUFFER_SECONDS,
-        maxMaxBufferLength: HLS_MAX_BUFFER_SECONDS,
+        maxBufferLength: maxBufferSeconds,
+        maxMaxBufferLength: maxBufferSeconds,
         maxBufferHole: 0.5,
         startFragPrefetch: true,
         // Android PlayerLoadErrorHandlingPolicy (DefaultLoadErrorHandlingPolicy(6)) keeps
@@ -171,6 +275,7 @@ export function createPlayerControllerMethods13() {
       }
       this.teardownHlsInstance();
       this.teardownDashInstance();
+      const tizen3LeanHls = isTizen3LeanHlsEnabled(Platform);
       const hls = hlsJsEngine.create(this.buildHlsConfig(requestHeaders));
       if (!hls) {
         return false;
@@ -180,6 +285,44 @@ export function createPlayerControllerMethods13() {
       let networkRecoveryAttempts = 0;
       let mediaRecoveryAttempts = 0;
       let startupMediaFailures = 0;
+      const hlsDiagnostics = {
+        active: true,
+        createdAt: Date.now(),
+        urlHost: "",
+        urlPath: "",
+        leanMode: tizen3LeanHls,
+        leanMaxBufferSeconds: tizen3LeanHls ? TIZEN3_LEAN_HLS_MAX_BUFFER_SECONDS : null,
+        fragLoading: 0,
+        fragLoaded: 0,
+        fragBuffered: 0,
+        fragLoadErrors: 0,
+        lastFragLoadError: null,
+        lastFragLoading: null,
+        lastFragLoaded: null,
+        lastFragBuffered: null,
+        lastFragLoadMs: null,
+        lastFragFirstByteMs: null,
+        lastFragBufferMs: null,
+        fragLoadSamples: 0,
+        totalFragLoadMs: 0,
+        fragBufferSamples: 0,
+        totalFragBufferMs: 0,
+        manifestParsedAt: null,
+        levelCapApplied: null,
+        levelCapAttempted: false,
+        levelCapSkipped: false,
+        leanMaxLevelHeight: tizen3LeanHls ? TIZEN3_LEAN_HLS_MAX_LEVEL_HEIGHT : null,
+        leanMaxLevelBitrate: tizen3LeanHls ? TIZEN3_LEAN_HLS_MAX_LEVEL_BITRATE : null,
+        levelsAtParse: []
+      };
+      try {
+        const parsedSourceUrl = new URL(String(url || ""));
+        hlsDiagnostics.urlHost = parsedSourceUrl.host;
+        hlsDiagnostics.urlPath = parsedSourceUrl.pathname.slice(0, 160);
+      } catch (_) {
+        // Keep diagnostics URL fields empty when the URL is not absolute.
+      }
+      this.hlsPlaybackDiagnostics = hlsDiagnostics;
 
       const emitFatalHlsNetworkError = (data = {}, responseCode = 0) => {
         this.lastPlaybackErrorCode = 2;
@@ -217,6 +360,22 @@ export function createPlayerControllerMethods13() {
       hls.on(Hls.Events.ERROR, (_, data = {}) => {
         if (!this.isPlaybackRequestActive(playToken, url)) {
           return;
+        }
+        if (hlsDiagnostics.active) {
+          const errorDetail = String(data?.details || "");
+          const isFragError = /frag/i.test(errorDetail) || Boolean(data?.frag);
+          if (isFragError) {
+            hlsDiagnostics.fragLoadErrors += 1;
+            hlsDiagnostics.lastFragLoadError = {
+              at: Date.now(),
+              details: errorDetail.slice(0, 120),
+              type: String(data?.type || "").slice(0, 60),
+              fatal: Boolean(data?.fatal),
+              sn: data?.frag?.sn == null ? null : String(data.frag.sn).slice(0, 80),
+              level: Number.isFinite(Number(data?.frag?.level)) ? Number(data.frag.level) : null,
+              responseCode: Number(data?.response?.code || data?.networkDetails?.status || 0) || null
+            };
+          }
         }
         this.captureHlsErrorDiagnostic(data);
         const responseCode = Number(data?.response?.code || data?.networkDetails?.status || 0);
@@ -296,10 +455,90 @@ export function createPlayerControllerMethods13() {
       });
 
       // Android resets its retry budget once playback progresses again.
-      hls.on(Hls.Events.FRAG_BUFFERED, () => {
-        networkRecoveryAttempts = 0;
-        startupMediaFailures = 0;
-      });
+      if (Hls.Events.FRAG_BUFFERED) {
+        hls.on(Hls.Events.FRAG_BUFFERED, (_, data = {}) => {
+          networkRecoveryAttempts = 0;
+          startupMediaFailures = 0;
+          if (!hlsDiagnostics.active) {
+            return;
+          }
+          hlsDiagnostics.fragBuffered += 1;
+          const frag = data?.frag || null;
+          const bufferingStats = frag?.stats?.buffering || {};
+          const bufferMs =
+            Number.isFinite(Number(bufferingStats.end)) &&
+            Number(bufferingStats.end) > 0 &&
+            Number.isFinite(Number(bufferingStats.start)) &&
+            Number(bufferingStats.start) >= 0 &&
+            Number(bufferingStats.end) >= Number(bufferingStats.start)
+              ? Math.round(Number(bufferingStats.end) - Number(bufferingStats.start))
+              : null;
+          if (bufferMs != null) {
+            hlsDiagnostics.lastFragBufferMs = bufferMs;
+            hlsDiagnostics.fragBufferSamples += 1;
+            hlsDiagnostics.totalFragBufferMs += bufferMs;
+          }
+          hlsDiagnostics.lastFragBuffered = {
+            at: Date.now(),
+            sn: frag?.sn == null ? null : String(frag.sn).slice(0, 80),
+            level: Number.isFinite(Number(frag?.level)) ? Number(frag.level) : null,
+            cc: Number.isFinite(Number(frag?.cc)) ? Number(frag.cc) : null,
+            bufferMs
+          };
+        });
+      }
+
+      if (Hls.Events.FRAG_LOADING) {
+        hls.on(Hls.Events.FRAG_LOADING, (_, data = {}) => {
+          if (!hlsDiagnostics.active) {
+            return;
+          }
+          hlsDiagnostics.fragLoading += 1;
+          const frag = data?.frag || null;
+          hlsDiagnostics.lastFragLoading = {
+            at: Date.now(),
+            sn: frag?.sn == null ? null : String(frag.sn).slice(0, 80),
+            level: Number.isFinite(Number(frag?.level)) ? Number(frag.level) : null,
+            cc: Number.isFinite(Number(frag?.cc)) ? Number(frag.cc) : null,
+            targetBufferTime: Number.isFinite(Number(data?.targetBufferTime)) ? Number(Number(data.targetBufferTime).toFixed(3)) : null
+          };
+        });
+      }
+
+      if (Hls.Events.FRAG_LOADED) {
+        hls.on(Hls.Events.FRAG_LOADED, (_, data = {}) => {
+          if (!hlsDiagnostics.active) {
+            return;
+          }
+          hlsDiagnostics.fragLoaded += 1;
+          const frag = data?.frag || null;
+          const loadingStats = frag?.stats?.loading || {};
+          const start = Number(loadingStats.start);
+          const first = Number(loadingStats.first);
+          const end = Number(loadingStats.end);
+          const firstByteMs = Number.isFinite(first) && Number.isFinite(start) && first >= start ? Math.round(first - start) : null;
+          const loadMs = Number.isFinite(end) && Number.isFinite(start) && end >= start ? Math.round(end - start) : null;
+          if (loadMs != null) {
+            hlsDiagnostics.lastFragLoadMs = loadMs;
+            hlsDiagnostics.fragLoadSamples += 1;
+            hlsDiagnostics.totalFragLoadMs += loadMs;
+          }
+          if (firstByteMs != null) {
+            hlsDiagnostics.lastFragFirstByteMs = firstByteMs;
+          }
+          hlsDiagnostics.lastFragLoaded = {
+            at: Date.now(),
+            sn: frag?.sn == null ? null : String(frag.sn).slice(0, 80),
+            level: Number.isFinite(Number(frag?.level)) ? Number(frag.level) : null,
+            cc: Number.isFinite(Number(frag?.cc)) ? Number(frag.cc) : null,
+            loadMs,
+            firstByteMs,
+            loadedBytes: Number.isFinite(Number(data?.payload?.byteLength)) ? Number(data.payload.byteLength) : null,
+            loaded: Number.isFinite(Number(frag?.stats?.loaded)) ? Number(frag.stats.loaded) : null,
+            total: Number.isFinite(Number(frag?.stats?.total)) ? Number(frag.stats.total) : null
+          };
+        });
+      }
 
       hls.on(Hls.Events.MEDIA_ATTACHED, () => {
         if (!this.isPlaybackRequestActive(playToken, url)) {
@@ -324,7 +563,7 @@ export function createPlayerControllerMethods13() {
         reportRedirect(data.networkDetails?.responseURL || data.networkDetails?.url);
       });
 
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      hls.on(Hls.Events.MANIFEST_PARSED, (_, data = {}) => {
         if (!this.isPlaybackRequestActive(playToken, url)) {
           return;
         }
@@ -336,6 +575,24 @@ export function createPlayerControllerMethods13() {
           hls.startLevel = -1;
         } catch (_) {
           // Ignore unsupported hls.js builds.
+        }
+        const parsedLevels = Array.isArray(hls.levels) && hls.levels.length ? hls.levels : data?.levels;
+        hlsDiagnostics.manifestParsedAt = Date.now();
+        hlsDiagnostics.levelsAtParse = summarizeHlsLevelsForDiagnostics(parsedLevels);
+        if (hlsDiagnostics.active) {
+          hlsDiagnostics.levelCapAttempted = true;
+          const levelCap = tizen3LeanHls ? resolveTizen3LeanLevelCap(parsedLevels) : -1;
+          if (levelCap >= 0) {
+            try {
+              hls.autoLevelCapping = levelCap;
+              hlsDiagnostics.levelCapApplied = levelCap;
+            } catch (_) {
+              hlsDiagnostics.levelCapSkipped = true;
+            }
+          } else if (tizen3LeanHls) {
+            // Unknown heights and bitrates: skip the cap instead of forcing level 0.
+            hlsDiagnostics.levelCapSkipped = true;
+          }
         }
         if (this.clearKeyAudioDisabled) {
           try {

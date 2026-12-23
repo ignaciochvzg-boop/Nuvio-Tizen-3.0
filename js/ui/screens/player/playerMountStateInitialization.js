@@ -352,6 +352,10 @@ export function initializePlayerMountState(params, initialStreamUrl) {
   this.failedPlaybackUrls = new Set();
   this.failedPlaybackStreamIds = new Set();
   this.playbackStallTimer = null;
+  this.playbackStallBaselineSeconds = null;
+  this.playbackStallBaselineKnown = false;
+  this.playbackDegradationState = null;
+  this.__playbackDiagnosticsGlobalFns = null;
   this.playbackEngineValidationEngine = "";
   this.playbackEngineValidationStartedAt = 0;
   this.playbackEngineValidationStartSeconds = null;
