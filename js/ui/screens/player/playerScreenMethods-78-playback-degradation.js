@@ -12,6 +12,7 @@ const PLAYBACK_DEGRADATION_MIN_ADVANCE_RATIO = 0.5;
 const PLAYBACK_DEGRADATION_ESCALATION_DELAY_MS = 1500;
 const PLAYBACK_DEGRADATION_EXPECTED_CHANGE_MS = 30000;
 const PLAYBACK_DEGRADATION_MAX_SIBLING_FALLBACKS = 3;
+const PLAYBACK_DEGRADATION_PENDING_RESTORE_TIMEOUT_MS = 25000;
 const PLAYBACK_DEGRADATION_EVENT_LIMIT = 12;
 
 function createPlaybackDegradationState() {
@@ -27,6 +28,8 @@ function createPlaybackDegradationState() {
     lastCurrentSeconds: 0,
     lastEngine: "",
     lastSkipReason: "",
+    pendingRestoreStartedAt: 0,
+    pendingRestoreTimeoutMs: PLAYBACK_DEGRADATION_PENDING_RESTORE_TIMEOUT_MS,
     degradationWindows: 0,
     recoveryLevel: 0,
     totalRecoveryActions: 0,
@@ -170,6 +173,8 @@ export function createPlayerScreenMethods78() {
                 lastCurrentSeconds: Number(state.lastCurrentSeconds || 0),
                 lastEngine: String(state.lastEngine || ""),
                 lastSkipReason: String(state.lastSkipReason || ""),
+                pendingRestoreStartedAt: Number(state.pendingRestoreStartedAt || 0),
+                pendingRestoreTimeoutMs: Number(state.pendingRestoreTimeoutMs || PLAYBACK_DEGRADATION_PENDING_RESTORE_TIMEOUT_MS),
                 degradationWindows: Number(state.degradationWindows || 0),
                 recoveryLevel: Number(state.recoveryLevel || 0),
                 totalRecoveryActions: Number(state.totalRecoveryActions || 0),
@@ -282,24 +287,36 @@ export function createPlayerScreenMethods78() {
           (typeof PlayerController?.isPlaybackEnded === "function" && PlayerController.isPlaybackEnded()) ||
           PlayerController?.video?.ended)
       );
+      const pendingPlaybackRestore = Boolean(this.pendingPlaybackRestore);
+      if (pendingPlaybackRestore) {
+        if (!state.pendingRestoreStartedAt) {
+          state.pendingRestoreStartedAt = eventNow;
+        }
+      } else {
+        state.pendingRestoreStartedAt = 0;
+      }
+      const pendingRestoreElapsedMs = pendingPlaybackRestore ? Math.max(0, eventNow - state.pendingRestoreStartedAt) : 0;
+      const pendingRestoreOverdue = pendingPlaybackRestore && pendingRestoreElapsedMs >= PLAYBACK_DEGRADATION_PENDING_RESTORE_TIMEOUT_MS;
       const seekOrRestoreActive =
         Boolean(this.seekLoading) ||
-        Boolean(this.pendingPlaybackRestore) ||
+        pendingPlaybackRestore ||
         this.seekPreviewSeconds != null ||
         (typeof this.isTizenAvPlaySeekActive === "function" && this.isTizenAvPlaySeekActive());
+      const skipForUserPause = userPaused && !pendingRestoreOverdue;
+      const skipForSeekOrRestore = seekOrRestoreActive && !pendingRestoreOverdue;
       if (
-        userPaused ||
+        skipForUserPause ||
         videoEnded ||
-        seekOrRestoreActive ||
+        skipForSeekOrRestore ||
         this.sourceFallbackInFlight ||
         this.expiredStreamRecoveryInFlight ||
         this.isStartupErrorVisible?.()
       ) {
-        state.lastSkipReason = userPaused
+        state.lastSkipReason = skipForUserPause
           ? "paused"
           : videoEnded
             ? "ended"
-            : seekOrRestoreActive
+            : skipForSeekOrRestore
               ? "seek-or-restore"
               : this.sourceFallbackInFlight
                 ? "source-fallback"
@@ -367,6 +384,32 @@ export function createPlayerScreenMethods78() {
         state.degradationWindows += 1;
         state.lastDegradedAt = eventNow;
         if (hasPresentedFrame && !state.windowPresented) state.windowPresented = true;
+        return this.performPlaybackDegradationRecovery({ now: eventNow, activeUrl, engine, currentSeconds });
+      }
+
+      const withinExpectedRecoveryChange = eventNow < Number(state.expectedUrlChangeUntil || 0);
+      if (pendingRestoreOverdue && !state.windowStartedAt && !withinExpectedRecoveryChange) {
+        // A pending restore that never completes must not disable the watchdog
+        // forever: after the bounded timeout, treat it as a degraded window and
+        // enter the same recovery ladder.
+        state.degradationWindows += 1;
+        state.lastDegradedAt = eventNow;
+        state.lastSkipReason = "pending-restore-timeout";
+        this.recordPlaybackDegradationEvent("degraded-window", {
+          advanced: 0,
+          expected: Number(((pendingRestoreElapsedMs / 1000) * speed * PLAYBACK_DEGRADATION_MIN_ADVANCE_RATIO).toFixed(3)),
+          wallSeconds: Number((pendingRestoreElapsedMs / 1000).toFixed(1)),
+          engine,
+          loadingVisible,
+          hasPresentedFrame,
+          recoveryLevel: state.recoveryLevel,
+          reason: "pending-playback-restore-timeout"
+        });
+        state.windowStartedAt = eventNow;
+        state.windowStartPlaybackSeconds = currentSeconds;
+        state.windowUrl = activeUrl;
+        state.windowEngine = engine;
+        state.windowPresented = hasPresentedFrame;
         return this.performPlaybackDegradationRecovery({ now: eventNow, activeUrl, engine, currentSeconds });
       }
 

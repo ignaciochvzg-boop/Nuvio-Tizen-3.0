@@ -842,6 +842,83 @@ test("QQ2: watchdog skips paused/seek/restore states, resets on URL change, and 
   );
 });
 
+test("QQ2: prolonged pendingPlaybackRestore times out and enters the recovery ladder", async () => {
+  const calls = [];
+  const freshCalls = [];
+  const hls = {
+    stopLoad: () => calls.push("stopLoad"),
+    startLoad: () => calls.push("startLoad"),
+    recoverMediaError: () => calls.push("recoverMediaError")
+  };
+  const { screen } = createDegradationHarness(
+    { playbackEngine: "hls.js", hlsInstance: hls },
+    {
+      paused: true,
+      pendingPlaybackRestore: true,
+      loadingVisible: true,
+      hasPresentedPlaybackFrame: true,
+      currentSecondsValue: 160,
+      streamCandidates: [{ id: "s1", url: "https://cdn.example/a.m3u8" }],
+      recoverExpiredStreamPlayback: async (args) => {
+        freshCalls.push(args);
+        return true;
+      }
+    }
+  );
+  const t0 = Date.now();
+  screen.checkPlaybackDegradation(t0);
+  assert.equal(screen.checkPlaybackDegradation(t0), false);
+  assert.equal(screen.playbackDegradationState.lastSkipReason, "paused");
+  assert.equal(screen.playbackDegradationState.pendingRestoreStartedAt, t0);
+  assert.equal(screen.playbackDegradationState.pendingRestoreTimeoutMs, 25000);
+
+  // Inside the bounded restore grace: skipped, no recovery yet.
+  assert.equal(screen.checkPlaybackDegradation(t0 + 24000), false);
+  assert.equal(screen.playbackDegradationState.recoveryLevel, 0);
+  assert.equal(screen.playbackDegradationState.lastSkipReason, "paused");
+
+  // Exceeding the 25 s cap treats the state as degraded and starts the ladder.
+  assert.equal(screen.checkPlaybackDegradation(t0 + 25000), true);
+  assert.deepEqual(calls, ["stopLoad", "startLoad"]);
+  assert.equal(screen.playbackDegradationState.recoveryLevel, 1);
+  assert.equal(screen.playbackDegradationState.lastSkipReason, "pending-restore-timeout");
+  assert.ok(
+    screen.playbackDegradationState.events.some(
+      (event) =>
+        event.type === "degraded-window" && event.reason === "pending-playback-restore-timeout"
+    )
+  );
+
+  // The pending escalation cooldown still paces the rest of the ladder.
+  assert.equal(screen.checkPlaybackDegradation(t0 + 26600), true);
+  assert.deepEqual(calls, ["stopLoad", "startLoad", "recoverMediaError"]);
+  assert.equal(screen.playbackDegradationState.recoveryLevel, 2);
+
+  assert.equal(screen.checkPlaybackDegradation(t0 + 28200), true);
+  await Promise.resolve();
+  assert.equal(screen.playbackDegradationState.recoveryLevel, 3);
+  assert.equal(screen.playbackDegradationState.lastAction, "fresh-url");
+  assert.equal(freshCalls.length, 1);
+
+  // A completed restore clears the timer and gives the next restore a fresh grace.
+  const { screen: recovered } = createDegradationHarness(
+    { playbackEngine: "hls.js", hlsInstance: hls },
+    { pendingPlaybackRestore: true, hasPresentedPlaybackFrame: true, currentSecondsValue: 10 }
+  );
+  const tr = Date.now();
+  recovered.checkPlaybackDegradation(tr);
+  recovered.checkPlaybackDegradation(tr);
+  assert.equal(recovered.playbackDegradationState.pendingRestoreStartedAt, tr);
+  recovered.pendingPlaybackRestore = false;
+  recovered.checkPlaybackDegradation(tr + 10000);
+  assert.equal(recovered.playbackDegradationState.pendingRestoreStartedAt, 0);
+  recovered.pendingPlaybackRestore = true;
+  recovered.checkPlaybackDegradation(tr + 20000);
+  recovered.checkPlaybackDegradation(tr + 42000);
+  assert.equal(recovered.playbackDegradationState.recoveryLevel, 0);
+  assert.equal(recovered.playbackDegradationState.lastSkipReason, "seek-or-restore");
+});
+
 function createFakeTimers() {
   let nextId = 1;
   const timers = new Map();
