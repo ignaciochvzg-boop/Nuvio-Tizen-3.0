@@ -1,3 +1,35 @@
+## 1.6.3 - sync upstream, servicio de cabeceras, watchdog y arranque pausado (fork rev 7 / release v1.6.3-t7)
+
+### Base upstream 1.6.3
+
+- Sync con NuvioTVSmart 1.6.3 (`ea3115ed`, merge `d4d9e8af`): hereda correcciones y añadidos del proyecto original (estados de biblioteca, calendario, overlay de estadísticas de reproducción, paridad Tizen/webOS, paquetes de colecciones de perfil, búsqueda, subtítulos, proxy y almacenamiento) manteniendo el paquete lean de Tizen 3.0 (sin EngineFS/Plugin service ni QuickJS/WASM), el package id `NuvioTV001`, las optimizaciones V1-V6 y las secciones del fork. El auto-update nativo de upstream (loader/`update.json`) no se porta: se conserva el aviso del fork y la actualización por Apps2Samsung/Tizen Studio.
+- Fixes de paridad/preexistentes para el gate: normalización de cabeceras de reproducción con `HOP_BY_HOP_HEADERS` y stubs de tests de sync.
+
+### Servicio local de cabeceras (LL) y proxy ES5 (QQ4)
+
+- Servicio `<tizen:service>` propio (`NuvioTV001.PlaybackHeadersService`) en `127.0.0.1:29217`, ES5 estricto para Node 4.4.3, arranque perezoso por `tizen.application.launch(serviceId)` en Tizen 3.0.
+- Endpoints `GET /fetch` (búfer para texto/JSON, 4 MB, 30 s, `Range`, redirecciones validadas) y `GET /stream-proxy` (streaming binario, `Range`, reescritura de manifiestos HLS M3U8 con líneas de segmentos, sublistas anidadas y atributos `URI="..."`), más `/ping` y `/stats` (contadores locales).
+- Cabeceras solo desde `behaviorHints.proxyHeaders.request`, **sin reglas por dominio**; reenvía `Referer`/`Origin`/`Authorization`/cabeceras propias y reproduce con `hls.js` sobre MSE manteniendo `Cookie`/`User-Agent` directos; valida cada destino y redirección con `dns.lookup` (bloquea loopback, privadas, link-local, CGNAT y multicast) y conserva la verificación TLS con el bundle CA empaquetado.
+- QQ4: agents keep-alive perezosos (`http`/`https`) con destrucción al parar, limpieza de exchanges/timers en error/timeout/redirección/aborto y `/stats` solo en loopback.
+- Verificado en TV con TBBT S4E12 por `/stream-proxy` con cabeceras declaradas (`readyState=4`, 1280×720, 0 peticiones directas al CDN); en sesiones QQ `/stats` 200, `keepAliveHttps:true`, 0 fallos/timeouts.
+
+### Watchdog de degradación de reproducción (QQ1-QQ4)
+
+- QQ1: snapshot de diagnóstico en página (`__NUVIO_PLAYBACK_DIAGNOSTICS__()` y `__NUVIO_PLAYBACK_PROXY_STATS__()`), con URL saneada, rangos de buffer, niveles/cap/bandwidth de HLS, contadores/tiempos `FRAG_*`, heap y error enriquecido.
+- QQ2: watchdog por ventana de 60 s; si `currentTime` avanza menos del 50 % de lo esperado (el fix oficial de 1.6.2/1.6.3 solo reacciona a errores explícitos o expiración declarada, no al silencio sin error), escala `hls-restart` -> `recover-media` -> `fresh-url` -> fuente hermana (máx. 3) con enfriamiento de 1,5 s; respeta pausa/seek/restauración reales, resetea por cambio de elemento/URL/motor y acota `pendingPlaybackRestore` a 25 s.
+- QQ3: HLS lean solo en Tizen major 3: buffer 30 s y `autoLevelCapping` al nivel <= 720p (o <= 3 Mbps).
+- TV: HackStore S5E24 disparó la escalera (`hls-restart` -> `hls-recover-media` -> `fresh-url`) y terminó en error visible `startup-stall` con Volver; CineCalidad S5E10/E16/E17 (~30 min 7 s) y Cuevana S5E3 F+G (~28 min 51 s) sin degradación ni errores; el tope de 25 s quedó validado por test unitario y visible en TV, sin disparo por degradación real.
+
+### Fix del arranque pausado (RR)
+
+- `togglePause()` ignora solo la dirección de pausa antes del primer frame mientras el overlay de carga o el gate de audio de arranque están activos (`!hasPresentedPlaybackFrame && (loadingVisible || startupAudioGateActive)`), sin fijar `this.paused` ni llamar a `PlayerController.pause()`; la reanudación y la pausa normal tras el primer frame no cambian. Test de regresión Caso G en `playerHiddenExitAndBufferingRecovery.test.mjs` (Caso E intacto).
+- TV con fuentes HLS sustitutas en TBBT S4E12 (Cuevana/StreamWish no disponible en Addon Latam: 0/24 episodios de S5): con un Enter sintético durante el overlay sin primer frame, `Flux: Vexo` directo (primer frame 13,6 s) y `Vimeos • AllpeliculasSE` por `/stream-proxy` (19,4 s) arrancaron solos con `screen.paused=false`; sin Enter extra, `Vimeos • AllCalidad` arrancó solo a los 72,6 s; Enter tras el primer frame pausó normalmente.
+
+### Gate, paquete y pruebas
+
+- Gate completo en 0 fallos: `build`, `test`, `android-parity` (ejecutado con `--script-shell=pwsh`), `lint`, `test:tizen-lean` 9/9; tests focalizados y `httpHeaderValidation`/`tizenPlaybackProxy`/`test-webos-startup-gate-release.mjs` OK.
+- Paquete `NuvioTV001_1.6.3.7.wgt` (sin firmar en la release, con SHA-256 para que cada usuario lo firme con su certificado); instalado ENCIMA en la TV sin desinstalar ni lanzar (`install-no-launch.py`), conservando `NuvioTV001` y apps ajenas intactas.
+
 ## Fork Tizen 3.0 - lean build
 
 - Servicio local propio de cabeceras de reproducción en `127.0.0.1:29217` para Tizen 3.0: reescribe fuentes HLS con `Referer`/`Origin`/`Authorization`/cabeceras propias a `hls.js` sobre MSE, deja `Cookie`/`User-Agent` directos, valida destinos y redirecciones y mantiene el aviso de proxy no disponible si no arranca

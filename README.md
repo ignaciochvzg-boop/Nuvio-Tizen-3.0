@@ -6,7 +6,7 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 
 **Dispositivo de pruebas:** Samsung **UN58MU6120F** (2017, Tizen 3.0, Chromium 47, SoC de un solo núcleo).
 
-**Versión base:** 1.5.9 del proyecto original, integrada vía merge en `sync/1.5.9` y verificada (gate completo: build Chrome 47, unit, parity, perf, lint y `test:tizen-lean` en verde). Sobre esa base se conservan las fases **V1–V6** y las divergencias del fork para Tizen 3.0.
+**Versión base:** 1.6.3 del proyecto original (tag `1.6.3`, `ea3115ed`), integrada desde el sync con 1.5.9 y verificada (gate completo: build Chrome 47, unit, parity, lint y `test:tizen-lean` en verde). Sobre esa base se conservan las fases **V1–V6**, el servicio local de cabeceras, los proveedores ES5 y las divergencias del fork para Tizen 3.0.
 
 ## Estado: qué funciona y qué no
 
@@ -16,12 +16,17 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 - **Subtítulos funcionando**: OpenSubtitles v3 y subtítulos embebidos en la reproducción.
 - **Login por QR** con tu cuenta Nuvio; la sesión persiste entre reinicios.
 - **Reproducción 1080p** por MSE, en tiempo real, sin errores de consola.
+- **Servicio local de cabeceras** en loopback (ver [Servicio local de cabeceras](#servicio-local-de-cabeceras-tizen-30)): reproducido en la TV con fuentes HLS que declaran `Referer`/`Origin`/cabeceras propias, antes bloqueadas por AVPlay.
+- **Watchdog de degradación de reproducción (QQ1–QQ4)**: probado en la TV con 25 muestras en un caso real de degradación (lanzó la escalera de recuperación y terminó mostrando error visible) y con sesiones sostenidas sin degradación (~30 min en CineCalidad y ~29 min en Cuevana); ver [Watchdog de degradación de reproducción](#watchdog-de-degradación-de-reproducción-qq1qq4).
+- **Arranque sin pausa latcheada (RR)**: un Enter durante la carga antes del primer frame ya no deja la reproducción pausada; probado en la TV con fuentes HLS equivalentes (ver [Fix del arranque pausado](#fix-del-arranque-pausado-cuevanastreamwish-rr)).
 - **Velocidad de carga**: arranque rápido, movimiento de D-pad suave y respuesta inmediata (cifras abajo).
 - Ajustes, biblioteca, búsqueda y navegación general.
 
 ### No probado ⚠️
 
 - **Debrid y servicios similares** (Real-Debrid, AllDebrid, etc.): **no se ha probado** en este equipo. No se puede afirmar que funcione ni que falle.
+- **Funciones nuevas heredadas de 1.6.3** (estados de biblioteca, calendario, Usenet, overlay de estadísticas, etc.): se integran en el bundle, pero en esta ronda no se hizo una aceptación TV individual de cada una; la validación en TV se centró en reproducción, cabeceras, watchdog y arranque.
+- **Cuevana/StreamWish (arranque pausado)**: la corrección RR se validó en la TV con fuentes HLS equivalentes porque Cuevana/StreamWish no estaba disponible esa sesión; esa fuente concreta queda pendiente de repetir cuando Addon Latam la ofrezca.
 
 ### No funciona ❌
 
@@ -29,14 +34,39 @@ Fork de [NuvioMedia/NuvioTVSmart](https://github.com/NuvioMedia/NuvioTVSmart) qu
 
 ## Servicio local de cabeceras (Tizen 3.0)
 
-El paquete de Tizen 3.0 incluye un `<tizen:service>` propio (`NuvioTV001.PlaybackHeadersService`, `services/tizen/playback-headers-service.js`) que solo escucha en `127.0.0.1:29217` y se arranca de forma perezosa (`type="ui" on-boot="false" auto-restart="false"`). Cuando una fuente HLS declara cabeceras que AVPlay no puede enviar (`Referer`, `Origin`, `Authorization` o cabeceras propias), el reproductor reescribe la URL al servicio local y reproduce con `hls.js` sobre MSE; `Cookie` y `User-Agent` siguen yendo directos. El servicio inyecta las cabeceras declaradas, soporta `Range`, streaming y CORS, valida cada destino con `dns.lookup` (bloquea loopback, direcciones privadas, link-local, CGNAT y multicast, también tras redirecciones) y no desactiva la verificación TLS: en el Node 4.4.3 de Tizen 3.0 usa el bundle CA empaquetado (`services/plugin-ca.pem`).
+El paquete de Tizen 3.0 incluye un `<tizen:service>` propio (`NuvioTV001.PlaybackHeadersService`, `services/tizen/playback-headers-service.js`, ES5 estricto para el Node 4.4.3 de la TV) que solo escucha en `127.0.0.1:29217` y se arranca de forma perezosa (`type="ui" on-boot="false" auto-restart="false"`). Sus dos endpoints de proxy son:
+
+- `GET /fetch?url=<encoded>&headers=<encoded JSON object>`: petición genérica **en búfer** para recursos pequeños de texto/JSON (cuerpo máximo 4 MB, timeout de 30 s), reenvía `Range` y las cabeceras declaradas y sigue redirecciones validadas (máximo 5).
+- `GET /stream-proxy?url=<encoded>&headers=<encoded JSON object>`: proxy **en streaming** para manifiestos y segmentos; reenvía `Range` y cabeceras, transporta cuerpos binarios en pipe y reescribe los manifiestos HLS (M3U8: líneas de segmentos, sublistas anidadas y atributos `URI="..."`) para que apunten de nuevo a `/stream-proxy` con las mismas cabeceras.
+
+Además expone `GET /ping` (salud) y `GET /stats` (contadores locales en loopback, usados por el diagnóstico). **Las cabeceras salen solo de `behaviorHints.proxyHeaders.request`: no hay reglas por dominio.** Cuando una fuente HLS declara cabeceras que AVPlay no puede enviar (`Referer`, `Origin`, `Authorization` o cabeceras propias), el reproductor reescribe la URL al servicio local y reproduce con `hls.js` sobre MSE; `Cookie` y `User-Agent` siguen yendo directos y una guarda impide reenviar cabeceras declaradas a la propia URL local. El servicio inyecta las cabeceras declaradas, soporta `Range`, streaming y CORS, valida cada destino (y cada redirección) con `dns.lookup`: bloquea loopback, direcciones privadas, link-local, CGNAT y multicast; y no desactiva la verificación TLS: en el Node 4.4.3 de Tizen 3.0 usa el bundle CA empaquetado (`services/plugin-ca.pem`). Desde QQ4 reutiliza conexiones al upstream con agents `http`/`https` keep-alive perezosos, los destruye al parar y limpia peticiones/timers en error, timeout, redirección o aborto.
 
 - **Requisitos:** paquete generado con `package-tizen.mjs` (el servicio se incluye por defecto en Tizen < 5; `--no-playback-headers-service` o `TIZEN_INCLUDE_PLAYBACK_HEADERS_SERVICE=false` lo omiten). El paquete declara `feature web.service` y el privilegio `application.launch`: en Tizen 3.0 el servicio se arranca con `tizen.application.launch(serviceId)` (`wrt:service.startService` no existe en la TV probada y queda solo como alternativa para Tizen ≥ 5).
+- **Verificado en la TV:** `/ping` y `/fetch` respondieron 200 y TBBT S4E12 reprodujo por `/stream-proxy` con `Referer`/`Origin`/`User-Agent`/cabeceras propias (`readyState=4`, 1280×720, avance real y 0 peticiones directas al CDN). En la sesión QQ1–QQ4, `/stats` respondió 200, `keepAliveHttps:true` y 0 fallos/timeouts en sesiones sostenidas.
 - **Limitaciones:** solo resuelve las cabeceras declaradas por la fuente; no evade DRM ni CORS del CDN, y algunos CDN con TLS antiguo pueden fallar si su CA no está en el bundle empaquetado. Si el servicio no arranca o no responde, se mantiene el aviso actual `Tizen playback proxy unavailable; declared request headers cannot be forwarded` sin pantalla en blanco.
+
+## Watchdog de degradación de reproducción (QQ1–QQ4)
+
+El fix oficial de Nuvio 1.6.2/1.6.3 refresca un enlace caducado cuando llega un error HTTP explícito (400/401/403/404/410/426/416) o cuando la URL declara su expiración, pero no detecta el caso en que el motor deja de avanzar o desaparece sin emitir ningún error (silencio total, `currentTime` congelado o motor `none`).
+
+- **QQ2 — watchdog en reproducción:** en el tick lento se evalúa una ventana de 60 s por elemento/URL/motor; si `currentTime` avanza menos del 50 % del tiempo real × velocidad, aplica con enfriamiento de 1,5 s la escalera `hls.stopLoad()+startLoad()` → `recoverMediaError()` → URL fresca → fuente hermana (máx. 3) → agotado; resetea al cambiar de elemento/URL/motor o tras una ventana sana; respeta pausa/seek/restauración reales y también destraba el auto-next colgado. Si `pendingPlaybackRestore` sigue activo más de 25 s, deja de omitir el watchdog y entra en la misma escalera; una pausa real sin restore pendiente no se toca. El stall guard posterior al primer frame exige avance real.
+- **QQ1 — diagnóstico en página:** `globalThis.__NUVIO_PLAYBACK_DIAGNOSTICS__()` devuelve el snapshot de reproducción (URL saneada sin query/tokens, `video.bufferedRanges`/`bufferedAhead`, `hls.live` con niveles/cap/bandwidth, contadores y tiempos `FRAG_*`, heap y error enriquecido) y `globalThis.__NUVIO_PLAYBACK_PROXY_STATS__()` consulta `/stats` con timeout de 2,5 s sin lanzar nunca. Se instalan al montar el reproductor y se retiran en `cleanup` solo si siguen siendo propios.
+- **QQ3 — HLS lean solo en Tizen 3:** con `Platform` Tizen major 3 (opt-out `__NUVIO_TIZEN3_LEAN_HLS__ === false`) limita el buffer HLS a 30 s y fija `autoLevelCapping` al nivel ≤ 720p (o ≤ 3 Mbps como respaldo) tras `MANIFEST_PARSED`; otros Tizen y plataformas no cambian.
+- **QQ4 — proxy de cabeceras:** sigue ES5 estricto (Node 4.4.3), añade agents keep-alive perezosos con destrucción al parar, limpieza de exchanges/timers en error/timeout/redirección/aborto y contadores con `GET /stats` solo en loopback.
+- **Verificado en la TV:** en HackStore S5E24 (25 muestras) el watchdog disparó a las 01:23:04 UTC (ventana 61,1 s, avance 18,609 s < 30,543 s esperados) con `hls-restart` → `hls-recover-media` → `fresh-url` y luego mostró el error visible `startup-stall` con botón Volver, sin congelamiento silencioso; QQ1/QQ4 activos en todas las muestras (`/stats` 200, 0 fallos/timeouts, `keepAliveHttps:true`) y QQ3 activo (`leanMode:true`, buffer 30 s, `autoLevelCapping=2` sobre 4 niveles). En sesiones sostenidas con 1.6.3.6: CineCalidad S5E10/E16/E17 (~30 min 7 s, 0 errores, 0 degradación; S5E16 es el mismo episodio que antes degradaba a 326 s) y Cuevana S5E3 F+G (~28 min 51 s, 0 errores, 0 degradación), con proxy 0 failed/0 timeouts.
+- **Límites:** el tope de 25 s de `pendingPlaybackRestore` está validado por test unitario y visible en los snapshots de TV (`pendingRestoreTimeoutMs:25000`), pero no llegó a dispararse por degradación real en las sesiones monitoreadas; la comparación de Cuevana en el mismo episodio del colapso de 301 s (S5E9) quedó pendiente porque Addon Latam no la ofrecía.
+
+## Fix del arranque pausado (Cuevana/StreamWish, RR)
+
+En el reproductor, `mount` enfoca el botón `playPause`: un Enter/Select/click durante la carga, antes de presentar el primer frame, llamaba a `togglePause()`, que fijaba `this.paused=true` y llamaba a `PlayerController.pause()`. Como `onPause` retornaba pronto con el gate de audio de arranque activo, `releaseStartupAudioGate()` calculaba `resume && !this.paused = false` y no reanudaba: el vídeo quedaba en `t≈1,6 s`, `hasPresentedPlaybackFrame:false`, overlay de carga abierto hasta pulsar otro Enter (de ahí el arranque pausado repetible de Cuevana/StreamWish 4K).
+
+- **Fix:** en `togglePause()` se ignora **solo la dirección de pausa** (`!wasPaused`) cuando `!this.hasPresentedPlaybackFrame && (this.loadingVisible || this.startupAudioGateActive)`; no se llama a `PlayerController.pause()` ni se toca `this.paused`. La rama de reanudación (`wasPaused === true`) y la pausa normal tras el primer frame siguen intactas, y no se modifican `togglePauseLocally()` ni `releaseStartupAudioGate()` (se conserva la intención previa de preservar la pausa interna durante la carga). Cubierto por el Caso G de `playerHiddenExitAndBufferingRecovery.test.mjs`; el Caso E sigue intacto.
+- **Verificado en la TV (1.6.3.7):** con Cuevana/StreamWish ausente de Addon Latam (0/24 episodios de la temporada 5 y 0 en 8+4 reintentos de S5E3/S4E12), se validó el mismo guard con fuentes HLS reales de TBBT S4E12. En modo _stress_ (un único Enter sintético durante el overlay de carga, sin primer frame): `Flux: Vexo` directo presentó el primer frame a los 13,6 s y `Vimeos • AllpeliculasSE` vía `/stream-proxy` a los 19,4 s, ambos con `screen.paused=false`, `presented=true` y reproducción sola sin segundo Enter. Sin Enter adicional, `Vimeos • AllCalidad` arrancó solo a los 72,6 s (latencia de la fuente, no latch) y, ya con el primer frame presentado, Enter pausó normalmente (`vPaused=true`, `screenPaused=true`, `presented=true`).
+- **Límite:** falta repetir la prueba con Cuevana/StreamWish en sí (p. ej. S5E3 o S5E9) cuando Addon Latam vuelva a ofrecerla; no se validó esa fuente concreta.
 
 ## Rendimiento medido (UN58MU6120F)
 
-> Cifras **medidas en 1.4.4** (no se han vuelto a medir con números tras el sync a 1.5.2; las 8 pruebas de aceptación de V1–V6 se ejecutaron en la TV y pasaron sin regresión visible).
+> Cifras **medidas en 1.4.4** (no se han vuelto a medir con números tras los sync a 1.5.2, 1.5.9 y 1.6.3; las 8 pruebas de aceptación de V1–V6 se ejecutaron en la TV y pasaron sin regresión visible).
 
 | Métrica                                               | Resultado                                                     |
 | ----------------------------------------------------- | ------------------------------------------------------------- |
@@ -118,7 +148,9 @@ la TV no puede usar el runtime de plugins oficial (Tizen anterior a 5.0).
 - **Addons HTTP:** un adaptador tolerante lee respuestas con BOM, prefijo XSSI,
   aviso HTML o comas finales, acepta arrays sueltos y envoltorios `data`, y
   normaliza manifiestos, catálogos, metadatos, fuentes y subtítulos. Un addon
-  con una respuesta rota falla solo él; los demás siguen cargando.
+  con una respuesta rota falla solo él; los demás siguen cargando. En 1.6.3 se
+  mantiene esta vía ES5 como la disponible en Tizen 3.0 (el runtime QuickJS
+  nativo de upstream no se incluye en el paquete lean).
 - **Caché por sesión:** los resultados se guardan 10 minutos por perfil, título,
   temporada, episodio y conjunto de proveedores activos.
 - **Filtro existente:** las fuentes comunitarias pasan por el mismo
@@ -238,7 +270,7 @@ En la TV se instala en modo desarrollador, firmado con tu propio certificado (mi
    npm run package:tizen
    ```
 
-   genera el paquete `NuvioTV001_<versión>.wgt` (la versión sale de `package.json`). La versión del paquete es `X.Y.Z.R`: `X.Y.Z` de `package.json` y `R` la revisión de `fork.json` (p. ej. `1.5.2.1`). Apps2Samsung usa ese cuarto componente para detectar revisiones del fork; si necesitas la versión clásica de 3 componentes, añade `-- --no-four-part-version`.
+   genera el paquete `NuvioTV001_<versión>.wgt` (la versión sale de `package.json`). La versión del paquete es `X.Y.Z.R`: `X.Y.Z` de `package.json` y `R` la revisión de `fork.json` (p. ej. `1.6.3.7`). Apps2Samsung usa ese cuarto componente para detectar revisiones del fork; si necesitas la versión clásica de 3 componentes, añade `-- --no-four-part-version`.
 
 6. **Firmar** (reemplaza `<alias>` por el de tu certificado):
 
@@ -262,7 +294,7 @@ La app **no se auto-instala**: en Tizen 3.0 una app normal no puede instalar paq
 
 **Camino recomendado: Apps2Samsung** (ver [Instalar con Apps2Samsung](#instalar-con-apps2samsung-sin-tizen-studio)):
 
-1. Cuando haya una versión nueva (p. ej. `v1.5.2-t1`), la TV muestra un aviso con tres opciones: **Cómo actualizar** (abre la guía en un QR para escanear con el teléfono), **Más tarde** y **No avisar de esta versión**.
+1. Cuando haya una versión nueva (p. ej. `v1.6.3-t7`), la TV muestra un aviso con tres opciones: **Cómo actualizar** (abre la guía en un QR para escanear con el teléfono), **Más tarde** y **No avisar de esta versión**.
 2. En Apps2Samsung, abre **Installed apps** o **Your sources** (con el repositorio ya añadido) y pulsa instalar/actualizar **Nuvio Tizen 3.0**. Apps2Samsung firma el `.wgt` para tu TV y lo instala **encima**, conservando sesión, perfiles y claves (mismo `package id` y mismo certificado de autor).
 3. Si no aparece la versión nueva, refresca la lista de **Your sources** o vuelve a pegar `https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0`.
 
@@ -271,7 +303,9 @@ La app **no se auto-instala**: en Tizen 3.0 una app normal no puede instalar paq
 1. Descarga el `.wgt` **sin firmar** de la [última release del fork](https://github.com/ignaciochvzg-boop/Nuvio-Tizen-3.0/releases/latest); el release publica también su `.sha256`.
 2. Fírmalo con tu propio certificado e instálalo igual que en [Instalación con Tizen Studio](#instalación-con-tizen-studio) (pasos 6 y 7): **mismo `package id` y mismo certificado de autor**, para que la actualización no borre sesión ni claves.
 
-Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.5.2-t1`). La revisión del fork vive en `fork.json` y se inyecta al compilar como `FORK_REVISION`; además, el `.wgt` declara la versión de paquete `X.Y.Z.R` (p. ej. `1.5.2.1`) para que Apps2Samsung detecte una revisión nueva aunque la versión base no cambie. El aviso interno de la app sigue usando los tags `-tN`.
+Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.6.3-t7`). La revisión del fork vive en `fork.json` y se inyecta al compilar como `FORK_REVISION`; además, el `.wgt` declara la versión de paquete `X.Y.Z.R` (p. ej. `1.6.3.7`) para que Apps2Samsung detecte una revisión nueva aunque la versión base no cambie. El aviso interno de la app sigue usando los tags `-tN`.
+
+> Nota: la base 1.6.3 de upstream trae su propio flujo de autoactualización en el código, pero este fork no publica su manifiesto `update.json` ni los assets con el nombre que ese flujo espera; la actualización sigue siendo la del aviso del fork + Apps2Samsung/Tizen Studio descrita arriba.
 
 <a id="claves"></a>
 
@@ -282,7 +316,7 @@ Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.5.2-t1`
 **(a) En la compilación** (para el paquete `.wgt`):
 
 1. `cp local.example.properties local.properties`
-2. Rellena los valores opcionales: `TMDB_API_KEY`, `TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET`, `SIMKL_CLIENT_ID`, `PREMIUMIZE_CLIENT_ID`.
+2. Rellena los valores opcionales: `TMDB_API_KEY`, `TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET`, `SIMKL_CLIENT_ID`, `PREMIUMIZE_CLIENT_ID` y, si quieres, `CONTRIBUTIONS_URL` (URL de contribuidores; si está definida tiene prioridad sobre `UNIQUE_CONTRIBUTIONS_BASE_URL`).
 3. Compila con `npm run package:tizen`. Con `NUVIO_REQUIRE_LOCAL_PROPERTIES=1` el build **falla** si faltan.
 
 **(b) En la app** — Ajustes → **Claves y servicios**: edita cada clave (el valor se muestra enmascarado) y guarda. Al guardar, la app ofrece **Reiniciar ahora**: los bundles leen las claves al arrancar, así que el cambio aplica con un reinicio. Las claves se guardan en `localStorage`, así que **sobreviven a las actualizaciones** (y entran en la copia de seguridad automática, ver más abajo).
@@ -294,6 +328,7 @@ Los releases del fork usan el tag `v<versión>-t<revisión>` (p. ej. `v1.5.2-t1`
 - **Simkl**: registra una aplicación en el [panel de desarrolladores de Simkl](https://simkl.com/settings/developer/) y copia el `client id`.
 - **Premiumize**: el application client id de tu cuenta de Premiumize (sección API).
 - **Supabase / login por QR**: no necesitas proyecto ni claves propias. El fork usa el servicio oficial de Nuvio (`https://api.nuvio.tv`, con `https://api-two.nuvioapp.space` como respaldo) con las mismas credenciales públicas de la app oficial, ya incluidas en `local.example.properties`; el QR vincula la cuenta real de Nuvio del usuario (`auth/v1`, `rest/v1/rpc/poll_tv_login_session`, `functions/v1/tv-logins-exchange`).
+- **Servicios de metadatos/contribuidores**: `INTRODB_API_URL`, `SUPPORTERS_API_BASE_URL`, `SUPPORT_URL` y `SPONSOR_NAMES` vienen de `local.example.properties`; `CONTRIBUTIONS_URL` queda vacío por defecto (opcional; el sync a 1.6.3 añadió esta variable).
 
 ### Actualizar conserva la sesión y las claves
 
@@ -308,7 +343,10 @@ Instalar un `.wgt` nuevo **encima** (mismo package id y mismo certificado) conse
 - `Node.isConnected` polyfill (posters del inicio).
 - `startFragPrefetch` activado (primer fragmento de vídeo antes).
 - Política de compatibilidad: Tizen 2017 / 3.0 / Chromium 47.
-- Paquete lean para Tizen 3.0: sin EngineFS/Plugin service, sin QuickJS/WASM/plugin-worker (Chromium 47 no soporta WebAssembly); incluye el servicio local propio de cabeceras de reproducción en loopback (ver [Servicio local de cabeceras](#servicio-local-de-cabeceras-tizen-30)).
+- Paquete lean para Tizen 3.0: sin EngineFS/Plugin service, sin QuickJS/WASM/plugin-worker (Chromium 47 no soporta WebAssembly); incluye el servicio local propio de cabeceras de reproducción en loopback con `/fetch` y `/stream-proxy` (ver [Servicio local de cabeceras](#servicio-local-de-cabeceras-tizen-30)).
+- Base sincronizada con upstream **1.6.3** (`ea3115ed`): hereda las correcciones y añadidos del proyecto original (estados de biblioteca, calendario, overlay de estadísticas de reproducción, paridad Tizen/webOS, empaquetado de colecciones de perfil, búsqueda, subtítulos, proxy y almacenamiento) manteniendo el empaquetado lean y el package id `NuvioTV001`. El auto-update nativo de upstream (loader/`update.json`) no se porta: se conserva el aviso del fork y la actualización por Apps2Samsung/Tizen Studio.
+- **Watchdog de degradación de reproducción (QQ1–QQ4):** diagnóstico en página, watchdog que escala `hls-restart` → `recover-media` → `fresh-url` → fuente hermana cuando `currentTime` no avanza aunque no haya error, tope de 25 s para `pendingPlaybackRestore`, HLS lean (buffer 30 s y cap ≤ 720p) solo en Tizen 3 y proxy de cabeceras ES5 con keep-alive y `/stats` (ver [Watchdog de degradación](#watchdog-de-degradación-de-reproducción-qq1qq4)).
+- **Fix de arranque pausado (RR):** ignora solo la dirección de pausa antes del primer frame mientras el overlay de carga o el gate de audio están activos, sin latchear `paused` y sin tocar la pausa/reanudación normales (ver [Fix del arranque pausado](#fix-del-arranque-pausado-cuevanastreamwish-rr)).
 - Autor propio en `config.xml`; se conserva el package id (`NuvioTV001`) para que actualizar no borre sesión ni claves.
 - Prueba automática del contenido del paquete (`npm run test:tizen-lean`).
 - Optimizaciones de rendimiento V1–V6 (métricas, calidad de imagen, snapshot del Inicio, ventana de arranque de 30 elementos, efectos reducidos) descritas en [Optimizaciones de rendimiento](#optimizaciones-de-rendimiento-v1v6).
@@ -318,8 +356,11 @@ Instalar un `.wgt` nuevo **encima** (mismo package id y mismo certificado) conse
 
 ## Limitaciones conocidas
 
-- **Torrents/P2P y plugins JS de QuickJS no existen en Tizen 3.0**: el paquete lean no incluye los servicios EngineFS/Plugin ni QuickJS/WASM (Chromium 47 no soporta WebAssembly). Como alternativa experimental existe [Proveedores de la comunidad (beta)](#proveedores-de-la-comunidad-beta), desactivado por defecto y sin repositorios incluidos; además, esa misma capa nativa ejecuta los scrapers que ya tengas añadidos en tu cuenta (sin duplicarlos ni activarlos por defecto) y transpila a ES5 los que usen sintaxis moderna.
+- **Torrents/P2P y plugins JS de QuickJS no existen en Tizen 3.0**: el paquete lean no incluye los servicios EngineFS/Plugin ni QuickJS/WASM (Chromium 47 no soporta WebAssembly). Como alternativa experimental existe [Proveedores de la comunidad (beta)](#proveedores-de-la-comunidad-beta), desactivado por defecto y sin repositorios incluidos; además, esa misma capa nativa ejecuta los scrapers que ya tengas añadidos en tu cuenta (sin duplicarlos ni activarlos por defecto) y transpila a ES5 los que usen sintaxis moderna. Los plugins nativos que upstream 1.6.3 soporta en Tizen 5+ siguen fuera de este paquete lean.
 - **Plugins/scrapers de Nuvio (ejecución QuickJS en la TV)**: se investigó ejecutar el runtime de plugins de Nuvio (QuickJS) dentro de la TV con un prototipo aislado. La carga del runtime y la memoria fueron aceptables, pero el tiempo de scraping (CPU) resultó demasiado alto para un uso práctico en Tizen 3.0 (~40–45 s de scrape y ~55–60 s hasta el primer resultado; medición de un solo prototipo, no exhaustiva). Por eso el runtime QuickJS sigue desactivado; la vía ES5 de la sección anterior es la única disponible. Los addons HTTP (Stremio) sí funcionan con normalidad.
+- **Watchdog QQ2 — tope de 25 s**: `pendingRestoreTimeoutMs:25000` está validado por test unitario y visible en los snapshots de TV, pero no se disparó por degradación real en las sesiones monitoreadas. En la TV el watchdog sí se disparó una vez (HackStore S5E24) y mostró el error visible tras agotar la escalera.
+- **Arranque pausado RR — Cuevana/StreamWish**: la corrección se validó con fuentes HLS equivalentes en TBBT S4E12 (Flux Vexo directo y Vimeos por `/stream-proxy`); Cuevana/StreamWish no estuvo disponible en Addon Latam esa sesión (0/24 episodios de S5), así que queda pendiente repetirla con esa fuente exacta.
+- **Autoactualización nativa de 1.6.3**: el flujo de auto-update de upstream (Tizen/webOS) no se porta en este fork; la app mantiene su aviso de versión y la actualización manual por Apps2Samsung o Tizen Studio.
 - **Debrid sin probar**: Real-Debrid y similares no se han probado en este equipo; no se afirma ni que funcionen ni que fallen.
 - **`crypto-js` está deprecado**: se mantiene por compatibilidad con Chromium 47, donde WebCrypto completo no está garantizado.
 - **No se auto-actualiza**: en Tizen 3.0 una app normal no puede instalar paquetes (la app avisa y explica cómo actualizar, ver [Actualizar](#actualizar)); además, el `.wgt` firmado solo se instala en las TV incluidas en el DUID del certificado con el que se firmó.
