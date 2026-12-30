@@ -983,6 +983,7 @@ test("6. PlayerController.resume detects dead AVPlay / stopped session and Playe
   // and clears paused=false when retry timer is armed synchronously.
   let resumeReturnValue = false;
   let armRetryOnResume = false;
+  let pauseCalls = 0;
   const controllerStub = {
     resume() {
       if (armRetryOnResume) {
@@ -990,7 +991,9 @@ test("6. PlayerController.resume detects dead AVPlay / stopped session and Playe
       }
       return resumeReturnValue;
     },
-    pause() {}
+    pause() {
+      pauseCalls += 1;
+    }
   };
   const methods32 = loadFactory(player32Source, "createPlayerScreenMethods32", {
     PlayerController: controllerStub,
@@ -1006,12 +1009,16 @@ test("6. PlayerController.resume detects dead AVPlay / stopped session and Playe
     clamp: (v, a, b) => Math.max(a, Math.min(b, v))
   })();
 
+  const publishCalls = [];
   const screenStub = {
     ...methods32,
     paused: true,
     tizenAvPlayConnectionRetryTimer: null,
     controlFocusZone: "buttons",
     getPlaybackControlPaused: () => screenStub.paused,
+    expireStaleSeekPreviewIfNeeded() {},
+    isExternalFrameMode: () => false,
+    publishPartyPlayback: (payload) => publishCalls.push(payload),
     dismissPauseOverlay() {},
     updateMediaSessionPlaybackState() {},
     setControlsVisible() {},
@@ -1062,5 +1069,49 @@ test("6. PlayerController.resume detects dead AVPlay / stopped session and Playe
   assert.ok(
     screenStub.pendingPlaybackRestore.lastAttemptAt > 0,
     "the stale native settle no longer counts as the restore result"
+  );
+
+  // Case G: a pause action during startup (loading overlay or startup gate,
+  // before the first presented frame) must not latch paused=true; otherwise
+  // releaseStartupAudioGate sees paused=true and never resumes playback.
+  screenStub.paused = false;
+  screenStub.loadingVisible = true;
+  screenStub.startupAudioGateActive = true;
+  screenStub.hasPresentedPlaybackFrame = false;
+  const pauseCallsBeforeStartup = pauseCalls;
+  const publishCallsBeforeStartup = publishCalls.length;
+  screenStub.togglePause();
+  assert.equal(screenStub.paused, false, "togglePause during startup must not latch paused=true");
+  assert.equal(
+    pauseCalls,
+    pauseCallsBeforeStartup,
+    "togglePause during startup must not pause PlayerController"
+  );
+  assert.equal(
+    publishCalls.length,
+    publishCallsBeforeStartup,
+    "ignored startup pause must not publish a party pause state"
+  );
+
+  // The resume direction keeps working even while the startup flags are set.
+  screenStub.paused = true;
+  screenStub.startupAudioGateActive = false;
+  resumeReturnValue = true;
+  armRetryOnResume = false;
+  screenStub.togglePause();
+  assert.equal(screenStub.paused, false, "resume direction must still resume");
+
+  // Once the first frame is presented, pause works again.
+  screenStub.paused = false;
+  screenStub.loadingVisible = false;
+  screenStub.startupAudioGateActive = false;
+  screenStub.hasPresentedPlaybackFrame = true;
+  const pauseCallsAfterStartup = pauseCalls;
+  screenStub.togglePause();
+  assert.equal(screenStub.paused, true, "pause after first frame must work");
+  assert.equal(
+    pauseCalls,
+    pauseCallsAfterStartup + 1,
+    "pause after first frame must pause PlayerController"
   );
 });

@@ -475,6 +475,15 @@ export function createPlayerScreenMethods32() {
         return;
       }
       const wasPaused = this.getPlaybackControlPaused();
+      // During startup the control state may still look like "playing" while
+      // the loading overlay or startup audio gate holds native playback. A
+      // pause requested in that window latches screen.paused=true and makes
+      // releaseStartupAudioGate skip resume, so playback never starts by
+      // itself. Ignore only the pause direction until the first frame is
+      // presented; resume and togglePauseLocally keep their behavior.
+      if (!wasPaused && !this.hasPresentedPlaybackFrame && (this.loadingVisible || this.startupAudioGateActive)) {
+        return;
+      }
       this.togglePauseLocally({ focusControls, preserveProgressFocus });
       this.publishPartyPlayback?.({ paused: !wasPaused });
     },
