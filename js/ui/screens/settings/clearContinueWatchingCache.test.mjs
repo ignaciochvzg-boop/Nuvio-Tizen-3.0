@@ -41,6 +41,8 @@ test("manual Continue Watching cache clear only removes the active profile's cac
     },
     NO_NEXT_UP_SEEDS_STORAGE_KEY: "homeContinueWatchingNoNextUpSeeds",
     OLDER_NEXT_UP_CHECKS_STORAGE_KEY: "homeContinueWatchingOlderSeedChecks",
+    registerPerformanceSettingsActions: () => {},
+    renderPerformanceSettingsRows: () => "",
     continueWatchingEnrichmentCacheKey: (item) =>
       `${String(item.contentType || item.type || "movie").toLowerCase()}:${item.contentId}:${item.season ?? ""}:${item.episode ?? ""}`,
     internals: {

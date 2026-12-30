@@ -224,6 +224,11 @@ function screen(candidate) {
       return this.streamCandidates[0];
     },
     getPlaybackCurrentSeconds: () => 42,
+    resolvePlaybackHttpStatus: () => 0,
+    getHttpPlaybackErrorMessage: () => "",
+    getWebHeaderRestrictedStreamMessage: () => "",
+    getPlaybackErrorCodeLabel: () => "",
+    isDebridPlaybackCandidate: () => false,
     rememberSelectedStreamPreference() {},
     playStreamByUrl(url, options) {
       this.played = { url, options };

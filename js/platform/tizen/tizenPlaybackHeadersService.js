@@ -1,4 +1,5 @@
 import { Platform } from "../index.js";
+import { normalizeHttpHeaderEntries } from "../../core/player/httpHeaderValidation.js";
 import { TizenCapabilities } from "./tizenCapabilities.js";
 
 const LOCAL_BASE_URLS = ["http://127.0.0.1:29217", "http://localhost:29217"];
@@ -24,14 +25,7 @@ function parseHttpUrl(value = "") {
 }
 
 export function normalizePlaybackHeaderEntries(headers = {}) {
-  if (!headers || typeof headers !== "object") {
-    return [];
-  }
-  return Object.entries(headers)
-    .map(([key, value]) => [String(key || "").trim(), String(value ?? "").trim()])
-    .filter(([key, value]) => key && value)
-    .filter(([key]) => !HOP_BY_HOP_HEADERS.has(key.toLowerCase()))
-    .filter(([key, value]) => !key.includes("\r") && !key.includes("\n") && !value.includes("\r") && !value.includes("\n"));
+  return normalizeHttpHeaderEntries(headers, HOP_BY_HOP_HEADERS);
 }
 
 export function hasUnsupportedTizenPlaybackHeaders(headers = {}) {
