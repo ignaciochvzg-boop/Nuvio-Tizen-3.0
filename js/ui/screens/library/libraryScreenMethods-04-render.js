@@ -1,4 +1,4 @@
-/* eslint-disable no-unused-vars */
+import { posterGridStyleFromLayout } from "../../components/posterGrid.js";
 import * as internals from "./libraryScreen.js";
 
 export function createLibraryScreenMethods04() {
@@ -32,9 +32,6 @@ export function createLibraryScreenMethods04() {
         this.clearClosingPicker();
       }
       this.lastRenderedExpandedPicker = expandedPicker;
-      const posterWidth = 252;
-      const posterRadius = 24;
-      const libraryStyle = `--library-poster-width:${posterWidth}px;--library-poster-height:${Math.round(posterWidth * 1.5)}px;--library-poster-radius:${posterRadius}px;`;
       const hasLibraryItems = Array.isArray(state.allItems) && state.allItems.length > 0;
       if (state.viewMode !== "servers" && (state.isLoading || (state.isSyncing && !hasLibraryItems))) {
         this.renderLoading();
@@ -46,11 +43,11 @@ export function createLibraryScreenMethods04() {
       }
 
       this.container.innerHTML = `
-          <div class="home-shell library-shell${this.libraryRouteEnterPending ? " library-route-enter" : ""}" style="${escapeHtml(libraryStyle)}">
+          <div class="home-shell library-shell${this.libraryRouteEnterPending ? " library-route-enter" : ""}" style="${posterGridStyleFromLayout(this.layoutPrefs)}">
             ${this.renderSidebar()}
             <main class="home-main library-main">
               <section class="library-page">
-                <header class="library-page-header">
+                <header class="library-page-header${this.layoutPrefs?.modernSidebar && !this.layoutPrefs?.collapseSidebar ? " is-covered-by-pill" : ""}">
                   <h1 class="library-page-title">${escapeHtml(t("library_title", {}, "Library"))}</h1>
                   <div class="library-page-source" id="libraryPageSource">${escapeHtml(this.controller.getSourceLabel())}</div>
                 </header>
@@ -69,14 +66,17 @@ export function createLibraryScreenMethods04() {
         `;
       this.libraryRouteEnterPending = false;
 
-      this.applyNoCssGridPosterLayout();
-      this.buildGridRows();
-      ScreenUtils.indexFocusables(this.container);
+      // Apply the sidebar layout state before measuring the poster grid: the
+      // modern/collapsible sidebar removes the main offset, so rows built
+      // before that class change would cache the old column count.
       bindRootSidebarEvents(this.container, {
         currentRoute: "library",
         onSelectedAction: () => this.focusMainNode(),
         onExpandSidebar: () => this.focusSidebarNode()
       });
+      this.applyNoCssGridPosterLayout();
+      this.buildGridRows();
+      ScreenUtils.indexFocusables(this.container);
       if (this.isModalFocusLocked()) {
         return;
       }
@@ -171,7 +171,7 @@ export function createLibraryScreenMethods04() {
             this.render();
           },
           onChanged: () => {
-            void this.controller.reload({ preserveOverlay: true });
+            void this.controller?.reload({ preserveOverlay: true });
           }
         });
       }

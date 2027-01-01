@@ -24,3 +24,4 @@ store-assets/
 # Tizen port: local probes and Python bytecode
 _*
 __pycache__/
+/vidaa/runtime/

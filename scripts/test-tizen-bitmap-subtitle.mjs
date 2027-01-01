@@ -414,7 +414,8 @@ test("Tizen keeps an active HTML subtitle window when a later extractor request 
     });
     const applied = await context.loadWebOsEmbeddedTextSubtitleWindow(10);
     assert.equal(applied, false);
-    assert.deepEqual(calls, [{ mode: "native" }]);
+    assert.equal(context.webOsEmbeddedTextSubtitleUsingHtml, true);
+    assert.deepEqual(calls, [{ mode: "html" }]);
   } finally {
     localMediaEmbeddedSubtitleRepository.getWindow = previousGetWindow;
     PlayerController.setAvPlaySubtitleTrack = previousSetTrack;
@@ -431,12 +432,13 @@ test("embedded subtitle timeline supports PGS bitmap references from Matroska Cu
       { number: 2, type: 0x11, codecId: "S_TEXT/UTF8", language: "eng", name: "English" },
       { number: 3, type: 0x11, codecId: "S_HDMV/PGS", language: "eng", name: "English PGS" }
     ],
-    cues: [
-      { timeMs: 1000, track: 3, clusterPosition: 1, relativePosition: 0, durationTicks: null },
-      { timeMs: 3000, track: 3, clusterPosition: 2, relativePosition: 0, durationTicks: null },
-      { timeMs: 6000, track: 3, clusterPosition: 3, relativePosition: 0, durationTicks: null },
-      { timeMs: 8000, track: 3, clusterPosition: 4, relativePosition: 0, durationTicks: null }
-    ]
+    readTrackCues: (trackNumber) =>
+      [
+        { timeMs: 1000, track: 3, clusterPosition: 1, relativePosition: 0, durationTicks: null },
+        { timeMs: 3000, track: 3, clusterPosition: 2, relativePosition: 0, durationTicks: null },
+        { timeMs: 6000, track: 3, clusterPosition: 3, relativePosition: 0, durationTicks: null },
+        { timeMs: 8000, track: 3, clusterPosition: 4, relativePosition: 0, durationTicks: null }
+      ].filter((cue) => cue.track === trackNumber)
   };
   const track = bitmap._test.selectTimelineTextTrack(metadata, 3, -1);
   assert.equal(track.number, 3);

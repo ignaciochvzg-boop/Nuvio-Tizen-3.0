@@ -1,9 +1,8 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 import { UsenetResolver } from "../../../core/usenet/usenetResolver.js";
 
 export function createPlayerVideoLifecycleHandlers(video, isTizenAvPlayPlayback) {
-  const { PlayerController, PlayerSettingsStore, Environment, TrackingScrobbleService, getUsableAudioTrackLanguageValue } = internals;
+  const { PlayerController, Environment, TrackingScrobbleService, getUsableAudioTrackLanguageValue } = internals;
   const clearHdrAwaitingStreamStartIfReady = () => {
     if (
       this.hdrAwaitingStreamStart &&
@@ -16,6 +15,9 @@ export function createPlayerVideoLifecycleHandlers(video, isTizenAvPlayPlayback)
   const onWaiting = () => {
     this.seekLoadingVisualComplete = false;
     if (this.isStartupErrorVisible()) {
+      return;
+    }
+    if (this.maybeRecoverTizenAvPlayRebufferLoop?.()) {
       return;
     }
     if (this.hasPresentedPlaybackFrame && !this.playbackEngineValidated) {
@@ -42,6 +44,7 @@ export function createPlayerVideoLifecycleHandlers(video, isTizenAvPlayPlayback)
         this.setControlsVisible(true, { focus: false });
       }
     }
+    this.restartSourceStartupOnceOpened?.();
     this.schedulePlaybackStallGuard();
     this.updateUiTick();
   };

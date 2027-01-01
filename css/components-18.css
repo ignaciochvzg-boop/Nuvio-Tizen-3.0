@@ -51,7 +51,7 @@ body:not(.performance-constrained)
 body:not(.performance-constrained)
   .home-screen-shell.home-layout-modern
   .home-row:not(.home-row-parked)
-  .home-poster-card:not(.home-poster-card-loading).focused
+  .home-poster-card:not(.home-poster-card-loading).focused:not(.is-expanded)
   .home-poster-frame {
   background-color: transparent;
 }
@@ -152,6 +152,12 @@ body:not(.performance-constrained)
   width: calc(100vw - 128px);
   margin: 68px 64px 24px;
   height: calc(var(--app-screen-height, 100vh) - 92px);
+}
+
+/* ATV drops the pill clearance when the floating pill is hidden: spacing.xl above and below. */
+.settings-shell.has-hidden-pill .settings-workspace {
+  margin: 48px 64px;
+  height: calc(var(--app-screen-height, 100vh) - 96px);
 }
 
 .settings-rail-item,

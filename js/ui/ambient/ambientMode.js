@@ -8,6 +8,7 @@ import { ProfileManager } from "../../core/profile/profileManager.js";
 import { Router } from "../navigation/routerState.js";
 import { shouldPauseAmbientTick } from "../screens/home/homeCatalogResilience.js";
 import { loadAmbientSlides } from "./ambientCatalogs.js";
+import { getTvRuntimePerformanceProfile } from "../../platform/tvRuntimePerformance.js";
 
 export const AMBIENT_MOTIONS = [
   [1, 1.06, 0, 0, 0, 0],
@@ -29,7 +30,24 @@ const BLOCKED_ROUTES = new Set([
   "serverConnection"
 ]);
 const TIZEN_SCREEN_SAVER_BLOCK_IDLE_MS = 10000;
+const AMBIENT_TICK_MS = 1000;
+const AMBIENT_CONSTRAINED_TICK_MS = 3000;
 const now = () => globalThis.performance?.now?.() ?? Date.now();
+function isConstrainedAmbientRuntime() {
+  try {
+    if (
+      typeof getTvRuntimePerformanceProfile === "function" &&
+      getTvRuntimePerformanceProfile()?.isPerformanceConstrained === true
+    ) {
+      return true;
+    }
+  } catch (_) {}
+  try {
+    return Boolean(globalThis.document?.body?.classList?.contains("performance-constrained"));
+  } catch (_) {
+    return false;
+  }
+}
 let lastImageFailure = "";
 function logImageFailure(url, reason) {
   let host = "";
@@ -166,13 +184,30 @@ export const AmbientMode = {
         // due, which is the exit black screen reported on Tizen 6 (#1375).
         this.exiting = true;
       });
-    // V4: the idle watcher sleeps while the app is hidden and while a D-pad
-    // burst from fast Home navigation is still inside the quiet window.
-    this.interval = setInterval(() => {
-      if (!shouldPauseAmbientTick({ hidden: document.hidden, screen: Router.getCurrentScreen?.() }))
-        this.tick();
-    }, 1000);
+    this.scheduleNextTick();
     this.tick();
+  },
+  getTickIntervalMs() {
+    return isConstrainedAmbientRuntime() ? AMBIENT_CONSTRAINED_TICK_MS : AMBIENT_TICK_MS;
+  },
+  scheduleNextTick() {
+    if (this.exiting) return;
+    const delayMs = this.getTickIntervalMs();
+    // A chained timeout picks up a runtime tier change without restarting the
+    // mode, and constrained TVs wake the main thread a third as often.
+    this.interval = setTimeout(() => {
+      this.interval = null;
+      if (this.exiting) return;
+      // Reschedule first so a throwing tick keeps the chain alive like setInterval.
+      this.scheduleNextTick();
+      // V4: the idle watcher sleeps while the app is hidden and while a D-pad
+      // burst from fast Home navigation is still inside the quiet window.
+      if (
+        typeof shouldPauseAmbientTick !== "function" ||
+        !shouldPauseAmbientTick({ hidden: document.hidden, screen: Router.getCurrentScreen?.() })
+      )
+        this.tick();
+    }, delayMs);
   },
   key(event, up) {
     this.lastInteraction = now();

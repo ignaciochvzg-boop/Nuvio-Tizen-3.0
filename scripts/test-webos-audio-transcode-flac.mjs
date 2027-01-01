@@ -62,6 +62,76 @@ test("picks the highest AC3 rate whose frame fits the smallest source block", ()
   assert.equal(ac3RateFor(500), undefined);
 });
 
+test("lowers the AC3 rate when laced blocks cannot hold the audio they replace", () => {
+  const laced = (bytes, frames) => ({ bytes, frames, samples: 512 });
+  assert.equal(ac3RateFor(4104, laced(9224, 9)), 512); // 768 kb/s, nine frames (#2673)
+  assert.equal(ac3RateFor(8060, laced(18120, 9)), 640); // 1509 kb/s has room to spare
+  assert.equal(ac3RateFor(1031, laced(9224, 9)), 224); // still fits the smallest block
+  assert.equal(ac3RateFor(3064, laced(3064, 9)), 640); // no rate does: as without laces
+});
+
+test("fits the SimpleBlock id, header and trailing Void in the source block", () => {
+  assert.equal(ac3RateFor(2567), 576);
+  assert.equal(ac3RateFor(2568), 576);
+  assert.equal(ac3RateFor(2569), 640);
+  for (const n of [2567, 2568, 2569]) {
+    const frame = ac3(ac3RateFor(n) * 4);
+    const slot = { e: { start: 0, declaredDataEnd: n }, cluster: 0, clock: 0, pts: 0, end: 32 };
+    const ctx = { b: Buffer.alloc(n), slots: [slot], trackNumber: 2 };
+    const { out, used } = mkv.project(ctx, [frame], 0, 0, frame.length, false);
+    assert.equal(used, 1);
+    const block = mkv.children(out, 0, out.length)[0];
+    assert.equal(block.declaredDataEnd, frame.length + 5 + mkv.size(frame.length + 4).length);
+  }
+});
+
+test("does not overfill a slot shared by several AC3 frames", () => {
+  const frameBytes = 2560;
+  const perBlock = frameBytes + 5 + mkv.size(frameBytes + 4).length;
+  const slots = (size) => [
+    { e: { start: 0, declaredDataEnd: size }, cluster: 0, clock: 0, pts: 0, end: 64 }
+  ];
+  const frames = [ac3(frameBytes), ac3(frameBytes)];
+  assert.equal(
+    mkv.project(
+      { b: Buffer.alloc(2 * perBlock + 2), slots: slots(2 * perBlock + 2), trackNumber: 2 },
+      frames,
+      0,
+      0,
+      frameBytes,
+      false
+    ).used,
+    2
+  );
+  assert.throws(
+    () =>
+      mkv.project(
+        { b: Buffer.alloc(2 * perBlock + 1), slots: slots(2 * perBlock + 1), trackNumber: 2 },
+        frames,
+        0,
+        0,
+        frameBytes,
+        false
+      ),
+    /slot-capacity/
+  );
+});
+
+test("treats a cue interval after the last audio packet as empty and leaves it intact", () => {
+  const video = simpleBlock(1, 0, Buffer.from([1, 2, 3]));
+  const crc = el([0xbf], Buffer.from([0, 0, 0, 0]));
+  const b = el([0x1f, 0x43, 0xb6, 0x75], Buffer.concat([el([0xe7], Buffer.from([0])), crc, video]));
+  const ctx = mkv.parse(b, 0, 2, "dts", 48000);
+  assert.equal(ctx.first, null);
+  assert.equal(ctx.last, null);
+  assert.equal(ctx.sourceSamples, 0);
+  assert.equal(ctx.input.length, 0);
+  assert.equal(ctx.slots.length, 0);
+  const { out, used } = mkv.project(ctx, [], 0, 0, 512, false);
+  assert.equal(used, 0);
+  assert.deepEqual(out, b);
+});
+
 test("writes AC3 frames of the session size, the last one in place of a BlockGroup", () => {
   const b = cluster(Array(12).fill(9000), true);
   const ctx = mkv.parse(b, 0, 2, "flac", 48000);
@@ -82,7 +152,7 @@ test("moves the last frame into an earlier Cluster when a small tail Cluster has
   // 20 ms tail Cluster. The last 32 ms AC3 frame belongs to the tail, which
   // has no room, while the large Cluster still has free slots.
   const frameBytes = 2560;
-  const slotBytes = frameBytes + 3 + mkv.size(frameBytes + 4).length;
+  const slotBytes = frameBytes + 5 + mkv.size(frameBytes + 4).length;
   const large = 40 * slotBytes + 2;
   const tail = 4;
   const slots = [
@@ -111,6 +181,63 @@ test("moves the last frame into an earlier Cluster when a small tail Cluster has
   const blocks = mkv.children(out, 0, large).filter((e) => e.id === 0xa3);
   assert.equal(blocks.length, 33);
   assert.equal(out.readInt16BE(blocks[32].dataStart + 1), 1024);
+});
+
+test("leaves out TrueHD frames only when they are digital silence", () => {
+  // #2103: 40 ms of TrueHD silence takes less than one 640 kb/s AC3 frame.
+  const frameBytes = 2560;
+  const project = (audible) => {
+    const slots = [800, 800, 40000].map((bytes, i, all) => {
+      const start = all.slice(0, i).reduce((n, x) => n + x, 0);
+      const pts = i * 1000;
+      const end = pts + (i === 2 ? 64 : 1000);
+      return { e: { start, declaredDataEnd: start + bytes }, cluster: 0, clock: 0, pts, end };
+    });
+    const ctx = { b: Buffer.alloc(41600), slots, trackNumber: 2, format: "truehd" };
+    const frames = Array.from({ length: 65 }, (_, i) => {
+      const frame = ac3(frameBytes);
+      if (audible || i >= 62) frame[9] = i;
+      return frame;
+    });
+    return mkv.project(ctx, frames, 0, 0, frameBytes, false);
+  };
+  const { out, used } = project(false);
+  assert.equal(used, 65);
+  // The audio that resumes at 2000 ms keeps its own timestamps.
+  const written = mkv
+    .children(out, 1600, 41600)
+    .filter((e) => e.id === 0xa3)
+    .map((e) => out.readInt16BE(e.dataStart + 1));
+  assert.ok(written.includes(2016) && written.includes(2048), String(written));
+  assert.throws(() => project(true), /slot-capacity/);
+});
+
+test("lends the blocks of an unusable DTS track to the TrueHD track around them", () => {
+  // #2103: DTS blocks cut the TrueHD audio into pieces too small for AC3.
+  const unit = Buffer.alloc(100);
+  unit.writeUInt16BE(50, 0);
+  const blocks = [];
+  for (let i = 0; i < 38; i++) {
+    blocks.push(simpleBlock(2, Math.round((i * 40) / 48), unit));
+    if (i % 12 === 11) blocks.push(simpleBlock(3, Math.round((i * 40) / 48), Buffer.alloc(1000)));
+  }
+  const parse = (spare) =>
+    mkv.parse(
+      el([0x1f, 0x43, 0xb6, 0x75], Buffer.concat([el([0xe7], Buffer.from([0])), ...blocks])),
+      0,
+      2,
+      "truehd",
+      48000,
+      spare
+    );
+  const split = parse([]);
+  assert.equal(split.slots.length, 4);
+  assert.throws(() => mkv.project(split, [ac3(2560)], 0, 0, 2560, false), /slot-capacity/);
+  const joined = parse([3]);
+  assert.equal(joined.slots.length, 1);
+  assert.equal(joined.input.length, 38);
+  assert.equal(joined.last, split.last);
+  assert.deepEqual(writtenTimes(mkv.project(joined, [ac3(2560)], 0, 0, 2560, false).out), [0]);
 });
 
 test("leaves out the frames of digital silence, not the audio that resumes after it", () => {

@@ -1,4 +1,5 @@
 var audioTranscode = require("./audioTranscode");
+var playbackBuffer = require("./playbackBuffer");
 var fs = require("fs");
 var http = require("http");
 var path = require("path");
@@ -9,6 +10,9 @@ var createSupabaseProxyHandler = require("./supabaseProxy").createSupabaseProxyH
 var SERVICE_ID = "space.nuvio.webos.service";
 var PORT_CANDIDATES = require("./constants").PORT_CANDIDATES;
 var REQUEST_TIMEOUT_MS = 5000;
+// Another app built on the same runtime can hold the first port. Ours then moves
+// to the next one, so only the port this process listens on identifies it.
+var ownServerPort = 0;
 
 function patchWebOsPlaybackTransport(source) {
   if (source.indexOf("/* NUVIO_WEBOS_PROXY_REDIRECTS */") >= 0) return source;
@@ -34,12 +38,29 @@ function patchWebOsPlaybackTransport(source) {
     'dest=url.parse(url.resolve(dest.href.slice(0,-(dest.path||"").length-(dest.hash||"").length),newLocation)),headers=new Headers(makeHeaders(headers,proxyReqHeaders,{host:dest.host})),opts[cfgOpts.DestinationHeader].forEach((function(headerString){headers.set.apply(headers,parseHeaderString(headerString))})),redirectCount+=1,!0',
     '(function(){var nextDest=url.parse(url.resolve(url.format(dest),newLocation));Object.keys(dest).forEach(function(key){delete dest[key]});Object.keys(nextDest).forEach(function(key){dest[key]=nextDest[key]});opts[cfgOpts.Destination]=dest.protocol+"//"+dest.host;headers=new Headers(makeHeaders(headers,proxyReqHeaders,{host:dest.host}));opts[cfgOpts.DestinationHeader].forEach(function(headerString){headers.set.apply(headers,parseHeaderString(headerString))});if(result.body&&typeof result.body.destroy==="function")result.body.destroy();redirectCount+=1;return true})()'
   );
+  // The torrent buffer mostly keeps parts already played. On TVs with less than
+  // 1.5 GB it is a third smaller, so webOS has less reason to close the app.
+  replaceOnce(
+    'defaults.circularBuffer={type:"memory",size:47185920}',
+    'defaults.circularBuffer={type:"memory",size:os.totalmem()<1610612736?31457280:47185920}'
+  );
   return source + "\n/* NUVIO_WEBOS_PROXY_REDIRECTS */\n";
+}
+
+// Rewriting the 5 MB runtime takes about 190 MB for a moment, enough for webOS to
+// kill the app, so packaging does it once and the TV only loads the result.
+var PREPATCHED_MARKER = "\n/* NUVIO_WEBOS_RUNTIME_PREPATCHED */\n";
+
+function prepatchWebOsMediaRuntimeCode(code, filename) {
+  return patchWebOsMediaRuntimeCode(code, filename) + PREPATCHED_MARKER;
 }
 
 function patchWebOsMediaRuntimeCode(code, filename) {
   var source = String(code || "");
-  if (!/media-http\.cjs$/i.test(String(filename || ""))) {
+  if (
+    !/media-http\.cjs$/i.test(String(filename || "")) ||
+    source.slice(-PREPATCHED_MARKER.length) === PREPATCHED_MARKER
+  ) {
     return source;
   }
 
@@ -48,6 +69,8 @@ function patchWebOsMediaRuntimeCode(code, filename) {
   source = require("../../tizen/runtime/playback-http2-fallback-patch.cjs")(source);
   source = require("../../tizen/runtime/playback-connection-reuse-patch.cjs")(source);
   source = require("../../tizen/runtime/enginefs-cache-routes-patch.cjs")(source);
+  source = require("../../tizen/runtime/enginefs-upload-speed-patch.cjs")(source);
+  source = require("../../tizen/runtime/enginefs-seeds-patch.cjs")(source);
   source = require("../../tizen/runtime/usenet-nzb-selection-patch.cjs")(source);
   source = require("../../tizen/runtime/usenet-provider-test-patch.cjs")(source);
   source = require("../../tizen/runtime/usenet-stats-patch.cjs")(source);
@@ -65,6 +88,7 @@ function patchWebOsMediaRuntimeCode(code, filename) {
     source = source.replace(proxyAgentTarget, proxyAgentReplacement);
   }
   source = require("../../tizen/runtime/playback-redirect-pinning-patch.cjs")(source);
+  source = require("../../tizen/runtime/playback-url-encoding-patch.cjs")(source);
 
   // The router decodes the path and then the query options. Child URLs need
   // the same two encoding layers as the original app-side URL. Header values
@@ -193,6 +217,7 @@ function installImageProxyHttpHook() {
         return;
       }
       if (audioTranscode.handle(req, res)) return;
+      if (playbackBuffer.handle(req, res)) return;
       if (supabaseProxyHandler(req, res)) {
         return;
       }
@@ -212,10 +237,13 @@ function installImageProxyHttpHook() {
     } else if (typeof args[1] === "function") {
       args[1] = wrapRequestListener(args[1]);
     }
-    return patchServerRequestRegistration(
-      originalCreateServer.apply(http, args),
-      wrapRequestListener
-    );
+    var server = originalCreateServer.apply(http, args);
+    server.on("listening", function () {
+      var address = server.address();
+      var port = address && address.port;
+      if (PORT_CANDIDATES.indexOf(port) >= 0) ownServerPort = port;
+    });
+    return patchServerRequestRegistration(server, wrapRequestListener);
   };
 
   return function restoreImageProxyHttpHook() {
@@ -298,20 +326,14 @@ function requestLocalPath(port, pathname, callback) {
   requestLocalHttp(port, pathname, {}, callback);
 }
 
-function probeLocalServer(callback, index) {
-  var candidateIndex = typeof index === "number" ? index : 0;
-  if (candidateIndex >= PORT_CANDIDATES.length) {
+function probeLocalServer(callback) {
+  if (!ownServerPort) {
     callback(null, null);
     return;
   }
-
-  var port = PORT_CANDIDATES[candidateIndex];
-  requestLocalPath(port, "/settings", function (error, result) {
-    if (!error && result && result.statusCode >= 200 && result.statusCode < 500) {
-      callback(null, result);
-      return;
-    }
-    probeLocalServer(callback, candidateIndex + 1);
+  requestLocalPath(ownServerPort, "/settings", function (error, result) {
+    var reachable = !error && result && result.statusCode >= 200 && result.statusCode < 500;
+    callback(null, reachable ? result : null);
   });
 }
 
@@ -343,5 +365,6 @@ module.exports = {
   requestLocalHttp: requestLocalHttp,
   requestActiveServerHttp: requestActiveServerHttp,
   requestActiveServerPath: requestActiveServerPath,
-  patchWebOsMediaRuntimeCode: patchWebOsMediaRuntimeCode
+  patchWebOsMediaRuntimeCode: patchWebOsMediaRuntimeCode,
+  prepatchWebOsMediaRuntimeCode: prepatchWebOsMediaRuntimeCode
 };

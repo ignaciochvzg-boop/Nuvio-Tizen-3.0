@@ -3,6 +3,7 @@ import { segmentCategory } from "../../core/player/skipIntervalRules.js";
 import { withRequestTimeout } from "../../core/network/requestTimeout.js";
 import { TmdbService } from "../../core/tmdb/tmdbService.js";
 import { Platform } from "../../platform/index.js";
+import { fetchVidaaRead, hasVidaaRuntime } from "../../platform/vidaa/companion.js";
 import { AnimeSkipSettingsStore } from "../local/animeSkipSettingsStore.js";
 import { animeIdResolver } from "./animeIdResolver.js";
 
@@ -240,10 +241,11 @@ export function mergeSkipIntervalsByPriority(providerLists = []) {
 }
 
 async function fetchJson(url, options = {}) {
-  const timeoutMs = Platform.isTizen() || Platform.isWebOS() ? 8000 : 3500;
+  const timeoutMs = Platform.isTv() ? 8000 : 3500;
   try {
     return await withRequestTimeout(async (signal) => {
-      const response = await fetch(url, {
+      const read = hasVidaaRuntime() ? fetchVidaaRead : fetch;
+      const response = await read(url, {
         method: options.method || "GET",
         headers: options.headers || undefined,
         body: options.body || undefined,

@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerController.js";
 
 export function createPlayerControllerMethods06() {
@@ -47,7 +46,7 @@ export function createPlayerControllerMethods06() {
       if (!canApplyNow || shouldDeferUntilPlay) {
         this.pendingAvPlayAudioTrackIndex = targetIndex;
         this.selectedAvPlayAudioTrackIndex = targetIndex;
-        this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+        this.emitAvPlayTracksChanged();
         return true;
       }
 
@@ -62,7 +61,7 @@ export function createPlayerControllerMethods06() {
         // moves playback forward by up to a whole GOP (#1991). The pre-start
         // resync in startPreparedAvPlayPlayback() still runs before play().
         this.syncAvPlayTrackInfo({ force: true });
-        this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+        this.emitAvPlayTracksChanged();
         setTimeout(() => {
           if (!this.isUsingAvPlay() || this.playRequestToken !== selectionToken || this.desiredAvPlayAudioTrackIndex !== targetIndex) {
             return;
@@ -70,7 +69,7 @@ export function createPlayerControllerMethods06() {
           this.retryAvPlayAudioTrackSelection(targetIndex);
           this.applyPendingAvPlayAudioTrackSelection();
           this.syncAvPlayTrackInfo({ force: true });
-          this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+          this.emitAvPlayTracksChanged({ onlyIfChanged: true });
         }, 400);
         setTimeout(() => {
           if (!this.isUsingAvPlay() || this.playRequestToken !== selectionToken || this.desiredAvPlayAudioTrackIndex !== targetIndex) {
@@ -79,7 +78,7 @@ export function createPlayerControllerMethods06() {
           this.retryAvPlayAudioTrackSelection(targetIndex);
           this.applyPendingAvPlayAudioTrackSelection();
           this.syncAvPlayTrackInfo({ force: true });
-          this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+          this.emitAvPlayTracksChanged({ onlyIfChanged: true });
         }, 1200);
         return true;
       } catch (error) {
@@ -130,7 +129,7 @@ export function createPlayerControllerMethods06() {
         this.desiredAvPlayAudioTrackIndex = canonicalIndex;
         this.desiredAvPlayAudioTrackUntil = Date.now() + 5000;
         this.syncAvPlayTrackInfo({ force: true });
-        this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+        this.emitAvPlayTracksChanged({ onlyIfChanged: true });
         return true;
       } catch (_) {
         return false;
@@ -219,7 +218,7 @@ export function createPlayerControllerMethods06() {
         this.logAvPlaySubtitleDiagnostic("disabled", {
           selectionToken
         });
-        this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+        this.emitAvPlayTracksChanged();
         return true;
       }
 
@@ -255,7 +254,7 @@ export function createPlayerControllerMethods06() {
         this.selectedAvPlaySubtitleTrackIndex = canonicalIndex;
         this.avplaySubtitlesSilent = false;
         this.selectedWebOsEmbeddedSubtitleTrackIndex = -1;
-        this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+        this.emitAvPlayTracksChanged();
         return true;
       }
 
@@ -283,7 +282,7 @@ export function createPlayerControllerMethods06() {
       this.selectedAvPlaySubtitleTrackIndex = canonicalIndex;
       this.selectedWebOsEmbeddedSubtitleTrackIndex = -1;
       this.syncAvPlayTrackInfo({ force: true });
-      this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+      this.emitAvPlayTracksChanged();
       [350, 1000].forEach((delayMs) => {
         setTimeout(() => {
           if (
@@ -299,7 +298,7 @@ export function createPlayerControllerMethods06() {
             keepSilent: this.avplaySubtitleKeepSilent
           });
           this.syncAvPlayTrackInfo({ force: true });
-          this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+          this.emitAvPlayTracksChanged({ onlyIfChanged: true });
         }, delayMs);
       });
       return true;
@@ -341,7 +340,7 @@ export function createPlayerControllerMethods06() {
         this.avplaySubtitlesSilent = false;
         this.selectedWebOsEmbeddedSubtitleTrackIndex = -1;
         this.syncAvPlayTrackInfo({ force: true });
-        this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+        this.emitAvPlayTracksChanged({ onlyIfChanged: true });
         return true;
       } catch (_) {
         return false;

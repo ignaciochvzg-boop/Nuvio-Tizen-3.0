@@ -1,5 +1,7 @@
-/* eslint-disable no-unused-vars */
 import { normalizeClearKeys } from "../../../core/streams/clearKeys.js";
+import { audioDelayLanguageMatches, normalizeStreamAudioDelay } from "../../../core/streams/streamAudioDelay.js";
+import { normalizeTrackLanguageCode } from "./playerScreenHelpers-05-normalize-track-language-code.js";
+import { INLINE_HLS_MIME_TYPE, isInlineHlsUrl } from "../../../core/player/inlineHlsPlaylist.js";
 import * as internals from "./playerScreenContext.js";
 
 export function createPlayerScreenMethods06() {
@@ -183,6 +185,10 @@ export function createPlayerScreenMethods06() {
       return Boolean(this.container);
     },
     resolvePlaybackMediaSourceType(streamCandidate = this.getCurrentStreamCandidate()) {
+      // The URL is the playlist itself: a filename hint such as "Movie.mkv" describes the release, not the source.
+      if (isInlineHlsUrl(streamCandidate?.url)) {
+        return INLINE_HLS_MIME_TYPE;
+      }
       const normalizeSourceType =
         typeof PlayerController.normalizePlaybackSourceType === "function"
           ? PlayerController.normalizePlaybackSourceType.bind(PlayerController)
@@ -219,6 +225,23 @@ export function createPlayerScreenMethods06() {
       }
       return null;
     },
+    buildStreamAudioDelay(streamCandidate) {
+      const delay = normalizeStreamAudioDelay(streamCandidate?.behaviorHints || streamCandidate?.raw?.behaviorHints);
+      if (!delay) {
+        return null;
+      }
+      const target = normalizeTrackLanguageCode(delay.language);
+      return {
+        ...delay,
+        language: delay.language ? target : null,
+        appliesTo: delay.language ? (trackLanguage) => audioDelayLanguageMatches(normalizeTrackLanguageCode(trackLanguage), target) : null
+      };
+    },
+    // Embedded subtitles in the stream language come from the same source as the shifted audio.
+    getStreamSubtitleOffsetMs(track) {
+      const delay = PlayerController.currentStreamAudioDelay;
+      return delay?.appliesTo && !this.selectedAddonSubtitleId && delay.appliesTo(track?.language || "") ? delay.delayMs : 0;
+    },
     buildPlaybackContext(streamCandidate = this.getCurrentStreamCandidate()) {
       const requestHeaders = this.getCurrentStreamRequestHeaders(streamCandidate);
       const mediaSourceType = this.resolvePlaybackMediaSourceType(streamCandidate);
@@ -226,6 +249,7 @@ export function createPlayerScreenMethods06() {
         clearKeys: normalizeClearKeys(
           streamCandidate?.behaviorHints?.clearKeys || streamCandidate?.raw?.behaviorHints?.clearKeys || streamCandidate?.clearKeys || null
         ),
+        streamAudioDelay: this.buildStreamAudioDelay(streamCandidate),
         itemId: this.params.itemId || null,
         itemType: normalizeItemType(this.params.itemType || "movie"),
         imdbId: this.params.imdbId || this.params.imdb_id || null,

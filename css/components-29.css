@@ -251,6 +251,10 @@
   display: none;
 }
 
+.player-ass-subtitles .player-ass-canvas {
+  position: absolute;
+}
+
 .player-ass-subtitles .ASS-box {
   position: absolute;
   overflow: hidden;
@@ -440,14 +444,15 @@
 }
 
 .home-screen-shell .home-row-continue-poster .home-continue-card {
-  flex-basis: var(--home-poster-width);
-  min-width: var(--home-poster-width);
-  max-width: var(--home-poster-width);
-  width: var(--home-poster-width);
+  flex-basis: var(--home-continue-poster-width, var(--home-poster-width));
+  min-width: var(--home-continue-poster-width, var(--home-poster-width));
+  max-width: var(--home-continue-poster-width, var(--home-poster-width));
+  width: var(--home-continue-poster-width, var(--home-poster-width));
 }
 
 .home-screen-shell .home-row-continue-poster .home-continue-media {
-  height: var(--home-poster-height);
+  width: 100%;
+  height: var(--home-continue-poster-height, var(--home-poster-height));
   aspect-ratio: 2 / 3;
 }
 
@@ -643,6 +648,46 @@ html[data-card-depth="true"][data-card-depth-trailers="true"]
   pointer-events: none;
 }
 
-.home-classic-focus-gradient .home-screen-main {
-  background: linear-gradient(90deg, transparent 52%, rgba(255, 255, 255, 0.045) 100%);
+.home-screen-shell.home-classic-focus-gradient {
+  position: relative;
+  background: #000;
+}
+
+.home-screen-shell.home-classic-focus-gradient .home-main {
+  background: transparent;
+}
+
+/* Android ClassicFocusGradientBackdrop: two layers crossfade behind the rows. */
+.home-classic-focus-backdrop,
+.home-classic-focus-backdrop > div {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.home-classic-focus-backdrop > div {
+  opacity: 0;
+  transition: opacity 400ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.home-classic-focus-backdrop > .is-visible {
+  opacity: 1;
+}
+
+/* Vega renders video natively under the WebView. */
+html.vega-native-video,
+html.vega-native-video body,
+html.vega-native-video #app,
+html.vega-native-video #player,
+html.vega-native-video #videoPlayer {
+  background: transparent !important;
+}
+
+/* The full-screen player takes the focus when its controls hide, and the WebView rings it. */
+html.vega-native-video,
+html.vega-native-video * {
+  outline: none !important;
 }

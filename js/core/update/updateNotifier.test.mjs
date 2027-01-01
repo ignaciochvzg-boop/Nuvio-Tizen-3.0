@@ -76,10 +76,7 @@ test("flujo completo con LocalStore y Date.now simulados", () => {
 });
 
 test("el descarte es por tag: otra versión posterior vuelve a avisar", () => {
-  assert.equal(
-    isForkUpdateDismissed({ dismissedTag: "v1.4.4-t1", updateTag: "v1.4.4-t1" }),
-    true
-  );
+  assert.equal(isForkUpdateDismissed({ dismissedTag: "v1.4.4-t1", updateTag: "v1.4.4-t1" }), true);
   assert.equal(isForkUpdateDismissed({ dismissedTag: "v1.4.4-t1", updateTag: "v1.4.5" }), false);
   assert.equal(isForkUpdateDismissed({ dismissedTag: null, updateTag: "v1.4.4-t1" }), false);
 });

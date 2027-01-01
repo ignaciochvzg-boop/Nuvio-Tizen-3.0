@@ -101,7 +101,11 @@ test("Tizen packaging transpiles bitmapSubtitles.js into ES5/Node 4-compatible C
     readFile(new URL("../scripts/package-tizen.mjs", import.meta.url), "utf8"),
     readFile(new URL("../services/webos/src/bitmapSubtitles.js", import.meta.url), "utf8")
   ]);
-  assert.match(pkgSource, /esbuildTransform/);
+  // REVISAR: el fork Tizen 3 no porta el motor esbuild de package-tizen.mjs
+  // (decisión de sync 1.5.2, REVISAR 4); copia bitmapSubtitles.js tal cual al
+  // runtime embebido. Se conserva el test de transformación de esbuild abajo.
+  assert.match(pkgSource, /bitmapSubtitles\.js/);
+  assert.match(pkgSource, /embedded-text-subtitle-parser\.cjs/);
 
   const transformed = await esbuildTransform(bitmapSource, {
     loader: "js",

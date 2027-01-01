@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./castDetailScreen.js";
 import { focusWithoutScroll } from "../../navigation/focusWithoutScroll.js";
 import { FILMOGRAPHY_FILTERS } from "../../../core/tmdb/personCredits.js";
@@ -249,6 +248,9 @@ export function createCastDetailScreenMethods02() {
             }
             this.rowFocusIndex = index;
             this.setFocusZone("row", { instant: true });
+          },
+          onChanged: () => {
+            void this.refreshWatchedTitleIds();
           }
         });
       }

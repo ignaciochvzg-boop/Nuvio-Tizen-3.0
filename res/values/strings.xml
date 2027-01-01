@@ -335,6 +335,9 @@
     <string name="about_version">Version %1$s</string>
         <string name="about_check_updates">Check for updates</string>
         <string name="about_check_updates_subtitle">Download latest release</string>
+    <string name="update_vidaa_installer_required">Use Nuvio TV Installer to update the app, then restart the TV.</string>
+    <string name="update_vidaa_manual_installer_note">VIDAA updates are installed with Nuvio TV Installer on the same network. Install the new package over the current version, then restart the TV so the local service loads it. App data and settings are kept.</string>
+    <string name="about_check_updates_vidaa_subtitle">Check GitHub; update with Nuvio TV Installer, then restart the TV</string>
     <string name="about_privacy_policy">Privacy Policy</string>
     <string name="about_privacy_policy_subtitle">View our privacy policy</string>
     <string name="about_supporters_contributors">Support Nuvio</string>
@@ -345,8 +348,14 @@
     <string name="debug_console_empty_title">No warnings or errors</string>
     <string name="debug_console_empty_subtitle">Console warning/error events will appear here until the app is closed.</string>
     <string name="debug_console_event_count">%d events</string>
-    <string name="debug_console_tizen_subtitle_capture_start">Capture Tizen subtitle diagnostics</string>
-    <string name="debug_console_tizen_subtitle_capture_stop">Stop Tizen subtitle capture</string>
+    <string name="debug_console_tizen_subtitle_capture_start">Enable Tizen player diagnostics</string>
+    <string name="debug_console_tizen_subtitle_capture_stop">Disable Tizen player diagnostics</string>
+    <string name="debug_console_previous_session">Previous session</string>
+    <string name="debug_console_source_service">service</string>
+    <string name="debug_console_vidaa_share_start">Share logs with Installer</string>
+    <string name="debug_console_vidaa_share_stop">Stop sharing logs</string>
+    <string name="debug_console_vidaa_share_active">Installer Logs → enter code %1$s. Sharing stays active for 5 minutes.</string>
+    <string name="debug_console_vidaa_share_error">Unable to start log sharing.</string>
     <string name="about_licenses_attributions">Licenses &amp; Attribution</string>
     <string name="about_licenses_attributions_subtitle">Data sources, acknowledgements, and Android licenses</string>
     <string name="licenses_attributions_title">Licenses &amp; Attribution</string>
@@ -389,6 +398,7 @@
     <string name="settings_playback_subtitle">Player, subtitles, and auto-play</string>
     <string name="settings_trakt_subtitle">Open Trakt connection screen</string>
     <string name="settings_about_subtitle">Version and policies</string>
+    <string name="about_ported_by">Tizen 3 port by ignaciochvzg</string>
     <string name="settings_network">Network speed</string>
     <string name="settings_network_subtitle">Latency and download diagnostics</string>
     <string name="settings_advanced">Advanced</string>
@@ -1433,6 +1443,13 @@
     <string name="addon_confirm_reject">Reject</string>
     <string name="addon_confirm_confirm">Confirm</string>
     <string name="addon_refresh_action">Refresh Addons</string>
+    <string name="addon_sync_in_progress">Syncing addons...</string>
+    <string name="addon_sync_sign_in">Sign in on your phone to link addons.</string>
+    <string name="addon_sync_unreachable">Couldn't reach the addon service. Check the TV internet connection and try Refresh.</string>
+    <string name="addon_sync_up_to_date">Addons are up to date.</string>
+    <string name="addon_sync_empty">No addons linked yet. Add them on your phone, then press Refresh.</string>
+    <string name="addon_linked_count_one">{{count}} addon currently linked</string>
+    <string name="addon_linked_count">{{count}} addons currently linked</string>
     <string name="addon_refresh_default_subtitle">Pull latest addon changes for current profile</string>
     <string name="addon_refresh_done_subtitle">Addons refreshed just now</string>
     <string name="addon_pending_collections_updated">Collections updated</string>
@@ -1796,6 +1813,7 @@
     <string name="library_type_all">All</string>
     <string name="library_type_items">items</string>
     <string name="library_empty_local_title">No %1$s yet</string>
+    <string name="library_other">Other</string>
     <string name="library_empty_trakt_title">No %1$s in this list</string>
     <string name="library_empty_local_subtitle">Start saving your favorites to see them here</string>
     <string name="library_empty_trakt_subtitle">Use + in details to add items to watchlist or lists</string>
@@ -2065,7 +2083,7 @@
     <string name="update_tizen_self_available">Install this update directly on the TV. The app restarts when it is done.</string>
     <string name="update_tizen_manual_installer_note">This update requires a manual installation with Nuvio TV Installer: it cannot be installed directly on the TV. Once this version is installed, future ordinary updates will install automatically on the TV.</string>
     <string name="update_applied_title">Nuvio TV has been updated</string>
-    <string name="update_applied_installer_note">Some changes in this version also need Nuvio TV Installer. Reinstall the app with it to get all of them.</string>
+    <string name="update_applied_installer_note">Update installed. App name, icon or bundled services need Nuvio TV Installer to apply. Automatic updates keep working; reinstall only if you want them.</string>
     <string name="update_installing_ellipsis">Installing…</string>
         <string name="update_release_notes">Release notes</string>
     <string name="update_release_notes_unavailable">No release description is available.</string>
@@ -2679,7 +2697,6 @@
     <string name="supporters_error_api_http">Donations API error: %1$d</string>
     <string name="sponsors_error_api_http">Sponsors API error: %1$d</string>
     <string name="contributor_role_translator">Translator</string>
-    <string name="contributor_role_maintainer">Maintainer</string>
     <string name="network_error_empty_response_body">Empty response body</string>
     <string name="network_error_unknown">Unknown error occurred</string>
     <string name="network_fast_error_script_path_missing">fast.com: script path not found</string>
@@ -2771,6 +2788,8 @@
     <string name="subtitle_language_unknown">Unknown</string>
     <string name="playback_section_buffer_network">Buffer &amp; Network</string>
     <string name="playback_section_buffer_network_desc">How much content to keep in memory and how to fetch streams.</string>
+    <string name="playback_buffer_auto">Auto</string>
+    <string name="playback_webos_buffer_sub">RAM read-ahead buffer for direct MKV/MP4 playback on webOS 5 and newer. Pick 64, 128 or 256 MB for high-bitrate files; Auto keeps the TV's default. Memory is checked on the TV and lowered when little is free. Applies from the next video.</string>
     <string name="playback_buffer_custom">Custom Playback Buffers</string>
     <string name="playback_buffer_custom_sub">Override Media3\'s default buffering with the values below. When off, the player uses Media3\'s stock buffer durations and target size.</string>
     <string name="playback_buffer_header">Buffer</string>
@@ -2821,6 +2840,7 @@
     <string name="player_playback_speed">Playback speed</string>
     <string name="player_aspect_fill">Fill</string>
     <string name="subtitle_loading_builtin">Loading subtitle tracks…</string>
+    <string name="player_loading_audio_tracks">Loading audio tracks...</string>
     <string name="subtitle_none_forced_only">None (forced only)</string>
     <string name="subtitle_style_outline_color">Outline Color</string>
     <string name="library_message_synced">Library synced</string>
@@ -3189,6 +3209,12 @@
     <string name="player_error_tizen_p2p_unsupported">Torrent/P2P streaming is not supported on this TV.</string>
     <string name="player_tizen_mkv_subtitles_unavailable">Embedded MKV subtitles are not exposed by this TV's web player.</string>
     <string name="player_tizen_mkv_audio_unavailable">Embedded MKV audio tracks are not exposed by this TV's web player.</string>
+    <string name="player_no_subtitle_tracks">No subtitle tracks available.</string>
+    <string name="player_no_audio_tracks">No audio tracks available.</string>
+    <string name="player_webos_mkv_subtitles_unavailable">No embedded subtitle tracks detected.</string>
+    <string name="player_webos_mkv_audio_unavailable">No embedded audio tracks detected.</string>
+    <string name="player_web_mkv_subtitles_unavailable">MKV internal subtitles are not exposed by the web player.</string>
+    <string name="player_web_mkv_audio_unavailable">MKV internal audio tracks are not exposed by the web player.</string>
     <string name="home.continueStatusWatchedPercent">{{percent}}% watched</string>
     <string name="autoplay_post_play_recommendations">Post-play Recommendations</string>
     <string name="autoplay_post_play_recommendations_sub">Show recommendations near the end of movies and series.</string>
@@ -3908,6 +3934,10 @@
     <string name="settings_tracking_rewatch_automatic">Automatic</string>
     <string name="settings_tracking_rewatch_automatic_subtitle">Automatically start a rewatch session and log repeat viewings whenever you replay a completed title.</string>
     <string name="settings_tracking_rewatch_dialog_subtitle">Rewatch sessions require Simkl PRO or VIP and are only created for titles you already finished.</string>
+    <string name="rewatch_prompt_title">You already finished this title.</string>
+    <string name="rewatch_prompt_subtitle">Start a rewatch session on Simkl?</string>
+    <string name="rewatch_prompt_dismiss">No</string>
+    <string name="rewatch_prompt_confirm">Yes</string>
     <string name="settings_tracking_rewatch_dialog_title">Track Rewatches</string>
     <string name="settings_tracking_rewatch_off">Off</string>
     <string name="settings_tracking_rewatch_off_subtitle">Don\'t log repeat viewings to Simkl or display active rewatch sessions in Continue Watching.</string>
@@ -4435,4 +4465,10 @@
     <string name="mdblist_library_lists_summary">%1$d of %2$d shown</string>
     <string name="advanced_player_stats_hud">Playback stats overlay</string>
     <string name="advanced_player_stats_hud_subtitle">Show a button in stream info to toggle live cpu, memory, buffer, bitrate and thermal readings during playback</string>
+    <string name="detail_episode_marked_rewatched">Episode marked as rewatched</string>
+    <string name="detail_episode_marked_not_rewatched">Episode marked as not rewatched</string>
+    <string name="detail_rewatch_too_soon">Simkl did not record this rewatch: the episode was watched less than 48 hours ago.</string>
+    <string name="detail_rewatch_not_recorded">Simkl did not record this rewatch.</string>
+    <string name="mdblist_ratings_credentials_subtitle">Use your MDBList account connected in Tracking, or enter a separate API key for ratings.</string>
+    <string name="mdblist_ratings_connected_account">Using connected account</string>
 </resources>

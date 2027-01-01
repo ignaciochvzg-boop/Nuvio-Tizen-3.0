@@ -1,5 +1,5 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
+import { hasWebOsAudioConversionFailed } from "./playerScreenHelpers-04-format-subtitle-codec-label.js";
 
 export function createPlayerScreenMethods51() {
   const {
@@ -148,7 +148,7 @@ export function createPlayerScreenMethods51() {
           label: cleanDisplayText(entry?.label || ""),
           secondary: cleanDisplayText(entry?.secondary || ""),
           selected: Boolean(entry?.selected),
-          supported: entry?.supported !== false || Boolean(entry?.canTryAudioConversion),
+          supported: entry?.supported !== false || Boolean(entry?.canTryAudioConversion && !hasWebOsAudioConversionFailed(entry)),
           requiresAudioConversion: Boolean(entry?.canTryAudioConversion),
           languageKey,
           languageLabel: getAudioTrackLanguageLabel(track, entry),
@@ -219,6 +219,37 @@ export function createPlayerScreenMethods51() {
       }
       return null;
     },
+    reapplyStartupAudioForResolvedContentLanguage() {
+      const settings = PlayerSettingsStore.get();
+      const preferred = String(settings.preferredAudioLanguage || "")
+        .trim()
+        .toLowerCase();
+      if (preferred !== "original" || !this.contentLanguage) {
+        return false;
+      }
+      // A saved or current user track choice always wins over automatic audio.
+      if (this.userAudioTrackSelected || this.rememberedAudioTrackPreference) {
+        return false;
+      }
+      if (!this.startupTrackPreferenceReady) {
+        return false;
+      }
+      this.startupAudioPreferenceApplied = false;
+      this.startupAudioPreferenceApplying = false;
+      this.startupAudioFallbackApplied = false;
+      this.startupSubtitlePreferenceApplied = false;
+      this.clearStartupAudioPreferenceRetry();
+      this.invalidateTrackDialogCaches();
+      const applied = this.applyStartupAudioPreference();
+      if (applied) {
+        this.applyStartupSubtitlePreference();
+      }
+      this.renderControlButtons();
+      if (this.audioDialogVisible) {
+        this.renderAudioDialog();
+      }
+      return applied;
+    },
     maybeReapplyTizenStartupAudioPreference({ includeWebOs = false } = {}) {
       const isTizen = Environment.isTizen();
       const isWebOs = includeWebOs && Environment.isWebOS();
@@ -235,11 +266,23 @@ export function createPlayerScreenMethods51() {
       if (!this.embeddedAudioTracks?.length && !this.collectAudioOptionItems().some((entry) => !entry.entry?.implicitAudioTrack)) {
         return false;
       }
+      this.invalidateTrackDialogCaches();
+      // The native list has no codec, so startup can accept a DTS or TrueHD track
+      // before the service reports that it needs conversion.
+      if (
+        isWebOs &&
+        !PlayerController.webOsDtsAudioState &&
+        this.collectAudioOptionItems().some((entry) => entry.selected && entry.requiresAudioConversion)
+      ) {
+        this[attemptFlag] = true;
+        this.startupAudioPreferenceApplied = false;
+        this.startupAudioPreferenceRetryExhausted = false;
+        return true;
+      }
       const targets = this.getStartupPreferredAudioLanguageTargets();
       if (!targets.length) {
         return false;
       }
-      this.invalidateTrackDialogCaches();
       const rememberedOption = this.findRememberedAudioOption();
       if (rememberedOption?.entry) {
         if (rememberedOption.entry.selected) {
@@ -247,6 +290,7 @@ export function createPlayerScreenMethods51() {
         }
         this[attemptFlag] = true;
         this.startupAudioPreferenceApplied = false;
+        this.startupAudioPreferenceRetryExhausted = false;
         return true;
       }
       const selectedOption = this.collectAudioOptionItems().find((entry) => entry.selected);
@@ -257,6 +301,7 @@ export function createPlayerScreenMethods51() {
       // Re-open the normal preference pass once, unless the viewer chose a track.
       this[attemptFlag] = true;
       this.startupAudioPreferenceApplied = false;
+      this.startupAudioPreferenceRetryExhausted = false;
       return true;
     },
     applyStartupAudioPreference() {
@@ -273,14 +318,26 @@ export function createPlayerScreenMethods51() {
       // Concluding there means falling back to the runtime's first audio track and
       // latching that choice, which is why the preferred language never applied.
       const embeddedTrackDiscoverySupported = this.isEmbeddedTrackDiscoverySupported?.() !== false;
+      const audioOptions = this.collectAudioOptionItems();
+      const explicitTrackListComplete =
+        typeof this.isStartupAudioTrackListComplete === "function" && this.isStartupAudioTrackListComplete(audioOptions);
       const isStillLoading =
         embeddedTrackDiscoverySupported &&
-        (this.isAudioPreferenceDiscoveryPending() || hasOnlyImplicitStartupAudioOptions(this.collectAudioOptionItems()));
+        (explicitTrackListComplete
+          ? Boolean(this.pendingWebOsAudioSelection)
+          : this.isAudioPreferenceDiscoveryPending() || hasOnlyImplicitStartupAudioOptions(audioOptions));
       const matchedRememberedOption = this.findRememberedAudioOption();
       // The implicit entry is the runtime's untitled default: selecting it
       // over Luna only costs a timeout. Real native tracks stay selectable.
+      // Two tracks in the remembered language need the service's names to tell apart.
+      const rememberedMatchAmbiguous =
+        Environment.isWebOS() &&
+        isStillLoading &&
+        !explicitTrackListComplete &&
+        audioOptions.filter((option) => option.languageKey && option.languageKey === matchedRememberedOption?.languageKey).length > 1;
       const rememberedOption =
-        matchedRememberedOption?.entry?.implicitAudioTrack && (isStillLoading || !embeddedTrackDiscoverySupported)
+        rememberedMatchAmbiguous ||
+        (matchedRememberedOption?.entry?.implicitAudioTrack && (isStillLoading || !embeddedTrackDiscoverySupported))
           ? null
           : matchedRememberedOption;
       if (rememberedOption?.entry && Number.isFinite(rememberedOption.entryIndex)) {
@@ -316,6 +373,20 @@ export function createPlayerScreenMethods51() {
         }
       }
       if (!preferredTargets.length) {
+        // "None" keeps the stream's default track, but a default left on a
+        // convertible-only list (DTS/TrueHD on webOS) needs the fallback select.
+        const hasCompatibleOption = audioOptions.some(
+          (entry) => entry.supported && !entry.requiresAudioConversion && !(isStillLoading && entry.entry?.implicitAudioTrack)
+        );
+        if (!hasCompatibleOption && isStillLoading) {
+          const retryingTrackDiscovery = this.scheduleStartupAudioPreferenceRetry();
+          if (retryingTrackDiscovery || this.isAudioPreferenceDiscoveryPending()) {
+            return false;
+          }
+        }
+        if (!hasCompatibleOption) {
+          return this.applyStartupAudioFallback();
+        }
         this.clearStartupAudioPreferenceRetry();
         this.startupAudioFallbackApplied = false;
         this.startupAudioPreferenceApplied = true;

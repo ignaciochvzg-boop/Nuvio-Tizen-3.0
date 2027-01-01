@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerController.js";
 
 export function createPlayerControllerMethods07() {
@@ -43,7 +42,7 @@ export function createPlayerControllerMethods07() {
         this.avplayExternalSubtitlePath = path;
         this.appliedAvPlayExternalSubtitleDelayKey = "";
         this.applyAvPlayExternalSubtitleDelay();
-        this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
+        this.emitAvPlayTracksChanged();
         return true;
       } catch (_) {
         return false;

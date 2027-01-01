@@ -5,7 +5,7 @@ import vm from "node:vm";
 import JSZip from "jszip";
 import pako from "pako";
 import { findEndOfCentralDirectory, parseCentralDirectory, planUpdate } from "./tizenSelfUpdate.js";
-import { parseLatestRelease } from "./appUpdateService.js";
+import { getLatestAppUpdateWithRetry, parseLatestRelease } from "./appUpdateService.js";
 
 const loaderSource = readFileSync(
   new URL("../../../scripts/tizen-update-loader.js", import.meta.url),
@@ -40,13 +40,14 @@ test("downloads only changed files and skips the bundles this engine never loads
     files: {
       "app.bundle.js": ["new", 10],
       "app.bundle.legacy.js": ["new", 20],
+      "chunks/player.js": ["new", 12],
       "core-js.bundle.js": ["same", 5],
       "core-js.legacy.bundle.js": ["same", 6],
       "res/i18n/it.json": ["it2", 3],
       "../escape.js": ["x", 1]
     }
   };
-  const plan = planUpdate(remote, {
+  const modernRuntime = planUpdate(remote, {
     installed: { base: "file:///", manifest: { files: { "core-js.bundle.js": ["same", 5] } } },
     current: {
       base: "file:///data/1.7.0/",
@@ -55,15 +56,38 @@ test("downloads only changed files and skips the bundles this engine never loads
     legacyRuntime: false
   });
   assert.deepEqual(
-    plan.files.map((file) => [file.path, file.source]),
+    modernRuntime.files.map((file) => [file.path, file.source]),
     [
       ["app.bundle.js", "remote"],
+      ["chunks/player.js", "remote"],
       ["core-js.bundle.js", "file:///"],
       ["res/i18n/it.json", "file:///data/1.7.0/"]
     ]
   );
-  assert.equal(plan.downloadBytes, 10);
-  assert.equal(plan.writeBytes, 18);
+  assert.equal(modernRuntime.downloadBytes, 22);
+  assert.equal(modernRuntime.writeBytes, 30);
+
+  const legacyRuntime = planUpdate(remote, {
+    installed: {
+      base: "file:///",
+      manifest: { files: { "core-js.legacy.bundle.js": ["same", 6] } }
+    },
+    current: {
+      base: "file:///data/1.7.0/",
+      manifest: { files: { "res/i18n/it.json": ["it2", 3] } }
+    },
+    legacyRuntime: true
+  });
+  assert.deepEqual(
+    legacyRuntime.files.map((file) => [file.path, file.source]),
+    [
+      ["app.bundle.legacy.js", "remote"],
+      ["core-js.legacy.bundle.js", "file:///"],
+      ["res/i18n/it.json", "file:///data/1.7.0/"]
+    ]
+  );
+  assert.equal(legacyRuntime.downloadBytes, 20);
+  assert.equal(legacyRuntime.writeBytes, 29);
 });
 
 test("reads the Tizen WGT of a release", () => {
@@ -112,6 +136,29 @@ test("accepts a Tizen package only with the official GitHub digest and sidecar m
     }).tizenPackage,
     null
   );
+});
+
+test("Tizen announces a release only once its WGT is uploaded", async () => {
+  const wgt = {
+    name: "NuvioTV-Tizen-1.7.1.wgt",
+    size: 17 * 1024 * 1024,
+    digest: "sha256:" + "a".repeat(64),
+    browser_download_url:
+      "https://github.com/NuvioMedia/NuvioTVSmart/releases/download/1.7.1/NuvioTV-Tizen-1.7.1.wgt"
+  };
+  const check = (assets, platform = "tizen") =>
+    getLatestAppUpdateWithRetry({
+      currentVersion: "1.7.0",
+      platform,
+      fetchImpl: async () => ({ ok: true, json: async () => ({ tag_name: "1.7.1", assets }) }),
+      maxAttempts: 1
+    });
+  assert.equal(await check([]), null);
+  assert.equal(await check([{ ...wgt, digest: null }]), null);
+  const update = await check([wgt]);
+  assert.equal(update.tag, "1.7.1");
+  assert.equal(update.tizenPackage.size, wgt.size);
+  assert.equal((await check([], "browser")).tag, "1.7.1");
 });
 
 function runLoader(state, { bootGuard, tizen, storage = {} } = {}) {

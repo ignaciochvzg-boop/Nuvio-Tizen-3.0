@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./settingsScreenContext.js";
 
 export function createSettingsScreenMethods01() {
@@ -8,7 +7,6 @@ export function createSettingsScreenMethods01() {
     addonRepository,
     LocalStore,
     TmdbSettingsStore,
-    HomeCatalogStore,
     accentColorForTheme,
     ThemeStore,
     MemberAccessRepository,
@@ -24,7 +22,6 @@ export function createSettingsScreenMethods01() {
     StreamBadgeSettingsStore,
     ProfileManager,
     AuthManager,
-    Platform,
     isFastHorizontalNavigationEnabled,
     PluginManager,
     TraktAuthService,
@@ -274,7 +271,6 @@ export function createSettingsScreenMethods01() {
         player: PlayerSettingsStore.get(),
         torrent: TorrentSettingsStore.get(),
         layout: LayoutPreferences.get(),
-        homeCatalog: HomeCatalogStore.get(),
         tmdb: TmdbSettingsStore.get(),
         mdbList: MdbListSettingsStore.get(),
         animeSkip: AnimeSkipSettingsStore.get(),

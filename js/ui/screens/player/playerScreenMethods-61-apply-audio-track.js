@@ -1,5 +1,5 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
+import { hasWebOsAudioConversionFailed } from "./playerScreenHelpers-04-format-subtitle-codec-label.js";
 import { applyTizenConvertibleAudioTrack } from "./tizenDtsAudioEntries.js";
 
 export function createPlayerScreenMethods61() {
@@ -16,6 +16,29 @@ export function createPlayerScreenMethods61() {
   } = internals;
 
   return {
+    // Where playback began, when an automatic startup choice replaces audio nobody
+    // has heard: the converted file then starts there and not some seconds in.
+    getSilentStartupPosition() {
+      if (this.directConversionStartSeconds != null) {
+        return this.directConversionStartSeconds;
+      }
+      const start = this.startupPlaybackBaselineSeconds;
+      if (
+        start == null ||
+        !this.startupAudioPreferenceApplying ||
+        PlayerController.webOsDtsAudioState ||
+        this.isLivePlayback?.() ||
+        this.isPartySynced?.()
+      ) {
+        return null;
+      }
+      const selectedEntry = this.getAudioEntries().find((entry) => entry.selected);
+      if (selectedEntry && !selectedEntry.canTryAudioConversion && !PlayerController.video?.muted) {
+        return null;
+      }
+      // The first clock sample can be a fraction of a second late.
+      return start < 1 ? 0 : start;
+    },
     applyAudioTrack(index, { automaticFallback = false, rememberSelection = false } = {}) {
       const entries = this.getAudioEntries();
       const selectedEntry = entries[index] || null;
@@ -153,7 +176,8 @@ export function createPlayerScreenMethods61() {
                   selectedEntry.embeddedAudioTrackIndex,
                   "embedded",
                   Boolean(selectedEntry.canTryAudioConversion),
-                  Boolean(rememberSelection)
+                  Boolean(rememberSelection),
+                  this.getSilentStartupPosition()
                 )
               : typeof PlayerController.setWebOsEmbeddedAudioTrack === "function"
                 ? PlayerController.setWebOsEmbeddedAudioTrack(targetTrackIndex, selectedEntry.embeddedAudioTrackIndex)
@@ -206,7 +230,8 @@ export function createPlayerScreenMethods61() {
               nativeTrackIndex,
               "native",
               Boolean(selectedEntry.canTryAudioConversion),
-              Boolean(rememberSelection)
+              Boolean(rememberSelection),
+              this.getSilentStartupPosition()
             )
           : typeof PlayerController.setNativeAudioTrack === "function"
             ? PlayerController.setNativeAudioTrack(nativeTrackIndex)
@@ -307,7 +332,9 @@ export function createPlayerScreenMethods61() {
         this.audioFocusedColumn = "controls";
         const loading =
           this.embeddedAudioLoading || (this.isCurrentSourceAdaptiveManifest() && (this.manifestLoading || this.trackDiscoveryInProgress));
-        const emptyMessage = loading ? "Loading audio tracks..." : this.getUnavailableTrackMessage("audio");
+        const emptyMessage = loading
+          ? t("player_loading_audio_tracks", {}, "Loading audio tracks...")
+          : this.getUnavailableTrackMessage("audio");
         dialog.innerHTML = `
             <div class="player-dialog-title">${escapeHtml(t("audio_dialog_title", {}, "Audio"))}</div>
             ${supportNotice ? `<div class="player-dialog-support-message" role="status">${escapeHtml(supportNotice)}</div>` : ""}
@@ -336,14 +363,8 @@ export function createPlayerScreenMethods61() {
                   const disabled = entry.supported === false && !entry.canTryAudioConversion;
                   const pending = this.isAudioEntryPending(entry);
                   const conversionFailed =
-                    entry.canTryAudioConversion &&
-                    (PlayerController.hasWebOsDtsAudioConversionFailed?.(
-                      entry.track,
-                      Number.isFinite(Number(entry.track?.nativeTrackIndex))
-                        ? Number(entry.track.nativeTrackIndex)
-                        : (entry.embeddedAudioTrackIndex ?? entry.audioTrackIndex)
-                    ) ||
-                      PlayerController.hasTizenDtsAudioConversionFailed?.(entry.embeddedAudioTrackIndex));
+                    hasWebOsAudioConversionFailed(entry) ||
+                    (entry.canTryAudioConversion && PlayerController.hasTizenDtsAudioConversionFailed?.(entry.embeddedAudioTrackIndex));
                   const unsupportedText = entry.canTryAudioConversion
                     ? t(
                         "player_audio_conversion_warning",

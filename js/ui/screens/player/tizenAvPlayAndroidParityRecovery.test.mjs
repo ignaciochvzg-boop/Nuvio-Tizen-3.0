@@ -136,6 +136,8 @@ test("1. Tizen AVPlay onPrepareError resets playbackEngine to none yet still sch
         isTizenAvPlayDebugEnabled: () => false
       },
       extraImports: {
+        // REVISAR (fork Tizen 3): stub del guard fork `toSafePlaybackUrl`.
+        toSafePlaybackUrl: (u) => u,
         setTimeout: timers.setTimeout,
         clearTimeout: timers.clearTimeout
       }
@@ -397,8 +399,7 @@ test("3. Mid-playback error refreshes expiring/cached link like Android before s
   );
 
   const playedCandidates = [];
-  let startupErrors = 0;
-  let renderedSourcesPanel = 0;
+  const startupErrors = [];
   let proxyObservationCancellations = 0;
   const buildScreen = () => {
     const screen = {
@@ -429,13 +430,9 @@ test("3. Mid-playback error refreshes expiring/cached link like Android before s
       refreshLoadingOverlayPresentation() {},
       setControlsVisible() {},
       markPlaybackSourceFailed() {},
-      mediaErrorMessage: () => "Network error",
-      formatPlaybackErrorForSources: (msg) => msg,
-      showStartupError() {
-        startupErrors += 1;
-      },
-      renderSourcesPanel() {
-        renderedSourcesPanel += 1;
+      getStartupErrorMessage: () => "Network error.",
+      showStartupError(message, options) {
+        startupErrors.push({ message, options });
       },
       async playStreamCandidate(candidate, opts) {
         playedCandidates.push({ candidate, opts });
@@ -462,14 +459,14 @@ test("3. Mid-playback error refreshes expiring/cached link like Android before s
   assert.equal(playedCandidates[0].opts.preservePlaybackState, true);
   assert.equal(playedCandidates[0].opts.recoveryPositionSeconds, 2450);
   assert.equal(screenOk.sourcesError, null);
-  assert.equal(startupErrors, 0);
+  assert.equal(startupErrors.length, 0);
   assert.equal(
     proxyObservationCancellations,
     1,
     "fatal mid-playback error must stop the old proxy redirect observation before refreshing"
   );
 
-  // Case 3b: refresh finds no fresh URL -> falls back to mid-playback sourcesError (NOT showStartupError).
+  // Case 3b: refresh finds no fresh URL -> shows the error screen, like Android.
   addonStreamsResult = [
     { streams: [{ name: "4K Remux", addonName: "DebridAddon", url: expiringUrl }] }
   ];
@@ -484,9 +481,10 @@ test("3. Mid-playback error refreshes expiring/cached link like Android before s
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
 
-  assert.equal(startupErrors, 0, "failed mid-playback refresh must NOT open startup error screen");
-  assert.match(String(screenFail.sourcesError || ""), /Network error/);
-  assert.equal(renderedSourcesPanel, 1);
+  assert.equal(startupErrors.length, 1, "a fatal mid-playback error must be shown on the screen");
+  assert.equal(startupErrors[0].message, "Network error.");
+  assert.equal(startupErrors[0].options.reason, "media-error");
+  assert.equal(screenFail.paused, true);
 
   // Case 3c: switching source while the async refresh is in flight must not hijack the new playback.
   const playedBeforeStaleRefresh = playedCandidates.length;
@@ -508,9 +506,9 @@ test("3. Mid-playback error refreshes expiring/cached link like Android before s
     "stale refresh must not play the old source"
   );
   assert.equal(
-    screenStale.sourcesError,
-    null,
-    "stale refresh failure must not touch the new source error state"
+    startupErrors.length,
+    1,
+    "stale refresh failure must not show an error over the new source"
   );
 });
 
@@ -523,6 +521,10 @@ test("4a. AVPlay cancels proxy redirect observation on onPrepareError, post-star
         Platform: { isTizen: () => true, isWebOS: () => false },
         logTizenAvPlayDebug() {},
         isTizenAvPlayDebugEnabled: () => false
+      },
+      extraImports: {
+        // REVISAR (fork Tizen 3): stub del guard fork `toSafePlaybackUrl`.
+        toSafePlaybackUrl: (u) => u
       }
     }
   );
@@ -559,7 +561,7 @@ test("4a. AVPlay cancels proxy redirect observation on onPrepareError, post-star
       setAvPlayDisplayRect() {},
       clearAvPlayPreparedPoll() {
         if (this.avplayPreparedPollTimer) {
-          timers.clearTimeout(this.avplayPreparedPollTimer);
+          clearTimeout(this.avplayPreparedPollTimer);
           this.avplayPreparedPollTimer = null;
         }
       },
@@ -663,7 +665,7 @@ test("4b. Tizen local playback proxy patch sets Android-parity 15s upstream sock
   const fakeHttpsAgent = { kind: "https-agent" };
   run(
     { format: (d) => d.href },
-    (targetUrl, init) => fetchCalls.push({ targetUrl, init }),
+    async (targetUrl, init) => fetchCalls.push({ targetUrl, init }),
     { protocol: "https:", href: "https://cdn.example.com/movie.mkv" },
     { method: "GET" },
     {},
@@ -674,7 +676,7 @@ test("4b. Tizen local playback proxy patch sets Android-parity 15s upstream sock
   );
   run(
     { format: (d) => d.href },
-    (targetUrl, init) => fetchCalls.push({ targetUrl, init }),
+    async (targetUrl, init) => fetchCalls.push({ targetUrl, init }),
     { protocol: "http:", href: "http://cdn.example.com/movie.mkv" },
     { method: "GET" },
     {},

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+const { createCalendarScreenMethods01 } = await import("./calendarScreenMethods-01-lifecycle.js");
 const { createCalendarScreenMethods04 } = await import("./calendarScreenMethods-04-navigation.js");
 
 class MockClassList {
@@ -354,4 +355,48 @@ test("Agenda Up/Down moves between day rows and stays inside its horizontal row"
   assert.equal(screen.focused, cardB);
   assert.equal(screen.handleCalendarDpadNavigation(37, cardA), true);
   assert.equal(screen.sidebarFocused, true);
+});
+
+test("In RTL the day panel is on the left of the grid and the sidebar beyond it", () => {
+  const { screen, cells, panelFirst } = buildMonthScreen();
+  screen.isCalendarRtl = () => true;
+
+  screen.setCalendarFocus(cells[0]);
+  screen.handleCalendarDpadNavigation(39, cells[0]);
+  assert.equal(screen.focused, cells[0], "nothing is on the right of the first column");
+  screen.handleCalendarDpadNavigation(37, cells[0]);
+  assert.equal(screen.focused, cells[1]);
+  screen.handleCalendarDpadNavigation(37, cells[6]);
+  assert.equal(screen.focused, panelFirst);
+  assert.equal(screen.sidebarFocused, false);
+
+  screen.handleCalendarDpadNavigation(39, panelFirst);
+  assert.equal(screen.getFocusSelectedCellCalls(), 1);
+  screen.handleCalendarDpadNavigation(37, panelFirst);
+  assert.equal(screen.sidebarFocused, true);
+});
+
+test("OK (keyCode 13) activates any focused calendar node with data-action", () => {
+  const methods01 = createCalendarScreenMethods01();
+  const cell = new MockNode({
+    classes: ["calendar-cell", "focusable"],
+    dataset: { action: "selectCalendarDay", calendarDate: "2026-12-28" }
+  });
+  const activated = [];
+  let prevented = false;
+  const screen = {
+    container: new MockNode({ classes: ["calendar-root"] }),
+    getFocusedNode: () => cell,
+    activateCalendarNode: (node) => activated.push(node),
+    onKeyDown: methods01.onKeyDown
+  };
+
+  screen.onKeyDown({
+    keyCode: 13,
+    preventDefault: () => {
+      prevented = true;
+    }
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(activated, [cell]);
 });

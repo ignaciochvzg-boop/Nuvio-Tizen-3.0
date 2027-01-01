@@ -238,6 +238,11 @@ const store = createProfileScopedStore({
   seedFromPrimary: false,
   persistMissingProfile: false,
   packedStorage: true,
+  // Web Storage on a TV is too small for embedded cover images or several
+  // profiles of collections, so the durable copy lives in IndexedDB and is
+  // hydrated before the first screen reads it. localStorage stays as the
+  // fallback for runtimes without IndexedDB.
+  indexedDbStorage: true,
   merge(current, partial) {
     const next = partial && typeof partial === "object" ? partial : {};
     return normalizeState({
@@ -278,6 +283,22 @@ export function buildCollectionHomeKey(collection = {}) {
 export const CollectionsStore = {
   generateId,
 
+  hydrate() {
+    return store.hydrate();
+  },
+
+  flush() {
+    return store.flush();
+  },
+
+  clearAll() {
+    return store.clearAll();
+  },
+
+  clearProfileData(profileId) {
+    return store.clearProfileData(profileId);
+  },
+
   getState() {
     return store.get();
   },
@@ -307,14 +328,6 @@ export const CollectionsStore = {
     return this.replaceForProfile(options.profileId, collections, options);
   },
 
-  exportPayload(collections = []) {
-    return withCatalogSources(normalizeState({ collections }).collections);
-  },
-
-  exportToJson(collections = []) {
-    return JSON.stringify(this.exportPayload(collections));
-  },
-
   importFromJson(json = "") {
     if (!stringOrEmpty(json)) {
       return [];
@@ -329,21 +342,6 @@ export const CollectionsStore = {
 
   exportCurrentProfilePayload(profileId = null) {
     return withCatalogSources(this.getForProfile(profileId));
-  },
-
-  exportCurrentProfileJson(profileId = null) {
-    return JSON.stringify(this.exportCurrentProfilePayload(profileId));
-  },
-
-  upsertCollection(collection, options = {}) {
-    const normalized = normalizeCollection(collection);
-    if (!normalized) {
-      return this.getForProfile(options.profileId);
-    }
-    const current = this.getForProfile(options.profileId);
-    const next = current.filter((entry) => entry.id !== normalized.id);
-    next.push(normalized);
-    return this.replaceForProfile(options.profileId, next, options);
   },
 
   removeCollection(collectionId, options = {}) {

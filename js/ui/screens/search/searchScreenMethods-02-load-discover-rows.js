@@ -1,5 +1,5 @@
-import { customPosterForItem, posterFallbackAttributes } from "../../../core/poster/customPoster.js";
-/* eslint-disable no-unused-vars */
+import { posterFallbackAttributes } from "../../../core/poster/customPoster.js";
+import { posterGridArtwork, renderPosterGridLogo } from "../../components/posterGrid.js";
 import * as internals from "./searchScreen.js";
 
 export function createSearchScreenMethods02() {
@@ -108,12 +108,7 @@ export function createSearchScreenMethods02() {
           const rawItems = entry.result?.data?.items || [];
           const items = this.layoutPrefs?.hideUnreleasedContent ? filterReleasedItems(rawItems) : rawItems;
           return {
-            title: formatCatalogRowTitle(
-              entry.catalogName,
-              entry.addonName,
-              entry.type,
-              this.layoutPrefs?.catalogTypeSuffixEnabled !== false
-            ),
+            title: formatCatalogRowTitle(entry.catalogName, entry.type, this.layoutPrefs?.catalogTypeSuffixEnabled !== false),
             subtitle: this.layoutPrefs?.catalogAddonNameEnabled !== false ? `from ${entry.addonName || "Addon"}` : "",
             type: entry.type,
             addonBaseUrl: entry.addonBaseUrl,
@@ -140,6 +135,10 @@ export function createSearchScreenMethods02() {
       const addons = await addonRepository.getInstalledAddons({ includeMediaServers: true });
       if (token !== this.loadToken) return [];
       const searchableCatalogs = buildSearchTargets(addons);
+      if (!searchableCatalogs.length) {
+        this.searchError = t("search_error_no_catalogs", {}, "No searchable catalogs found in installed addons");
+        return [];
+      }
       const scheduleIndices = buildSearchScheduleIndices(searchableCatalogs);
       const batchSize = getSearchCatalogBatchSize();
       const itemLimit = getSearchResultsPerRow();
@@ -147,6 +146,7 @@ export function createSearchScreenMethods02() {
       let nextScheduleIndex = 0;
       let publishedRowCount = 0;
       let publishTimer = null;
+      let hasAnswer = false;
       const runCatalogSearch = async (catalog) => {
         const controller = typeof AbortController === "function" ? new AbortController() : null;
         const controllers = (this.activeSearchControllers ||= new Set());
@@ -189,12 +189,7 @@ export function createSearchScreenMethods02() {
             const rawItems = result?.data?.items || [];
             const items = this.layoutPrefs?.hideUnreleasedContent ? filterReleasedItems(rawItems) : rawItems;
             return {
-              title: formatCatalogRowTitle(
-                catalog.catalogName,
-                catalog.addonName,
-                catalog.type,
-                this.layoutPrefs?.catalogTypeSuffixEnabled !== false
-              ),
+              title: formatCatalogRowTitle(catalog.catalogName, catalog.type, this.layoutPrefs?.catalogTypeSuffixEnabled !== false),
               subtitle: this.layoutPrefs?.catalogAddonNameEnabled !== false ? `from ${catalog.addonName || "Addon"}` : "",
               type: catalog.type,
               addonBaseUrl: catalog.addonBaseUrl,
@@ -245,7 +240,15 @@ export function createSearchScreenMethods02() {
           const index = scheduleIndices[nextScheduleIndex];
           nextScheduleIndex += 1;
           if (typeof index !== "number") return;
-          responses[index] = await runCatalogSearch(searchableCatalogs[index]);
+          const response = await runCatalogSearch(searchableCatalogs[index]);
+          responses[index] = response;
+          // Android keeps a catalog error only while no catalog has answered yet.
+          if (response.result?.status === "success") {
+            hasAnswer = true;
+          } else if (!hasAnswer && token === this.loadToken) {
+            const fix = t("error_state_fix_retry_soon", {}, "retry in a moment.");
+            this.searchError = `${t("error_state_generic_issue", {}, "Something went wrong.")}\n\n${t("error_state_possible_fix", [fix], "Possible fix: %1$s")}`;
+          }
           publishAfterCatalog();
         }
       };
@@ -260,6 +263,12 @@ export function createSearchScreenMethods02() {
     },
     renderRows() {
       if (!Array.isArray(this.rows) || !this.rows.length) {
+        if (this.isSearchPending()) {
+          return this.renderSkeletonRows(2);
+        }
+        if (this.mode === "search" && this.searchError) {
+          return this.renderSearchError();
+        }
         if (this.mode === "search") {
           return `
               <div class="search-empty-state search-empty-state-results">
@@ -285,7 +294,38 @@ export function createSearchScreenMethods02() {
           `;
       }
 
-      return this.rows.map((row, rowIndex) => renderRowHtml(this, row, rowIndex)).join("");
+      const rowsHtml = this.rows.map((row, rowIndex) => renderRowHtml(this, row, rowIndex)).join("");
+      return this.isSearchPending() ? rowsHtml + this.renderSkeletonRows(1) : rowsHtml;
+    },
+    /** Android ErrorState: the text before the first colon is highlighted. */
+    renderSearchError() {
+      const message = this.searchError;
+      const labelEnd = Math.max(0, message.indexOf(":"));
+      return `
+          <div class="search-error-state">
+            <p><strong>${escapeHtml(message.slice(0, labelEnd))}</strong>${escapeHtml(message.slice(labelEnd))}</p>
+            <button class="search-error-retry focusable" type="button" data-action="retrySearch" data-row-key="search-error">
+              ${escapeHtml(t("action_retry", {}, "Retry"))}
+            </button>
+          </div>
+        `;
+    },
+    /** Android TV placeholder rows: blank titles and eight shimmering posters. */
+    renderSkeletonRows(count) {
+      const card = `
+                <div class="search-result-card">
+                  <div class="search-result-poster-wrap"></div>
+                  <div class="search-result-name">&nbsp;</div>
+                  <div class="search-result-date">&nbsp;</div>
+                </div>`;
+      return `
+          <section class="search-skeleton-row" aria-hidden="true">
+            <h3 class="search-results-title">&nbsp;</h3>
+            ${this.layoutPrefs?.catalogAddonNameEnabled !== false ? `<div class="search-results-subtitle">&nbsp;</div>` : ""}
+            <div class="search-results-track">${card.repeat(8)}
+            </div>
+          </section>
+        `.repeat(count);
     },
     renderRow(row = {}, rowIndex = 0) {
       return renderRowHtml(this, row, rowIndex);
@@ -303,23 +343,25 @@ export function createSearchScreenMethods02() {
             ${row.subtitle ? `<div class="search-results-subtitle" dir="${contentTextDirection(row.subtitle)}">${escapeHtml(row.subtitle)}</div>` : ""}
             <div class="search-results-track">
               ${(row.items || [])
-                .map((item) => customPosterForItem(item, "search"))
+                .map((item) => posterGridArtwork(item, "search", screen.layoutPrefs))
                 .map(
-                  (item) => `
-                <article class="search-result-card focusable"
+                  ({ item, forced, shapeClass, image, logo, overlayTitle }) => `
+                <article class="search-result-card focusable${shapeClass}"
                          data-action="openDetail"
                          data-item-id="${escapeHtml(item.id || "")}"
                          data-item-type="${escapeHtml(item.type || row.type || "movie")}"
                          data-item-title="${escapeHtml(item.name || "Untitled")}"
                          data-poster-src="${escapeHtml(item.poster || "")}"
                          data-backdrop-src="${escapeHtml(item.background || item.backdrop || item.landscapePoster || "")}"
+                         data-logo-src="${escapeHtml(item.logo || "")}"
                          data-addon-base-url="${escapeHtml(row.addonBaseUrl || item.addonBaseUrl || "")}"
                          data-addon-id="${escapeHtml(row.addonId || item.addonId || "")}"
                          data-addon-name="${escapeHtml(row.addonName || item.addonName || "")}"
                          data-catalog-type="${escapeHtml(row.type || item.catalogType || "")}"
                          data-row-key="${escapeHtml(rowKey)}">
                   <div class="search-result-poster-wrap">
-                    ${item.poster ? `<img class="search-result-poster" ${posterFallbackAttributes(item)} src="${escapeHtml(item.poster)}" alt="" loading="lazy" decoding="async" />` : `<div class="search-result-poster placeholder"></div>`}
+                    ${image ? `<img class="search-result-poster" ${posterFallbackAttributes(item, forced)} src="${escapeHtml(image)}" alt="" loading="lazy" decoding="async" />` : `<div class="search-result-poster placeholder"></div>`}
+                    ${renderPosterGridLogo(escapeHtml(logo), escapeHtml(overlayTitle))}
                     ${
                       typeof renderTitleStatusBadge === "function"
                         ? renderTitleStatusBadge(item, screen.watchedTitleIds)
@@ -328,8 +370,12 @@ export function createSearchScreenMethods02() {
                           : ""
                     }
                   </div>
-                  <div class="search-result-name" dir="${contentTextDirection(item.name || "Untitled")}">${escapeHtml(item.name || "Untitled")}</div>
-                  <div class="search-result-date">${escapeHtml(formatReleaseYear(item))}</div>
+                  ${
+                    screen.layoutPrefs?.posterLabelsEnabled !== false
+                      ? `<div class="search-result-name" dir="${contentTextDirection(item.name || "Untitled")}">${escapeHtml(item.name || "Untitled")}</div>
+                  <div class="search-result-date">${escapeHtml(formatReleaseYear(item))}</div>`
+                      : ""
+                  }
                 </article>
               `
                 )

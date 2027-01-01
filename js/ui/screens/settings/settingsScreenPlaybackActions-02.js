@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./settingsScreenContext.js";
 import { openSubtitleFontPhoneImport } from "./subtitleFontPhoneImport.js";
 import { AUTO_SYNC_TOLERANCE_OPTIONS_MS } from "../../../core/player/subtitleAutoSyncEngine.js";
@@ -25,6 +24,9 @@ import {
 export function registerPlaybackActionsPart02(model) {
   const {
     PlayerSettingsStore,
+    DeviceLocalPlayerPreferences,
+    WEBOS_PARALLEL_CONNECTION_OPTIONS,
+    WEBOS_PLAYBACK_BUFFER_OPTIONS,
     AudioSyncSettingsStore,
     SUBTITLE_VERTICAL_OFFSET_DEFAULT,
     TorrentSettingsStore,
@@ -45,14 +47,16 @@ export function registerPlaybackActionsPart02(model) {
     clampSubtitleSize,
     clampSubtitleTextOpacity,
     clampSubtitleOffset,
-    SECTION_META,
     t,
     escapeHtml,
-    normalizeSelectableSubtitleLanguageCode
+    normalizeSelectableSubtitleLanguageCode,
+    labelForPlaybackLanguage,
+    labelForSubtitlePlaybackLanguage
   } = internals;
+  const isEssential = model.experience?.mode === "ESSENTIAL";
   this.actionMap.set("playback:audioLanguage", () => {
     this.openOptionDialog({
-      title: t("settings.dialogs.preferredAudioLanguage"),
+      title: t(isEssential ? "essential_audio_language" : "settings.dialogs.preferredAudioLanguage"),
       options: PREFERRED_PLAYBACK_LANGUAGE_OPTIONS,
       selectedId: PlayerSettingsStore.get().preferredAudioLanguage,
       returnFocusKey: "playback:audioLanguage",
@@ -134,13 +138,47 @@ export function registerPlaybackActionsPart02(model) {
       }
     });
   });
+  this.actionMap.set("playback:bufferSize", () => {
+    const options = (WEBOS_PLAYBACK_BUFFER_OPTIONS || [0, 64, 128, 256]).map((mb) => ({
+      id: mb,
+      label: mb ? `${mb} MB` : t("playback_buffer_auto", {}, "Auto")
+    }));
+    this.openOptionDialog({
+      title: t("playback_buffer_target", {}, "Target Buffer Size"),
+      message: t(
+        "playback_webos_buffer_sub",
+        {},
+        "RAM read-ahead buffer for direct MKV/MP4 playback on webOS 5 and newer. Pick 64, 128 or 256 MB for high-bitrate files; Auto keeps the TV's default. Memory is checked on the TV and lowered when little is free. Applies from the next video."
+      ),
+      options,
+      selectedId: DeviceLocalPlayerPreferences.getWebOsPlaybackBufferMb(),
+      returnFocusKey: "playback:bufferSize",
+      onSelect: (option) => {
+        DeviceLocalPlayerPreferences.setWebOsPlaybackBufferMb(Number(option.id));
+      }
+    });
+  });
+  this.actionMap.set("playback:parallelConnections", () => {
+    DeviceLocalPlayerPreferences.setWebOsParallelConnectionsEnabled(!DeviceLocalPlayerPreferences.isWebOsParallelConnectionsEnabled());
+  });
+  this.actionMap.set("playback:connectionCount", () => {
+    this.openOptionDialog({
+      title: t("playback_net_connection_count", {}, "Connection Count"),
+      options: WEBOS_PARALLEL_CONNECTION_OPTIONS.map((count) => ({ id: count, label: String(count) })),
+      selectedId: DeviceLocalPlayerPreferences.getWebOsParallelConnectionCount(),
+      returnFocusKey: "playback:connectionCount",
+      onSelect: (option) => {
+        DeviceLocalPlayerPreferences.setWebOsParallelConnectionCount(option.id);
+      }
+    });
+  });
   this.actionMap.set("playback:subtitleLanguage", () => {
     const currentSettings = PlayerSettingsStore.get();
     const currentLanguage = normalizeSelectableSubtitleLanguageCode(
       currentSettings.subtitleStyle?.preferredLanguage || currentSettings.subtitleLanguage
     );
     this.openOptionDialog({
-      title: t("settings.dialogs.preferredSubtitleLanguage"),
+      title: t(isEssential ? "essential_subtitle_language" : "settings.dialogs.preferredSubtitleLanguage"),
       options: PREFERRED_SUBTITLE_LANGUAGE_OPTIONS,
       selectedId: currentLanguage === "system" ? "off" : currentLanguage,
       returnFocusKey: "playback:subtitleLanguage",
@@ -628,7 +666,7 @@ export function registerPlaybackActionsPart02(model) {
   });
   this.actionMap.set("playback:clearTorrentCache", () => this.clearP2pCache());
 
-  if (model.experience?.mode === "ESSENTIAL") {
+  if (isEssential) {
     const torrentSettings = model.torrent || TorrentSettingsStore.get();
     const tizenP2pUnsupported = TizenCapabilities.isP2pUnsupported();
     const p2pUnavailableSubtitle = tizenP2pUnsupported
@@ -640,10 +678,8 @@ export function registerPlaybackActionsPart02(model) {
         streamAutoPlayMode: current === "MANUAL" ? "FIRST_STREAM" : "MANUAL"
       });
     });
-    const preferredSubtitle = model.player.subtitleStyle?.preferredLanguage || model.player.subtitleLanguage || "off";
     return `
             ${this.renderSectionHeader({
-              ...SECTION_META.find((item) => item.id === "playback"),
               labelKey: "essential_playback_header_title",
               subtitleKey: "essential_playback_header_subtitle"
             })}
@@ -688,7 +724,7 @@ export function registerPlaybackActionsPart02(model) {
                 focusKey: "playback:subtitleLanguage",
                 title: t("essential_subtitle_language", {}, "Subtitle language"),
                 subtitle: t("essential_subtitle_language_subtitle", {}, "Choose your preferred subtitle language."),
-                value: preferredSubtitle
+                value: labelForSubtitlePlaybackLanguage(model.player.subtitleLanguage)
               })}
               ${this.renderToggleRow({
                 focusKey: "playback:useForcedSubtitles",
@@ -700,7 +736,7 @@ export function registerPlaybackActionsPart02(model) {
                 focusKey: "playback:audioLanguage",
                 title: t("essential_audio_language", {}, "Audio language"),
                 subtitle: t("essential_audio_language_subtitle", {}, "Choose your preferred audio language."),
-                value: String(model.player.preferredAudioLanguage || "")
+                value: labelForPlaybackLanguage(model.player.preferredAudioLanguage)
               })}
             </div></div>`;
   }

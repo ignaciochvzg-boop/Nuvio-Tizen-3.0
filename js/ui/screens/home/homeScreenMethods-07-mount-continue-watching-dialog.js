@@ -1,4 +1,5 @@
 import { trackingErrorMessage } from "../../components/trackingErrorMessage.js";
+import { ListPickerDialog } from "../../components/listPickerDialog.js";
 import { getPosterListPickerOptions } from "../../components/posterOptionsMenu.js";
 import * as internals from "./homeScreenContext.js";
 
@@ -27,6 +28,7 @@ export function createHomeScreenMethods07() {
     title: item.name || item.title || item.id || "Untitled",
     poster: item.poster || null,
     background: item.background || item.backdrop || null,
+    logo: item.logo || null,
     description: item.description || "",
     releaseInfo: item.releaseInfo || "",
     imdbRating: item.imdbRating == null ? null : Number(item.imdbRating),
@@ -124,23 +126,11 @@ export function createHomeScreenMethods07() {
       this.lockHomeHoldFocus();
       this.destroyHomeHoldDialog();
       const item = this.posterListPicker.item || {};
-      this._homeHoldDialog = new NuvioDialog({
+      this._homeHoldDialog = new ListPickerDialog({
         title: item.name || item.title || item.id || "Untitled",
-        subtitle: t("detail_lists_subtitle", {}, "Choose which lists should include this title"),
         error: this.posterListPicker.error || null,
-        widthVw: 52,
-        buttons: this.getPosterListPickerOptions().map((option) => ({
-          label: option.label,
-          key: option.action,
-          selected: option.selected,
-          className: option.className,
-          checkPlacement: option.checkPlacement,
-          onAction: () => {
-            void this.activatePosterListPickerOption(option.action);
-          }
-        })),
-        panelClassName: "poster-list-picker-dialog-panel",
-        actionsClassName: "poster-list-picker-actions",
+        options: this.getPosterListPickerOptions(),
+        onAction: (action) => void this.activatePosterListPickerOption(action),
         onDismiss: () => {
           this.suppressHoldMenuEnterUntilKeyUp = false;
           this._homeHoldDialog = null;
@@ -164,7 +154,7 @@ export function createHomeScreenMethods07() {
       const sourceMode = await libraryRepository.getSourceMode().catch(() => LibrarySourceMode.LOCAL);
       const tabs = hasMembershipTabs
         ? await libraryRepository
-            .getMembershipListTabs({ sourceMode })
+            .getMembershipListTabs({ sourceMode, wait: false })
             .catch(() => libraryRepository.getListTabs({ sourceMode }).catch(() => []))
         : await fallbackTabsPromise;
       if (!isDialogRequestActive(this, loadToken, dialogToken)) {
@@ -176,7 +166,9 @@ export function createHomeScreenMethods07() {
         ? filteredTabs
         : [{ key: "local", title: t("detail.library", {}, "Library"), type: "local" }];
       const libraryItem = toLibraryItem(item);
-      const snapshot = await libraryRepository.getMembershipSnapshot(libraryItem, { sourceMode }).catch(() => ({ listMembership: {} }));
+      const snapshot = await libraryRepository
+        .getMembershipSnapshot(libraryItem, { sourceMode, wait: false })
+        .catch(() => ({ listMembership: {} }));
       if (!isDialogRequestActive(this, loadToken, dialogToken)) {
         return false;
       }
@@ -189,11 +181,13 @@ export function createHomeScreenMethods07() {
         };
       }
       this.posterHoldMenu = null;
+      const membership = Object.fromEntries(resolvedTabs.map((tab) => [tab.key, Boolean(snapshot?.listMembership?.[tab.key])]));
       this.posterListPicker = {
         item: libraryItem,
         sourceMode,
         tabs: resolvedTabs,
-        membership: Object.fromEntries(resolvedTabs.map((tab) => [tab.key, Boolean(snapshot?.listMembership?.[tab.key])])),
+        membership,
+        initialMembership: membership,
         error: ""
       };
       return this.mountPosterListPickerDialog();
@@ -224,7 +218,8 @@ export function createHomeScreenMethods07() {
           await libraryRepository.applyMembershipChanges(
             this.posterListPicker.item,
             {
-              desiredMembership: this.posterListPicker.membership || {}
+              desiredMembership: this.posterListPicker.membership || {},
+              initialMembership: this.posterListPicker.initialMembership
             },
             {
               destructiveRemovalConfirmed: normalizedAction === "confirmDestructiveSimklRemoval",

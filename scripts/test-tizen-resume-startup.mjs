@@ -166,6 +166,27 @@ test("a failed resume seek while the user is paused keeps the target", () => {
   assert.deepEqual(screen.seeks, [900, 900]);
 });
 
+test("a live channel never seeks to a previous session position", () => {
+  const screen = createScreen();
+  const previous = {
+    itemType: PlayerController.currentItemType,
+    season: PlayerController.currentSeason,
+    episode: PlayerController.currentEpisode
+  };
+  PlayerController.currentItemType = "tv";
+  PlayerController.currentSeason = null;
+  PlayerController.currentEpisode = null;
+  try {
+    screen.attemptPendingPlaybackRestore({ force: true });
+    assert.deepEqual(screen.seeks, [], "reopening a live channel must stay at the live edge");
+    assert.equal(screen.pendingPlaybackRestore, null);
+  } finally {
+    PlayerController.currentItemType = previous.itemType;
+    PlayerController.currentSeason = previous.season;
+    PlayerController.currentEpisode = previous.episode;
+  }
+});
+
 test("the attempt cap does not drop the resume while the user is paused", () => {
   const screen = createScreen();
   screen.paused = true;
@@ -182,4 +203,24 @@ test("the attempt cap does not drop the resume while the user is paused", () => 
   screen.paused = false;
   screen.attemptPendingPlaybackRestore({ force: true });
   assert.equal(screen.pendingPlaybackRestore, null, "the cap still applies once playback resumes");
+});
+
+test("the outgoing session does not complete the resume of its replacement on any TV", () => {
+  for (const options of [{}, { isTizen: false, usingAvPlay: false }]) {
+    const screen = createScreen(options);
+    // The old player still stands at the position that the new one must reach.
+    screen.currentSeconds = 900;
+    screen.hdrAwaitingStreamStart = "pending-bootstrap";
+    screen.attemptPendingPlaybackRestore();
+    screen.hdrAwaitingStreamStart = "starting";
+    PlayerController.playbackTeardownPendingToken = 7;
+    screen.attemptPendingPlaybackRestore({ force: true });
+    PlayerController.playbackTeardownPendingToken = 0;
+    assert.equal(screen.pendingPlaybackRestore?.timeSeconds, 900);
+    assert.deepEqual(screen.seeks, []);
+
+    screen.currentSeconds = 0;
+    screen.attemptPendingPlaybackRestore();
+    assert.deepEqual(screen.seeks, [900]);
+  }
 });

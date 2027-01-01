@@ -7,6 +7,7 @@ export function createHomeScreenMethods30() {
 
   return {
     cleanup({ discardPreservedDom = false } = {}) {
+      this.cancelHomeRowCompletion?.();
       this.homeRowWindow?.destroy();
       this.homeRowWindow = null;
       this.homeRowWindowRoot = null;
@@ -199,7 +200,7 @@ export function createHomeScreenMethods30() {
       this.cachedModernLandscapePosterMetrics = null;
       const preserveRenderedTvHome = Boolean(
         !discardPreservedDom &&
-        (Platform.isTizen() || Platform.isWebOS()) &&
+        Platform.isTv() &&
         this.hasLoadedOnce &&
         Array.isArray(this.rows) &&
         this.rows.length &&
@@ -275,6 +276,9 @@ export function createHomeScreenMethods30() {
       this.homeDomPreserved = false;
       this.rows = [];
       this.heroCandidates = [];
+      this.heroItemOrder = [];
+      this.heroEnrichments = null;
+      this.heroOnlyRows = [];
       this.heroItem = null;
       this.continueWatchingItems = [];
       this.sidebarProfile = null;

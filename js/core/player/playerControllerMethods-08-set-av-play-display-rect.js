@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerController.js";
 
 export function createPlayerControllerMethods08() {
@@ -178,6 +177,7 @@ export function createPlayerControllerMethods08() {
       } catch (_) {
         // Ignore close failures.
       }
+      this.avplayNativeTextTrackIndex = -1;
       return true;
     },
     teardownAvPlay() {

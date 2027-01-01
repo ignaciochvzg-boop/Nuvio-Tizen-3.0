@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 import { attachTrailerVideoSource, detachTrailerVideoSource } from "../../../core/media/trailerVideoSource.js";
 
@@ -20,7 +19,9 @@ export function createPlayerScreenMethods05() {
         return;
       }
       if (this.postPlayTrailerMedia.node && this.postPlayTrailerMedia.node.parentElement !== mediaMount) {
-        mediaMount.replaceChildren(this.postPlayTrailerMedia.node);
+        // replaceChildren() needs Chromium 86; webOS 6 has 79.
+        mediaMount.textContent = "";
+        mediaMount.appendChild(this.postPlayTrailerMedia.node);
       }
     },
     clearPostPlayTrailerExitTimer() {
@@ -61,7 +62,8 @@ export function createPlayerScreenMethods05() {
         frame.referrerPolicy = "strict-origin-when-cross-origin";
         frame.allowFullscreen = true;
         frame.addEventListener("load", () => frame.classList.add("is-ready"), { once: true });
-        mediaMount.replaceChildren(frame);
+        mediaMount.textContent = "";
+        mediaMount.appendChild(frame);
         const handler = (event) => {
           if (generation !== this.postPlayTrailerGeneration || event?.source !== frame.contentWindow) {
             return;
@@ -94,7 +96,8 @@ export function createPlayerScreenMethods05() {
             this.postPlayRecommendationController?.onTrailerEnded?.();
           }
         });
-        mediaMount.replaceChildren(video);
+        mediaMount.textContent = "";
+        mediaMount.appendChild(video);
         attachTrailerVideoSource(video, recommendation.trailerVideoUrl);
         this.postPlayTrailerMedia = { kind: "direct", node: video, auto };
         const playPromise = video.play?.();

@@ -1,9 +1,8 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./webosEngineFsResolver.js";
+import { VegaTorrentService } from "./vegaTorrentService.js";
 
 export function createWebOsEngineFsResolverMethods02() {
   const {
-    Platform,
     requestWebOsCompanionService,
     isP2pEnabledForActiveProfile,
     logEngineFsDebug,
@@ -30,7 +29,7 @@ export function createWebOsEngineFsResolverMethods02() {
       if (getDirectPlaybackUrl(stream)) {
         return { status: "success", stream };
       }
-      if (Platform.isWebOS() && !isP2pEnabledForActiveProfile()) {
+      if (this.supportsP2p() && !isP2pEnabledForActiveProfile()) {
         return {
           status: "disabled",
           detail: "P2P is disabled for the active profile"
@@ -48,6 +47,26 @@ export function createWebOsEngineFsResolverMethods02() {
         const hasExplicitFileIdx = Number.isFinite(explicitFileIdx) && explicitFileIdx >= 0;
         const season = Number(context?.season);
         const episode = Number(context?.episode);
+        if (VegaTorrentService.isAvailable()) {
+          const opened = await VegaTorrentService.open({
+            infoHash,
+            trackers: trackerSources,
+            fileIdx: hasExplicitFileIdx ? explicitFileIdx : null,
+            filename: stream.behaviorHints?.filename || stream.raw?.behaviorHints?.filename || "",
+            season: context?.season ?? null,
+            episode: context?.episode ?? null
+          });
+          return {
+            status: "success",
+            stream: buildResolvedStream(stream, {
+              infoHash,
+              fileIdx: opened.fileIndex,
+              playbackUrl: opened.url,
+              filename: opened.filename,
+              baseUrlKind: "local-service"
+            })
+          };
+        }
         const guessFileIdx = {};
         if (Number.isFinite(season)) {
           guessFileIdx.season = season;
@@ -498,6 +517,7 @@ export function createWebOsEngineFsResolverMethods02() {
         });
         return { status: "unavailable" };
       } catch (error) {
+        if (error?.errorCode === "SUPERSEDED") return { status: "superseded" };
         console.warn("WebOsEngineFsResolver: resolve failed", {
           error: describeError(error),
           rawError: error || null

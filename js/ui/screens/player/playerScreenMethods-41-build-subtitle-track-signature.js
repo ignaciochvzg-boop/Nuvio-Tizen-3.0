@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 
 export function createPlayerScreenMethods41() {
@@ -35,7 +34,7 @@ export function createPlayerScreenMethods41() {
       return `subtitle-${fallbackIndex}`;
     },
     dedupeBuiltInSubtitleTracks(builtInTracks = [], embeddedSubtitleTracks = []) {
-      if (!Environment.isWebOS() || !embeddedSubtitleTracks.length || !builtInTracks.length) {
+      if ((!Environment.isWebOS() && !Environment.isVidaa?.()) || !embeddedSubtitleTracks.length || !builtInTracks.length) {
         return builtInTracks;
       }
 
@@ -142,8 +141,11 @@ export function createPlayerScreenMethods41() {
         }
       }
       if (!embeddedTrack) {
+        // Native AudioTrack fields are prototype getters, which a spread drops.
         return {
           ...track,
+          label: track?.label || "",
+          language: track?.language || "",
           ...getAudioTrackSupportState(track)
         };
       }

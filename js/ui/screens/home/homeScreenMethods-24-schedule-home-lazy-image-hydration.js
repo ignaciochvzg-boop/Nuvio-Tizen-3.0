@@ -27,6 +27,13 @@ function lazyTrace(event, data) {
   }
 }
 
+function getUiLayoutScale() {
+  return Number(globalThis.__NUVIO_WEBOS_UI_PLANE__?.scale) || 1;
+}
+
+function scaleUiPx(value) {
+  return Number(value) * getUiLayoutScale();
+}
 export function createHomeScreenMethods24() {
   const HOME_BOUNDED_HYDRATION_PACE_QUIET_MS = 230;
   const HOME_ACTIVE_STEPPING_QUIET_MS = 1450;
@@ -53,6 +60,18 @@ export function createHomeScreenMethods24() {
     return false;
   };
   const imageRequests = new WeakMap();
+  // A rate-limited or briefly unavailable image host fails a whole row at once.
+  // Nothing asked for those cards again, so they stayed blank until evicted.
+  const ARTWORK_RETRY_DELAYS_MS = [4000, 15000, 45000];
+  const artworkRetries = new WeakMap();
+  const clearArtworkRetry = (image) => {
+    const retry = artworkRetries.get(image);
+    if (retry) {
+      clearTimeout(retry.timer);
+      retry.timer = null;
+      retry.attempts = 0;
+    }
+  };
   const {
     MODERN_HOME_CONSTANTS,
     HOME_LAZY_IMAGE_LIFECYCLE_SELECTOR,
@@ -433,10 +452,23 @@ export function createHomeScreenMethods24() {
       // on TV, prefetch 2+ horizontal focused-row cards and next-row edges into
       // workers (offscreen completions wait in RAM until rest) and defer full
       // neighbor rows until input rests for 1450ms.
-      const verticalMargin = isActiveDpadStepping ? 180 : useBoundedTvHydration ? 540 : constrained ? 720 : 1200;
-      const horizontalMargin = isActiveDpadStepping ? 260 : useBoundedTvHydration ? 480 : constrained ? 640 : 1000;
+      const layoutScale = getUiLayoutScale();
+      const verticalMargin = Math.round(
+        (isActiveDpadStepping ? 180 : useBoundedTvHydration ? 540 : constrained ? 720 : 1200) * layoutScale
+      );
+      const horizontalMargin = Math.round(
+        (isActiveDpadStepping ? 260 : useBoundedTvHydration ? 480 : constrained ? 640 : 1000) * layoutScale
+      );
       const focusedRow = Boolean(anchorRow && anchorRow === anchorNode?.closest?.(HOME_LAZY_IMAGE_ROW_SELECTOR));
-      const focusedRowMargin = focusedRow ? Math.max(540, Math.round(Number(anchorNode?.offsetWidth || 248) * 2.2)) : horizontalMargin;
+      // While D-pad input is still arriving on a constrained TV, keep the
+      // focused-row prefetch to the same small neighborhood as other rows
+      // instead of reading the anchor width and queueing artwork for cards the
+      // viewer is scrolling past. The settled pass below restores the wider
+      // prefetch once input rests.
+      const focusedRowMargin =
+        focusedRow && !(constrained && isActiveDpadStepping)
+          ? Math.max(Math.round(540 * layoutScale), Math.round(Number(anchorNode?.offsetWidth || 248) * 2.2))
+          : horizontalMargin;
       const pendingLoads = [];
       candidateRows.forEach(({ row, isFocusedRow, images }) => {
         // Android's LazyRow loads the visible cards plus a small prefetch
@@ -558,8 +590,51 @@ export function createHomeScreenMethods24() {
         this.homeLazyImageQuietPrefetchTimer = setTimeout(onQuietPrefetch, initialWaitMs);
       }
     },
+    trackHomeLazyImageRetry(image, src) {
+      if (typeof image.addEventListener !== "function") {
+        return;
+      }
+      const known = artworkRetries.get(image);
+      if (known) {
+        if (known.src !== src) {
+          clearArtworkRetry(image);
+          known.src = src;
+        }
+        return;
+      }
+      const retry = { src, attempts: 0, timer: null };
+      artworkRetries.set(image, retry);
+      const route = Router.getCurrent();
+      image.addEventListener("error", () => {
+        if (retry.timer || retry.attempts >= ARTWORK_RETRY_DELAYS_MS.length) {
+          return;
+        }
+        const delay = ARTWORK_RETRY_DELAYS_MS[retry.attempts];
+        // Spread the retries so a rate-limited host does not get the same burst.
+        retry.timer = setTimeout(
+          () => {
+            retry.timer = null;
+            const failed = !image.getAttribute("src") || (image.complete && !image.naturalWidth);
+            // A fallback may have loaded, or the card may already be queued again.
+            if (!image.isConnected || image.dataset.src || !failed) {
+              return;
+            }
+            retry.attempts += 1;
+            imageRequests.delete(image);
+            delete image.dataset.originalSrc;
+            image.removeAttribute("src");
+            image.dataset.src = retry.src;
+            if (this.container && Router.getCurrent() === route) {
+              this.scheduleHomeLazyImageHydration(this.getCurrentFocusedNode?.() || null, { viewportChanged: true });
+            }
+          },
+          delay + Math.random() * delay
+        );
+      });
+    },
     assignHomeLazyImageSource(image, src, priority = 2, premeasured = null) {
       lazyTrace("assign", { priority: Number(priority) || 0, src: String(src).slice(0, 70) });
+      this.trackHomeLazyImageRetry(image, src);
       // The app already decided this image is close enough to load, so stop
       // deferring to the browser's own lazy heuristic, and keep decoding async.
       image.loading = "eager";
@@ -623,22 +698,31 @@ export function createHomeScreenMethods24() {
             releaseHomeArtwork(objectUrl);
             return;
           }
-          if (objectUrl && objectUrl !== src && typeof image.addEventListener === "function") {
-            // A rescaled blob can still fail to decode; retry the original
-            // artwork once instead of leaving the card permanently blank.
-            const onRescaledLoad = () => {
-              image.removeEventListener?.("error", onRescaledError);
-            };
-            const onRescaledError = () => {
-              image.removeEventListener?.("load", onRescaledLoad);
-              if (image.getAttribute("src") !== objectUrl) {
-                return;
+          if (objectUrl && objectUrl !== src) {
+            const hasInlineErrorFallback = typeof image.onerror === "function" || Boolean(image.hasAttribute?.("onerror"));
+            if (hasInlineErrorFallback && image.dataset) {
+              // Put the original artwork ahead of the alternate artwork queue
+              // so a blob that fails to decode retries the direct URL first.
+              const encodedSource = encodeURIComponent(src);
+              const fallbackQueue = String(image.dataset.fallbackSrcs || "").trim();
+              if (fallbackQueue.split("|")[0] !== encodedSource) {
+                image.dataset.fallbackSrcs = fallbackQueue ? `${encodedSource}|${fallbackQueue}` : encodedSource;
               }
-              image.src = src;
-              releaseHomeArtwork(objectUrl);
-            };
-            image.addEventListener("error", onRescaledError, { once: true });
-            image.addEventListener("load", onRescaledLoad, { once: true });
+            }
+            if (typeof image.addEventListener === "function") {
+              const onRescaledLoad = () => {
+                image.removeEventListener?.("error", onRescaledError);
+              };
+              const onRescaledError = () => {
+                image.removeEventListener?.("load", onRescaledLoad);
+                if (image.getAttribute?.("src") === objectUrl && !hasInlineErrorFallback) {
+                  image.src = src;
+                }
+                releaseHomeArtwork(objectUrl);
+              };
+              image.addEventListener("error", onRescaledError, { once: true });
+              image.addEventListener("load", onRescaledLoad, { once: true });
+            }
           }
           image.src = objectUrl || src;
         })
@@ -811,6 +895,7 @@ export function createHomeScreenMethods24() {
         return false;
       }
       imageRequests.delete(image);
+      clearArtworkRetry(image);
       delete image.dataset.originalSrc;
       image.dataset.src = original;
       image.removeAttribute("src");
@@ -901,6 +986,8 @@ export function createHomeScreenMethods24() {
       }
     },
     setupGridStickyHeader(showHeroSection) {
+      // A repaint on route return already registers it before mount does.
+      this.teardownGridStickyHeader();
       const main = this.container?.querySelector(".home-main");
       const sticky = this.container?.querySelector("#homeGridSticky");
       const sections = Array.from(this.container?.querySelectorAll(".home-grid-section[data-section-title]") || []);
@@ -910,15 +997,17 @@ export function createHomeScreenMethods24() {
       const hero = showHeroSection ? this.container?.querySelector(".home-hero") : null;
       const heroHeight = hero ? hero.offsetHeight : 0;
       const update = () => {
-        const threshold = main.scrollTop + 72;
+        const threshold = main.scrollTop + scaleUiPx(72);
         let activeTitle = "";
         sections.forEach((section) => {
           if (section.offsetTop <= threshold) {
             activeTitle = String(section.dataset.sectionTitle || "");
           }
         });
-        const shouldShow = activeTitle && (!showHeroSection || main.scrollTop > Math.max(0, heroHeight - 48));
-        sticky.textContent = activeTitle;
+        const shouldShow = activeTitle && (!showHeroSection || main.scrollTop > Math.max(0, heroHeight - scaleUiPx(48)));
+        if (sticky.textContent !== activeTitle) {
+          sticky.textContent = activeTitle;
+        }
         sticky.classList.toggle("is-visible", Boolean(shouldShow));
       };
       main.addEventListener("scroll", update, { passive: true });

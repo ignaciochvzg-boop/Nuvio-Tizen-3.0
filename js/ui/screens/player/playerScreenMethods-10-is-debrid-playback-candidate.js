@@ -1,9 +1,7 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 
 export function createPlayerScreenMethods10() {
   const {
-    PlayerController,
     Environment,
     WebOsEngineFsResolver,
     TizenStreamingServerResolver,
@@ -22,45 +20,6 @@ export function createPlayerScreenMethods10() {
       const debridCacheStatus = streamCandidate?.debridCacheStatus || stream?.debridCacheStatus || null;
       return Boolean(String(resolve.type || "").toLowerCase() === "debrid" || debridCacheStatus);
     },
-    getStreamSearchText(streamCandidate) {
-      const stream = streamCandidate?.raw || streamCandidate || {};
-      return String(
-        [
-          streamCandidate?.label || "",
-          streamCandidate?.description || "",
-          streamCandidate?.sourceType || "",
-          streamCandidate?.url || "",
-          stream?.title || "",
-          stream?.name || "",
-          stream?.description || "",
-          stream?.url || ""
-        ].join(" ")
-      ).toLowerCase();
-    },
-    getWebOsAudioCompatibilityScore(streamCandidate) {
-      const text = this.getStreamSearchText(streamCandidate);
-      let score = 0;
-
-      if (/\b(aac|mp4a)\b/.test(text)) score += 22;
-      if (/\b(ac3|dolby digital)\b/.test(text) && !/\b(eac3|ec-3|ddp|atmos)\b/.test(text)) score += 14;
-      if (/\b(mp3|mpeg audio)\b/.test(text)) score += 8;
-      if (/\b(stereo|2\.0|2ch)\b/.test(text)) score += 8;
-
-      if (/\b(eac3|ec-3|ddp|atmos)\b/.test(text)) score -= 28;
-      const devicePenalty =
-        typeof PlayerController.getWebOsUnsupportedAudioPenalty === "function"
-          ? Number(PlayerController.getWebOsUnsupportedAudioPenalty(text) || 0)
-          : 0;
-      if (devicePenalty !== 0) {
-        score += devicePenalty;
-      } else if (/\b(truehd|dts-hd|dts:x|dts)\b/.test(text)) {
-        score -= 45;
-      }
-      if (/\b(7\.1|8ch)\b/.test(text)) score -= 12;
-      if (/\b(flac|alac)\b/.test(text)) score -= 10;
-
-      return score;
-    },
     getStreamCandidateByUrl(streamUrl) {
       const normalized = String(streamUrl || "").trim();
       if (!normalized) {
@@ -69,7 +28,7 @@ export function createPlayerScreenMethods10() {
       return this.streamCandidates.find((entry) => String(entry?.url || "").trim() === normalized) || null;
     },
     getEngineFsStateForStream(streamCandidate = null) {
-      if (Environment.isWebOS()) {
+      if (Environment.isWebOS() || WebOsEngineFsResolver.supportsP2p()) {
         const state = WebOsEngineFsResolver.getResolvedStreamState(streamCandidate || {});
         if (state) {
           return state;
@@ -93,7 +52,7 @@ export function createPlayerScreenMethods10() {
           return null;
         }
         const isLocalPlayback = isLocalEngineFsUrl(playbackUrl);
-        if ((Environment.isTizen() || Environment.isWebOS()) && !isLocalPlayback) {
+        if (Environment.isTv() && !isLocalPlayback) {
           return null;
         }
         const fileIdx = Number(match[2]);
@@ -233,7 +192,8 @@ export function createPlayerScreenMethods10() {
       }
     },
     startEngineFsKeepAlive(state = this.currentEngineFsStream) {
-      if (!state?.infoHash) {
+      // Only the webOS service can be evicted while it streams.
+      if (!state?.infoHash || (!Environment.isWebOS() && !Environment.isTizen())) {
         return;
       }
       if (state.kind === "tizen-streaming-server") {

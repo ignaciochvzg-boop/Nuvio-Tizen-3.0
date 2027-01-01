@@ -1,5 +1,6 @@
 import * as internals from "./homeScreenContext.js";
 import { withResolvedTrailerSource } from "../../../core/media/trailerApi.js";
+import { applyTrailerLetterboxZoom } from "../../../core/media/trailerLetterbox.js";
 import { attachTrailerVideoSource } from "../../../core/media/trailerVideoSource.js";
 import { buildClassicExpandedPosterCopy } from "./classicExpandedPosterCopy.js";
 import { createHeroDescriptionAutoScroller } from "./heroDescriptionAutoScroll.js";
@@ -40,6 +41,13 @@ export function createHomeScreenMethods13() {
     applyTrailerAudioPreferences
   } = internals;
 
+  // Android ModernHomeHero autoCropLetterbox = fullScreen: the windowed hero has its fixed overscan instead.
+  const cropFullScreenHeroLetterbox = (container, element, source, video = null) => {
+    if (container.classList?.contains?.("home-hero-trailer-layer") && container.closest?.(".home-modern-fullscreen-backdrop")) {
+      void applyTrailerLetterboxZoom(element, source.ytId, { video });
+    }
+  };
+
   return {
     mountTrailerLayer(container, source, onReady = null) {
       if (!container || !source) {
@@ -54,7 +62,8 @@ export function createHomeScreenMethods13() {
       container.classList.remove("is-trailer-layer-idle-hidden");
       if (source.kind === "youtube" && source.embedUrl) {
         const existingFrame = container.querySelector("iframe");
-        if (existingFrame?.dataset?.trailerSrc === source.embedUrl) {
+        // A trailer left before its reveal would come back with YouTube's startup chrome.
+        if (existingFrame?.dataset?.trailerSrc === source.embedUrl && existingFrame.dataset.trailerBootDrop !== "true") {
           // Same trailer already mounted: reveal it instead of clearing and
           // rebuilding the YouTube iframe, whose teardown is expensive on TV.
           try {
@@ -196,6 +205,7 @@ export function createHomeScreenMethods13() {
           }
           if (data.type === "ready") {
             proxyReadyReceived = true;
+            frame.dataset.trailerPlayerReady = "true";
             return;
           }
           if (data.type === "error") {
@@ -264,6 +274,7 @@ export function createHomeScreenMethods13() {
           { once: true }
         );
         container.appendChild(frame);
+        cropFullScreenHeroLetterbox(container, frame, source);
         (this.mountedHomeTrailerLayers ||= new Set()).add(container);
         return;
       }
@@ -365,6 +376,7 @@ export function createHomeScreenMethods13() {
           { once: true }
         );
         container.appendChild(video);
+        cropFullScreenHeroLetterbox(container, video, source, video);
         (this.mountedHomeTrailerLayers ||= new Set()).add(container);
         attachTrailerVideoSource(video, String(source.url || ""));
         const playAttempt = video.play?.();
@@ -521,7 +533,7 @@ export function createHomeScreenMethods13() {
         // Classic expands to a 16:9 backdrop of the poster's height.
         return Math.round((Number(node?.querySelector?.(".home-poster-frame")?.offsetHeight || 0) * 16) / 9);
       }
-      if (!node?.classList?.contains("is-landscape")) {
+      if (!node?.classList?.contains("is-landscape") && !node?.classList?.contains("is-shape-landscape")) {
         const shell = this.container?.querySelector(".home-screen-shell");
         const metrics = shell ? this.getCachedModernPortraitPosterMetrics(shell) : null;
         if (Number(metrics?.expandedWidth) > 0) {

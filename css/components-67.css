@@ -34,6 +34,10 @@
   color: var(--text-color);
 }
 
+.calendar-title.is-covered-by-pill {
+  visibility: hidden;
+}
+
 .calendar-updating {
   font-size: min(1.25vw, 24px); /* ATV labelMedium */
   letter-spacing: 1px;
@@ -508,6 +512,7 @@
 .calendar-episode-name,
 .calendar-episode-line {
   display: block;
+  text-align: start;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -696,6 +701,14 @@ body.legacy-tizen .calendar-episode-thumb.is-blurred img {
 
 .calendar-grid-slide-prev {
   animation: calendarSlideFromLeft 220ms ease-out;
+}
+
+.calendar-rtl .calendar-grid-slide-next {
+  animation-name: calendarSlideFromLeft;
+}
+
+.calendar-rtl .calendar-grid-slide-prev {
+  animation-name: calendarSlideFromRight;
 }
 
 @keyframes calendarSlideFromRight {

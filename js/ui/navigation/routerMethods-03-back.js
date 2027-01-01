@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import { requestAppExit } from "./appExit.js";
 import * as internals from "./router.js";
 
@@ -41,7 +40,7 @@ function notifyRouteChanged() {
 }
 
 export function createRouterMethods03() {
-  const { Platform, getStackEntryRoute, getStackEntryParams } = internals;
+  const { getStackEntryRoute, getStackEntryParams } = internals;
 
   return {
     cancelPendingHistoryBackFallback() {
@@ -73,6 +72,9 @@ export function createRouterMethods03() {
         }
         return;
       }
+
+      const navigationSequence = Number(this._navigationSequence || 0) + 1;
+      this._navigationSequence = navigationSequence;
 
       if (this.current === "home") {
         requestAppExit();
@@ -162,7 +164,7 @@ export function createRouterMethods03() {
             window?.history &&
             typeof window.history.replaceState === "function"
           ) {
-            window.history.replaceState({ route: "home", params: {}, previousRoute }, "");
+            window.history.replaceState({ route: "home", params: {}, previousRoute, stackDepth: 0 }, "");
           }
           this.persistWebOsResumeRoute("home", {});
           return;
@@ -172,25 +174,40 @@ export function createRouterMethods03() {
         return;
       }
 
-      const previous = this.stack.pop();
+      const previous = this.stack[this.stack.length - 1];
       const previousRoute = getStackEntryRoute(previous);
       const previousParams = getStackEntryParams(previous);
+      const previousEntry = this.routes[previousRoute];
 
-      if (!previousRoute || !this.routes[previousRoute]) {
+      if (!previousRoute || !previousEntry) {
         return;
       }
 
+      let previousScreen = previousEntry;
       // FASE 2: a route restored from the stack can still be deferred if this
       // is the first time it is mounted in the session.
-      if (this.routes[previousRoute].__lazyRoute) {
+      if (previousEntry.__lazyRoute) {
         try {
           await this.ensureLazyRoutesLoaded?.();
         } catch (error) {
           console.warn("Failed to load lazy route for back navigation", previousRoute, error);
           return;
         }
+        if (this._navigationSequence !== navigationSequence) {
+          return;
+        }
+        previousScreen = this.routes[previousRoute] || previousScreen;
       }
-
+      if (previousScreen.__nuvioChunkedRoute || previousEntry.__nuvioChunkedRoute) {
+        previousScreen = typeof this.resolveRouteScreen === "function" ? await this.resolveRouteScreen(previousRoute) : previousEntry;
+        if (!previousScreen) {
+          return;
+        }
+        if (this._navigationSequence !== navigationSequence) {
+          return;
+        }
+      }
+      this.stack.pop();
       const fromRoute = this.current;
       const guardId = this.beginRouteReturnBackGuard?.(true);
       try {
@@ -204,7 +221,7 @@ export function createRouterMethods03() {
           previousRoute: fromRoute
         });
 
-        await this.routes[previousRoute].mount(previousParams, navigationContext);
+        await previousScreen.mount(previousParams, navigationContext);
       } finally {
         this.completeRouteReturnBackGuard?.(guardId);
       }
@@ -215,7 +232,10 @@ export function createRouterMethods03() {
         window?.history &&
         typeof window.history.replaceState === "function"
       ) {
-        window.history.replaceState({ route: this.current, params: this.currentParams, previousRoute: fromRoute || null }, "");
+        window.history.replaceState(
+          { route: this.current, params: this.currentParams, previousRoute: fromRoute || null, stackDepth: this.stack.length },
+          ""
+        );
       }
       this.persistWebOsResumeRoute(this.current, this.currentParams);
     },

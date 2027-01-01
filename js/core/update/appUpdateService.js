@@ -87,14 +87,24 @@ function releaseTag(release) {
   return String(release?.tag_name || release?.name || "").trim();
 }
 
-// The release's webOS package, only when GitHub lists a checksum for it.
+// The release's webOS package, only when GitHub lists a checksum for it. Full HD
+// and HD sets draw apps on a 1280x720 plane and need the package declaring it.
 export function parseWebosPackage(release, tag) {
+  // Keep the installed package variant even when the viewport is resized.
+  const resolution = globalThis.__NUVIO_WEBOS_RESOLUTION__;
+  const use720 = resolution
+    ? resolution === "1280x720"
+    : Boolean(globalThis.__NUVIO_WEBOS_UI_PLANE__);
+  return findWebosPackage(release, tag, use720 ? "NuvioTV-webOS-FullHD-" : "NuvioTV-webOS-");
+}
+
+function findWebosPackage(release, tag, prefix) {
   const rawTag = String(tag || "").trim();
-  const names = new Set([`NuvioTV-webOS-${normalizeAppVersion(tag)}.ipk`]);
+  const names = new Set([`${prefix}${normalizeAppVersion(tag)}.ipk`]);
   // Release tags are usually bare (1.5.4), but accept a v-prefixed tag too:
   // the release workflow names the asset from the tag as published.
   if (rawTag) {
-    names.add(`NuvioTV-webOS-${rawTag}.ipk`);
+    names.add(`${prefix}${rawTag}.ipk`);
   }
   const assets = Array.isArray(release?.assets) ? release.assets : [];
   const asset = assets.find((item) => names.has(item?.name));
@@ -139,6 +149,25 @@ export function parseTizenPackage(release, tag) {
   return { ...wgt, manifest };
 }
 
+// The VIDAA package is installed only by Nuvio TV Installer. The app checks
+// that the release asset is public before offering the update notice.
+export function parseVidaaPackage(release, tag) {
+  const rawTag = String(tag || "").trim();
+  const version = normalizeAppVersion(rawTag);
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return null;
+  const names = new Set([`NuvioTV-VIDAA-${version}.zip`]);
+  if (rawTag && rawTag !== version) names.add(`NuvioTV-VIDAA-${rawTag}.zip`);
+  const base = "https://github.com/NuvioMedia/NuvioTVSmart/releases/download/" + rawTag + "/";
+  const asset = (Array.isArray(release?.assets) ? release.assets : []).find(
+    (item) => names.has(item?.name) && item?.browser_download_url === base + item.name
+  );
+  if (!asset || asset.state !== "uploaded") return null;
+  const size = Number(asset.size);
+  const digest = /^sha256:([a-f0-9]{64})$/i.exec(asset.digest || "");
+  if (!digest || !Number.isSafeInteger(size) || size <= 0 || size > 256 * 1024 * 1024) return null;
+  return { url: asset.browser_download_url, size, sha256: digest[1].toLowerCase() };
+}
+
 export function parseLatestRelease(release) {
   if (!release || release.draft || release.prerelease) {
     return null;
@@ -155,13 +184,31 @@ export function parseLatestRelease(release) {
     notes: String(release.body || "").trim(),
     releaseUrl: String(release.html_url || "").trim() || null,
     webosPackage: parseWebosPackage(release, tag),
-    tizenPackage: parseTizenPackage(release, tag)
+    tizenPackage: parseTizenPackage(release, tag),
+    vidaaPackage: parseVidaaPackage(release, tag)
   };
+}
+
+// Only advertise a sideload update once the matching device package is public.
+export function hasVegaPackage(release) {
+  const tag = releaseTag(release);
+  if (!/^v?\d+\.\d+\.\d+$/.test(tag) || !Array.isArray(release.assets)) return false;
+  const name = "NuvioTV-Vega-armv7-" + tag + ".vpkg";
+  const url = "https://github.com/NuvioMedia/NuvioTVSmart/releases/download/" + tag + "/" + name;
+  return release.assets.some(
+    (asset) =>
+      asset?.name === name &&
+      asset.browser_download_url === url &&
+      asset.state === "uploaded" &&
+      asset.size > 0 &&
+      /^sha256:[a-f0-9]{64}$/i.test(asset.digest)
+  );
 }
 
 export async function getLatestAppUpdate({
   currentVersion,
   localRevision = FORK_REVISION,
+  platform = globalThis.__NUVIO_PLATFORM__,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS
 } = {}) {
@@ -186,9 +233,26 @@ export async function getLatestAppUpdate({
         throw error;
       }
 
-      const release = parseLatestRelease(await response.json());
+      const payload = await response.json();
+      if (platform === "vega" && !hasVegaPackage(payload)) return null;
+      const release = parseLatestRelease(payload);
       if (!release || !isRemoteReleaseNewer(release.tag, currentVersion, localRevision)) {
         return null;
+      }
+      // Fork releases (vX.Y.Z-tN) ship signed NuvioTV001_*.wgt assets, not the
+      // upstream NuvioTV-Tizen-*.wgt packages. Keep the fork notice working
+      // for them and enforce upstream's staged-package gate only for plain
+      // upstream releases.
+      if (!/-t\d+$/i.test(release.tag)) {
+        // The release workflow uploads the packages a few minutes after publishing,
+        // and both self-update and Nuvio TV Installer need them.
+        if (platform === "tizen" && !release.tizenPackage) return null;
+        if (platform === "webos" && !release.webosPackage) return null;
+        if (platform === "vidaa" && !release.vidaaPackage) return null;
+      }
+      if (platform === "vega") {
+        release.vegaPackage = globalThis.__NUVIO_VEGA_UPDATE__?.packageFor(payload) || null;
+        release.assetSizeBytes = release.vegaPackage?.size || 0;
       }
       return release;
     },
@@ -204,6 +268,7 @@ function isRetryableUpdateCheckError(error) {
 export async function getLatestAppUpdateWithRetry({
   currentVersion,
   localRevision = FORK_REVISION,
+  platform = globalThis.__NUVIO_PLATFORM__,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   retryDelayMs = DEFAULT_RETRY_DELAY_MS,
@@ -214,7 +279,13 @@ export async function getLatestAppUpdateWithRetry({
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      return await getLatestAppUpdate({ currentVersion, localRevision, fetchImpl, timeoutMs });
+      return await getLatestAppUpdate({
+        currentVersion,
+        localRevision,
+        platform,
+        fetchImpl,
+        timeoutMs
+      });
     } catch (error) {
       lastError = error;
       if (attempt >= attempts || !isRetryableUpdateCheckError(error)) {

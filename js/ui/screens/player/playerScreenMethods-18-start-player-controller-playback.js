@@ -1,7 +1,7 @@
 import { saveReusableStreamLink } from "../../../core/streams/streamLinkReuse.js";
 import { toSafePlaybackUrl } from "../../../core/player/playbackUrlPolicy.js";
 import { beginPlaybackProbe } from "../../../core/player/playbackProbe.js";
-/* eslint-disable no-unused-vars */
+import { needsMissingHevcDecoder } from "../../../core/streams/missingHevcDecoder.js";
 import * as internals from "./playerScreenContext.js";
 
 export function createPlayerScreenMethods18() {
@@ -13,7 +13,8 @@ export function createPlayerScreenMethods18() {
     LOADING_LOGO_FILL_FRAME_MS,
     t,
     clamp,
-    escapeHtml
+    escapeHtml,
+    cleanPlaybackDiagnosticValue
   } = internals;
 
   return {
@@ -63,6 +64,18 @@ export function createPlayerScreenMethods18() {
         }
         return Promise.resolve();
       }
+      const candidate = sourceCandidate || this.getStreamCandidateByUrl(playbackUrl) || this.getCurrentStreamCandidate();
+      if (needsMissingHevcDecoder(candidate)) {
+        this.showStartupError(
+          t(
+            "player_error_unsupported_format",
+            ["HEVC / H.265"],
+            "This stream uses a format your device may not support. Try a different source. [%1$s]"
+          ),
+          { mediaErrorCode: 4, streamCandidate: candidate, playbackUrl, reason: "hevc-decoder-missing" }
+        );
+        return Promise.resolve();
+      }
       // Crash breadcrumb: if the native player still takes the process down,
       // the next launch reports which URL was being played.
       beginPlaybackProbe(playbackUrl);
@@ -94,35 +107,15 @@ export function createPlayerScreenMethods18() {
         const candidate = sourceCandidate || this.getStreamCandidateByUrl(playbackUrl) || this.getCurrentStreamCandidate();
         if (this.tryServerPlaybackFallback?.(candidate)) return;
         this.markPlaybackSourceFailed(playbackUrl);
-        if (!this.hasPresentedPlaybackFrame) {
-          this.showStartupError(this.getStartupErrorMessage(mediaErrorCode, detail, candidate), {
-            mediaErrorCode,
-            detail,
-            error,
-            streamCandidate: candidate,
-            playbackUrl,
-            reason: "play-start"
-          });
-          console.warn("Playback failed to start", {
-            url: playbackUrl,
-            mediaErrorCode,
-            error
-          });
-          return;
-        }
-        this.sourcesError = this.formatPlaybackErrorForSources(
-          `${this.mediaErrorMessage(mediaErrorCode, detail, candidate)}. Choose another source manually.`,
-          {
-            mediaErrorCode,
-            detail,
-            error,
-            streamCandidate: candidate,
-            playbackUrl,
-            reason: "play-after-startup"
-          }
-        );
-        this.renderSourcesPanel();
-        console.warn("Playback failed after startup", {
+        this.showStartupError(this.getStartupErrorMessage(mediaErrorCode, detail, candidate), {
+          mediaErrorCode,
+          detail,
+          error,
+          streamCandidate: candidate,
+          playbackUrl,
+          reason: "play-start"
+        });
+        console.warn("Playback failed to start", {
           url: playbackUrl,
           mediaErrorCode,
           error
@@ -136,15 +129,17 @@ export function createPlayerScreenMethods18() {
         return compatibilityMessage;
       }
       const baseMessage = this.mediaErrorMessage(code, detail, streamCandidate);
+      // Some translations already end with a period.
+      const sentence = baseMessage.replace(/\.$/, "");
       const extra = String(detail || "").trim();
       if (!extra || (code === 4 && this.isDebridPlaybackCandidate(streamCandidate))) {
-        return `${baseMessage}.`;
+        return `${sentence}.`;
       }
-      const normalizedExtra = extra.replace(/\s+/g, " ");
+      const normalizedExtra = cleanPlaybackDiagnosticValue(extra, Infinity);
       if (baseMessage.toLowerCase().includes(normalizedExtra.toLowerCase())) {
         return baseMessage;
       }
-      return `${baseMessage}. ${normalizedExtra}`;
+      return `${sentence}. ${normalizedExtra}`;
     },
     canPlayWithoutAudio() {
       if (!PlayerController.currentClearKeys) {

@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 import { AUTO_SYNC_DEFAULT_TOLERANCE_MS, AUTO_SYNC_TOLERANCE_OPTIONS_MS } from "../../../core/player/subtitleAutoSyncEngine.js";
 import { alignSubtitleAutoSyncAsync } from "../../../core/player/subtitleAutoSyncWorkerClient.js";
@@ -6,12 +5,8 @@ import { retimeAutoSyncSubtitleText } from "../../../core/player/subtitleAutoSyn
 import { confirmsAutoSyncNoFit, isConfirmedAutoSyncNoFit } from "../../../core/player/autosyncOutcome.js";
 import {
   AUTO_SYNC_ANALYSIS_OUTCOME,
-  AUTO_SYNC_FINAL_STATUS,
-  AUTO_SYNC_UPGRADE_DECISION,
   AutoSyncProgressiveSession,
-  coversAutoSyncPosition,
   makeAutoSyncProposal,
-  proposalSignature,
   validateAutoSyncLocalAlignment
 } from "../../../core/player/subtitleAutoSyncProgressive.js";
 import {
@@ -35,9 +30,10 @@ export const AUTO_SYNC_STATUS = Object.freeze({
 });
 const EXCEPTIONAL_TARGET_COVERAGE = 0.99;
 const EXCEPTIONAL_REFERENCE_COVERAGE = 0.97;
-const SUBTITLE_LONG_PRESS_DELAY_MS = 500;
 const AUDIO_SYNC_FALLBACK_POLL_MS = 2000;
 const AUDIO_SYNC_FALLBACK_MIN_GROWTH_MS = 4000;
+// Android UNMATCHED_REPORT_MS: playback time without a match before the spinner stops.
+const AUDIO_SYNC_FALLBACK_UNMATCHED_MS = 90 * 1000;
 const AUDIO_SYNC_FALLBACK_MAX_WAIT_MS = 15 * 60 * 1000;
 const AUTO_SYNC_OVERRIDE = Object.freeze({ DISABLED: "disabled", AUDIO: "audio" });
 const AUTO_SYNC_PANEL_ACTIONS = Object.freeze({
@@ -537,6 +533,8 @@ export function createPlayerScreenMethods74() {
     ensureAudioSpeechSampler() {
       const settings = this.getAutomaticSubtitleSyncSettings();
       if (!settings.audioFallbackEnabled) return null;
+      // AVPlay plays outside the video element, so there is no audio to sample.
+      if (PlayerController?.isUsingAvPlay?.()) return null;
       if (!this.audioSyncSpeechSampler) {
         this.audioSyncSpeechSampler = createVideoAudioSpeechSampler(() => PlayerController?.video || null, {
           fftSize: settings.audioSamplingMode === "OFF" ? 512 : 1024,
@@ -556,7 +554,7 @@ export function createPlayerScreenMethods74() {
       const sampler = this.ensureAudioSpeechSampler();
       return Boolean(sampler?.isAvailable?.());
     },
-    async tryAudioSubtitleSync(subtitle, source, cues, { isStillRelevant = () => true, terminalReason = "auto" } = {}) {
+    async tryAudioSubtitleSync(subtitle, source, cues, { isStillRelevant = () => true } = {}) {
       const settings = this.getAutomaticSubtitleSyncSettings();
       if (!settings.audioFallbackEnabled) return false;
       const sampler = this.ensureAudioSpeechSampler();
@@ -602,7 +600,8 @@ export function createPlayerScreenMethods74() {
         source,
         cues: Array.isArray(cues) ? cues.map((cue) => ({ ...cue })) : [],
         isStillRelevant,
-        startedAt: Date.now(),
+        playedMs: 0,
+        unmatchedReported: false,
         lastCheckedDurationMs: null,
         timer: null
       };
@@ -640,30 +639,30 @@ export function createPlayerScreenMethods74() {
         }
         const speechTimeline = sampler.timeline?.() || {};
         const durationMs = Number(speechTimeline.durationMs || 0);
-        if (pending.lastCheckedDurationMs != null && durationMs < pending.lastCheckedDurationMs + AUDIO_SYNC_FALLBACK_MIN_GROWTH_MS) {
-          pending.timer = setTimeout(() => {
-            pending.timer = null;
-            void tick().catch(() => {});
-          }, AUDIO_SYNC_FALLBACK_POLL_MS);
-          return;
+        if (pending.lastCheckedDurationMs == null || durationMs >= pending.lastCheckedDurationMs + AUDIO_SYNC_FALLBACK_MIN_GROWTH_MS) {
+          pending.lastCheckedDurationMs = durationMs;
+          const applied = await this.tryAudioSubtitleSync(pending.subtitle, pending.source, pending.cues, {
+            isStillRelevant: () => current() && isStillRelevant()
+          });
+          if (!current()) return;
+          if (applied) {
+            this.audioSyncFallbackPending = null;
+            return;
+          }
         }
-        pending.lastCheckedDurationMs = durationMs;
-        const applied = await this.tryAudioSubtitleSync(pending.subtitle, pending.source, pending.cues, {
-          isStillRelevant: () => current() && isStillRelevant()
-        });
-        if (!current()) return;
-        if (applied) {
-          this.audioSyncFallbackPending = null;
-          return;
-        }
-        if (Date.now() - pending.startedAt >= AUDIO_SYNC_FALLBACK_MAX_WAIT_MS) {
-          this.cancelAudioSubtitleSyncFallback?.();
+        if (!this.paused) pending.playedMs += AUDIO_SYNC_FALLBACK_POLL_MS;
+        if (!pending.unmatchedReported && pending.playedMs >= AUDIO_SYNC_FALLBACK_UNMATCHED_MS) {
+          // Like Android, stop the spinner but keep searching: a later match still applies.
+          pending.unmatchedReported = true;
           if (isStillRelevant()) {
             this.setAutoSyncStatus(subtitle.url, AUTO_SYNC_STATUS.FAILED, {
               via: "audio",
               details: null
             });
           }
+        }
+        if (pending.playedMs >= AUDIO_SYNC_FALLBACK_MAX_WAIT_MS) {
+          this.cancelAudioSubtitleSyncFallback?.();
           return;
         }
         pending.timer = setTimeout(() => {
@@ -989,7 +988,7 @@ export function createPlayerScreenMethods74() {
       if (!settings.enabled || !subtitle?.url) {
         return false;
       }
-      if (!Environment.isWebOS() && !Environment.isTizen()) {
+      if (!Environment.extractsEmbeddedSubtitles() && !Environment.isTizen()) {
         return false;
       }
       if (typeof this.isLivePlayback === "function" && this.isLivePlayback()) {
@@ -1120,8 +1119,6 @@ export function createPlayerScreenMethods74() {
         };
 
         let revision = 0;
-        let progressApplied = null;
-        let progressKeptOriginal = false;
         const progressiveSession = new AutoSyncProgressiveSession({
           runId: runToken,
           originalKey: subtitleUrlAtStart,
@@ -1143,8 +1140,6 @@ export function createPlayerScreenMethods74() {
           },
           onApplied: async (proposal, keptOriginal) => {
             revision = Math.max(revision, Number(proposal.revision || 0));
-            progressApplied = proposal;
-            progressKeptOriginal = keptOriginal;
             if (!isStillRelevant()) return;
             const state = keptOriginal
               ? AUTO_SYNC_STATUS.NOT_NEEDED

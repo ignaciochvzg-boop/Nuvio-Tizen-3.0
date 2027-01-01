@@ -1,4 +1,4 @@
-/* eslint-disable no-unused-vars */
+import { hasVidaaRuntime } from "../../platform/vidaa/companion.js";
 import * as internals from "./playerController.js";
 
 export function createPlayerControllerMethods16() {
@@ -6,6 +6,15 @@ export function createPlayerControllerMethods16() {
 
   return {
     setWebOsEmbeddedSubtitleTrack(trackIndex, selectedTrackIndex = trackIndex) {
+      if (this.video?.loadNativeSource || hasVidaaRuntime()) {
+        // The page draws embedded subtitles. Vega never draws them itself; VIDAA would,
+        // in its own style, so its tracks are switched off.
+        if (hasVidaaRuntime()) {
+          for (const track of this.video?.textTracks || []) track.mode = "disabled";
+        }
+        this.selectedWebOsEmbeddedSubtitleTrackIndex = Number(trackIndex) < 0 ? -1 : Number(selectedTrackIndex);
+        return true;
+      }
       if (!Platform.isWebOS() || !this.video || !this.isUsingNativePlayback()) {
         return false;
       }

@@ -12,7 +12,6 @@ export function createHomeScreenMethods22() {
     buildCatalogOrderKey,
     HOME_ROW_RETRY_TIMEOUT_MS,
     HOME_ROW_TIMEOUT_MS,
-    uniqueById,
     buildCollectionHomeRow,
     withTimeout,
     buildCatalogLoadingItems,
@@ -73,6 +72,7 @@ export function createHomeScreenMethods22() {
                     type: catalog.type,
                     skip: 0,
                     skipStep: catalog.skipStep,
+                    extraArgs: catalog.extraArgs,
                     supportsSkip: catalog.supportsSkip !== false,
                     forceRefresh
                   }),
@@ -81,13 +81,26 @@ export function createHomeScreenMethods22() {
               )
             );
             const rowKey = buildModernRowKey(catalog);
-            const row = {
-              ...catalog,
-              result: result?.status === "success" ? result : allowLoading ? { status: "loading" } : result,
-              loadingItems: allowLoading && result?.status !== "success" ? buildCatalogLoadingItems(rowKey, loadingCount) : null,
-              homeCatalogKey: buildCatalogOrderKey(catalog.addonId, catalog.type, catalog.catalogId),
-              homeCatalogDisableKey: buildCatalogDisableKey(catalog.addonBaseUrl, catalog.type, catalog.catalogId, catalog.catalogName)
-            };
+            const homeCatalogKey = buildCatalogOrderKey(catalog.addonId, catalog.type, catalog.catalogId);
+            // As on Android, a failed request leaves the row already on screen untouched.
+            const shownRow =
+              allowLoading && result?.status !== "success"
+                ? (this.rows || []).find(
+                    (entry) =>
+                      entry.homeCatalogKey === homeCatalogKey &&
+                      entry.addonBaseUrl === catalog.addonBaseUrl &&
+                      entry.result?.data?.items?.length
+                  )
+                : null;
+            const row = shownRow
+              ? { ...shownRow, retryPending: true }
+              : {
+                  ...catalog,
+                  result: result?.status === "success" ? result : allowLoading ? { status: "loading" } : result,
+                  loadingItems: allowLoading && result?.status !== "success" ? buildCatalogLoadingItems(rowKey, loadingCount) : null,
+                  homeCatalogKey,
+                  homeCatalogDisableKey: buildCatalogDisableKey(catalog.addonBaseUrl, catalog.type, catalog.catalogId, catalog.catalogName)
+                };
             if (onRow && (row.result?.status === "success" || allowLoading)) {
               onRow(row);
             }
@@ -141,24 +154,39 @@ export function createHomeScreenMethods22() {
       return [...pinnedTopRows, ...orderedRows];
     },
     retryPendingCatalogRows(options = {}) {
-      if (this.catalogRetryInFlight) {
+      const token = this.homeLoadToken;
+      // A retry from an older load drops its rows, so only one with the current token counts.
+      if (this.catalogRetryToken === token) {
+        // Rows that failed after it started are picked up when it ends.
+        this.catalogRetryQueued = true;
+        return 0;
+      }
+      const retryInFlightTokens = this.catalogRetryInFlightTokens || (this.catalogRetryInFlightTokens = new Set());
+      // A retry left behind by an older load must not block the current load's
+      // retry (upstream 1.9.3), but two retries for the same load never overlap.
+      if (retryInFlightTokens.has(token)) {
         return 0;
       }
       const includeErrors = Boolean(options?.includeErrors);
       const pendingRows = (this.rows || []).filter(
-        (row) => row?.result?.status === "loading" || (includeErrors && row?.result?.status === "error")
+        (row) => row?.result?.status === "loading" || (includeErrors && row?.result?.status === "error") || row?.retryPending
       );
       if (!pendingRows.length) {
         return 0;
       }
-      const token = this.homeLoadToken;
+      this.catalogRetryToken = token;
+      this.catalogRetryQueued = false;
+      retryInFlightTokens.add(token);
       this.catalogRetryInFlight = true;
       const retryBatchSize = Math.max(1, Number(this.getDeferredCatalogBatchSize() || pendingRows.length || 1));
       // V3: with the budget on each attempt gives the addon 5 s instead of
       // the full upstream retry timeout, so dead rows resolve faster.
-      const retryTimeoutMs = isHomeCatalogResilienceEnabled(getHomeCatalogResilienceDeps(this))
-        ? HOME_ROW_FETCH_BUDGET_MS
-        : HOME_ROW_RETRY_TIMEOUT_MS;
+      const retryTimeoutMs =
+        typeof isHomeCatalogResilienceEnabled === "function" &&
+        typeof getHomeCatalogResilienceDeps === "function" &&
+        isHomeCatalogResilienceEnabled(getHomeCatalogResilienceDeps(this))
+          ? HOME_ROW_FETCH_BUDGET_MS
+          : HOME_ROW_RETRY_TIMEOUT_MS;
       (async () => {
         for (let index = 0; index < pendingRows.length; index += retryBatchSize) {
           const batch = pendingRows.slice(index, index + retryBatchSize);
@@ -175,6 +203,7 @@ export function createHomeScreenMethods22() {
                     type: row.type,
                     skip: 0,
                     skipStep: row.skipStep,
+                    extraArgs: row.extraArgs,
                     supportsSkip: row.supportsSkip !== false
                   }),
                   retryTimeoutMs,
@@ -187,14 +216,11 @@ export function createHomeScreenMethods22() {
               if (token !== this.homeLoadToken || Router.getCurrent() !== "home") {
                 return null;
               }
-              const updatedRow = { ...row, result };
+              const updatedRow = { ...row, result, retryPending: false };
               const combinedByKey = new Map((this.rows || []).map((entry) => [entry.homeCatalogKey, entry]));
               combinedByKey.set(updatedRow.homeCatalogKey, updatedRow);
               this.rows = this.sortAndFilterRows(Array.from(combinedByKey.values()), this.collections);
-              this.heroCandidates = uniqueById(this.collectHeroCandidates(this.rows));
-              if (!this.heroItem) {
-                this.heroItem = this.pickInitialHero();
-              }
+              this.refreshHeroCandidates();
               this.requestBackgroundRender();
               return updatedRow;
             })
@@ -210,8 +236,13 @@ export function createHomeScreenMethods22() {
           }
         }
       })().finally(() => {
-        if (token === this.homeLoadToken) {
-          this.catalogRetryInFlight = false;
+        retryInFlightTokens.delete(token);
+        this.catalogRetryInFlight = retryInFlightTokens.size > 0;
+        if (this.catalogRetryToken === token) {
+          this.catalogRetryToken = null;
+          if (this.catalogRetryQueued && token === this.homeLoadToken) {
+            this.retryPendingCatalogRows();
+          }
         }
       });
       return pendingRows.length;

@@ -21,7 +21,7 @@ async function service(base, route) {
   const response = await fetch(`${base}${route}`, { cache: "no-store" });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload?.returnValue === false)
-    throw new Error("Audio conversion unavailable");
+    throw new Error(payload?.errorText || `Audio conversion service HTTP ${response.status}`);
   return payload;
 }
 function active(controller, state) {
@@ -57,15 +57,20 @@ function holdForSeek(controller, targetMs) {
   controller.avplayReady = false;
   controller.avplayCurrentTimeMs = targetMs;
 }
-function prepareSeek(controller, state, targetMs) {
-  return service(state.base, `${state.path}/prepare?time=${targetMs / 1000}`).then((result) => {
+async function prepareSeek(controller, state, targetMs) {
+  // poll() watches this request: it can take longer than 30 s and still be fine.
+  state.windowPending = true;
+  try {
+    const result = await service(state.base, `${state.path}/prepare?time=${targetMs / 1000}`);
     if (!active(controller, state)) throw new Error("cancelled");
     state.preparedSeek = {
       base: state.base,
       path: state.path,
       g: Number(result?.g) || 0
     };
-  });
+  } finally {
+    state.windowPending = false;
+  }
 }
 function reload(controller, state, url) {
   if (!active(controller, state)) return Promise.reject(new Error("cancelled"));
@@ -85,9 +90,9 @@ function reload(controller, state, url) {
       video.removeEventListener("playing", playing);
       state.cancelReload = null;
     };
-    const failed = () => {
+    const failed = (error) => {
       cleanup();
-      reject(new Error("Audio conversion playback failed"));
+      reject(error || new Error("Audio conversion playback failed"));
     };
     const done = () => {
       cleanup();
@@ -111,6 +116,7 @@ function reload(controller, state, url) {
         if (controller.startupAudioGateActive || state.resumePlayback) done();
         return;
       }
+      clearTimeout(timer);
       prepareSeek(controller, state, positionMs).then(() => {
         if (!state.resumePlayback) controller.avplayStartAfterSeek = null;
         controller.avplaySeekInFlight = false;
@@ -132,7 +138,10 @@ function reload(controller, state, url) {
     state.cancelReload = failed;
     video.addEventListener("loadedmetadata", loaded);
     if (!converted) video.addEventListener("playing", playing);
-    timer = setTimeout(failed, 30000);
+    timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("AVPlay did not load the stream in 30 s"));
+    }, 30000);
     const started = controller.playWithAvPlay(
       url,
       converted ? {} : controller.currentPlaybackHeaders || {},
@@ -145,9 +154,19 @@ function reload(controller, state, url) {
     else if (positionMs > 0) controller.avplayDeferredSeekMs = positionMs;
   });
 }
-async function fallback(controller, state) {
+async function fallback(controller, state, error) {
   if (!active(controller, state) || state.fallingBack) return;
   state.fallingBack = true;
+  // Reason and counters only: the stream URL can carry credentials.
+  console.warn("Tizen audio conversion failed", {
+    reason: String(error?.message || error || "unknown"),
+    format: state.format || "",
+    trackIndex: state.targetIndex,
+    positionSeconds: Math.round(state.lastPosition || 0),
+    elapsedMs: Math.round(performance.now() - state.startedAt),
+    service: state.lastControl || null,
+    worker: state.lastWorker || null
+  });
   state.preparing = false;
   controller.tizenDtsAudioFailures.add(state.key);
   clearInterval(state.poll);
@@ -177,6 +196,7 @@ async function fallback(controller, state) {
 function poll(controller, state) {
   let busy = false,
     generation = 0,
+    processed = 0,
     lastProgress = performance.now(),
     lastTime = -1;
   state.poll = setInterval(async () => {
@@ -202,8 +222,15 @@ function poll(controller, state) {
       }
       const result = await service(state.base, `${state.path}/control?time=${time}`);
       if (!active(controller, state)) return;
-      if (result.error) throw new Error("Audio conversion failed");
-      if (!controller.isPlaying || time !== lastTime) lastProgress = performance.now();
+      state.lastControl = result;
+      if (result.error) throw new Error(result.error);
+      // The clock is held while a seek window is converted: a slow TV is only
+      // stalled when it stops converting (#2103).
+      const progressed = state.windowPending
+        ? result.processed !== processed
+        : !controller.isPlaying || time !== lastTime;
+      if (progressed) lastProgress = performance.now();
+      processed = result.processed;
       lastTime = time;
       if (result.g && result.g !== generation) {
         generation = result.g;
@@ -225,16 +252,19 @@ function poll(controller, state) {
         } finally {
           URL.revokeObjectURL(url);
         }
-        state.worker.onerror = () => {
-          if (active(controller, state)) void fallback(controller, state);
+        state.worker.onerror = (event) => {
+          if (active(controller, state))
+            void fallback(controller, state, `worker: ${event?.message || "error"}`);
         };
         state.workerGeneration = result.g;
         state.worker.onmessage = ({ data }) => {
           if (!active(controller, state)) return;
+          state.lastWorker = data;
           if (data.type === "generation") state.workerGeneration = data.g;
           if (data.type === "ready" || data.type === "progress" || data.type === "generation")
             return;
-          if (data.error || data.ret !== 0) return void fallback(controller, state);
+          if (data.error || data.ret !== 0)
+            return void fallback(controller, state, `worker: ${data.error || `exit ${data.ret}`}`);
           // End of the file: a later seek starts a new generation and worker.
           state.finishedGeneration = state.workerGeneration;
           state.worker.terminate();
@@ -247,17 +277,13 @@ function poll(controller, state) {
           downmix: state.downmix,
           format: state.format,
           bitrate: state.bitrate,
-          follow: true,
-          // Tizen buffers 60 s ahead and the stall check covers the rest, so a
-          // decoder that keeps up with playback is enough (TrueHD Atmos 7.1 on
-          // a 2019 TV runs at ~0.8 of real time; webOS keeps 0.65).
-          cpuBudget: 0.95
+          follow: true
         });
       }
-      if (controller.isPlaying && performance.now() - lastProgress > 30000)
+      if ((controller.isPlaying || state.windowPending) && performance.now() - lastProgress > 30000)
         throw new Error("Audio conversion stalled");
-    } catch (_) {
-      if (active(controller, state)) void fallback(controller, state);
+    } catch (error) {
+      if (active(controller, state)) void fallback(controller, state, error);
     } finally {
       busy = false;
     }
@@ -282,6 +308,10 @@ export function createTizenDtsAudioMethods() {
       const awaitingClock =
         state.awaitClockFromMs != null && (this.isPlaying || this.avplayStartAfterSeek);
       return Boolean(state.preparing || state.cancelReload || state.seekPreparing || awaitingClock);
+    },
+    isPlayingTizenConvertedAudio() {
+      const mediaUrl = this.tizenDtsAudioState?.mediaUrl;
+      return Boolean(mediaUrl && this.avplayUrl === mediaUrl);
     },
     isTizenDtsAudioPreparing() {
       const state = this.tizenDtsAudioState;
@@ -342,10 +372,10 @@ export function createTizenDtsAudioMethods() {
           state.seekBypass = false;
           if (!started && active(this, state)) releasePreparedSeek(state);
         }
-      })().catch(() => {
+      })().catch((error) => {
         state.seekPreparing = false;
         this.avplaySeekInFlight = false;
-        if (active(this, state)) void fallback(this, state);
+        if (active(this, state)) void fallback(this, state, error);
       });
       return true;
     },
@@ -376,10 +406,13 @@ export function createTizenDtsAudioMethods() {
       const needsRestore = Boolean(previous?.id);
       this.stopTizenDtsAudioTranscode();
       const key = `${originalUrl}|${embeddedIndex}`;
+      // The viewer picked the track again: a failure can be temporary, so retry.
+      if (resumeAfterSwitch) this.tizenDtsAudioFailures.delete(key);
       const state = {
         originalUrl,
         targetIndex: embeddedIndex,
         key,
+        startedAt: performance.now(),
         lastPosition: Number(this.getCurrentTimeSeconds()) || 0,
         cancelled: false,
         fallingBack: false,
@@ -405,8 +438,8 @@ export function createTizenDtsAudioMethods() {
               state.onReady?.(false);
               emitChanged(this);
             }
-          } catch (_) {
-            void fallback(this, state);
+          } catch (error) {
+            void fallback(this, state, error);
           }
           // A supported track needs no conversion state once it plays.
           if (active(this, state) && !state.fallingBack) this.tizenDtsAudioState = null;
@@ -439,14 +472,14 @@ export function createTizenDtsAudioMethods() {
           state.onVideoError = (event) => {
             if (this.tizenDtsAudioState === state && this.avplayUrl === mediaUrl) {
               event.stopImmediatePropagation();
-              void fallback(this, state);
+              void fallback(this, state, "AVPlay error on the converted stream");
             }
           };
           this.video.addEventListener("error", state.onVideoError, true);
           poll(this, state);
           await reload(this, state, mediaUrl);
-        } catch (_) {
-          if (active(this, state)) void fallback(this, state);
+        } catch (error) {
+          if (active(this, state)) void fallback(this, state, error);
         }
       })();
       return true;

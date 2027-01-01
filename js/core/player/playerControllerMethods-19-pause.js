@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerController.js";
 
 export function createPlayerControllerMethods19() {
@@ -37,6 +36,10 @@ export function createPlayerControllerMethods19() {
             this.avplayPauseAfterSeek = true;
             this.avplayStartAfterSeek = null;
           } else {
+            // Sync 1.9.3: el restore puede finalizar en el evento seeked, cuando
+            // avplaySeekInFlight ya es false; una pausa tambien debe descartar
+            // cualquier arranque diferido para no volver a PLAYING.
+            this.avplayStartAfterSeek = null;
             this.avplayPauseAfterSeek = false;
             avplay.pause?.();
           }
@@ -174,6 +177,7 @@ export function createPlayerControllerMethods19() {
       this.cancelProxyRedirectObservation = null;
       this.stopWebOsDtsAudioTranscode({ resetFailures: true });
       this.stopTizenDtsAudioTranscode({ resetFailures: true });
+      this.stopWebOsPlaybackBuffer();
       this.stopWebOsPlaybackKeepAlive();
       this.stopWebOsServiceKeepAlive();
       if (!this.video) return;

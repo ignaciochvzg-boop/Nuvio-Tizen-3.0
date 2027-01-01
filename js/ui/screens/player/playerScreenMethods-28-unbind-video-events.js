@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 
 import { PartyRepository } from "../../../core/party/partyRepository.js";
@@ -9,6 +8,7 @@ export function createPlayerScreenMethods28() {
 
   return {
     unbindVideoEvents() {
+      this.stopVidaaPlaybackWatchdog?.();
       this.videoListeners.forEach(({ target, eventName, handler }) => {
         target?.removeEventListener?.(eventName, handler);
       });
@@ -20,7 +20,7 @@ export function createPlayerScreenMethods28() {
           ? PlayerController.isPlaybackEnded()
           : Boolean(PlayerController.video?.ended);
       return isTvPlaybackIntentActive({
-        isTvPlatform: Environment.isTizen() || Environment.isWebOS(),
+        isTvPlatform: Environment.isTv(),
         isPlaying: PlayerController.isPlaying === true,
         ended
       });
@@ -118,6 +118,8 @@ export function createPlayerScreenMethods28() {
 
       const playbackSpeed = this.getPlaybackSpeed();
       const playbackSpeedOptions = this.getPlaybackSpeedOptions();
+      this.syncAspectModesForEngine?.();
+      const aspectModes = this.aspectModes;
       return [
         ...base.slice(0, Math.max(0, base.length - 1)),
         ...(playbackSpeedOptions.length > 1
@@ -129,8 +131,8 @@ export function createPlayerScreenMethods28() {
               }
             ]
           : []),
-        // Hidden where the platform offers a single mode (webOS: fit only).
-        ...((this.aspectModes?.length ?? 2) < 2
+        // Hidden where the platform offers a single mode.
+        ...((aspectModes?.length ?? 2) < 2
           ? []
           : [
               {

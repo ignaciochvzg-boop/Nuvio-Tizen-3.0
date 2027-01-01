@@ -30,7 +30,7 @@ function fakeEl() {
   };
 }
 
-test("pointer entering a dialog button moves the highlight to it", () => {
+function createDialog(options) {
   const document = {
     createElement: fakeEl,
     createElementNS: fakeEl,
@@ -41,15 +41,22 @@ test("pointer entering a dialog button moves the highlight to it", () => {
   const context = vm.createContext({
     document,
     window: { addEventListener() {} },
+    contentTextDirection: () => "ltr",
     focusWithoutScroll() {},
     requestAnimationFrame() {}
   });
   vm.runInContext(`${source}\nglobalThis.NuvioDialog = NuvioDialog;`, context);
   const dialog = new context.NuvioDialog({
     title: "t",
+    ...options,
     buttons: [{ label: "a" }, { label: "b" }, { label: "c" }]
   });
   dialog.mount(fakeEl());
+  return dialog;
+}
+
+test("pointer entering a dialog button moves the highlight to it", () => {
+  const dialog = createDialog();
   dialog._buttonEls[2].listeners.mouseenter();
   assert.equal(dialog._focusedIndex, 2);
   assert.ok(dialog._buttonEls[2].classList.contains("focused"));

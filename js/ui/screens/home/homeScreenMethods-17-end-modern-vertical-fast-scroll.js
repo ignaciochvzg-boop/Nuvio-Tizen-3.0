@@ -1,6 +1,15 @@
 import * as internals from "./homeScreenContext.js";
 import { getRowScrollGeneration, isCurrentRowScrollGeneration } from "./homeRowScrollMath.js";
 
+function scaleUiPx(value) {
+  return Number(value) * (Number(globalThis.__NUVIO_WEBOS_UI_PLANE__?.scale) || 1);
+}
+
+// Android NuvioFocus.tokens.scrollViewportTarget
+const GRID_FOCUS_VIEWPORT_TARGET = 0.42;
+// Android CLASSIC_ROW_HEADER_FOCUS_INSET (85 dp): room for the row title above the focused card.
+const CLASSIC_ROW_HEADER_FOCUS_INSET = 170;
+
 export function createHomeScreenMethods17() {
   const { MODERN_HOME_CONSTANTS } = internals;
 
@@ -68,10 +77,12 @@ export function createHomeScreenMethods17() {
       const main = this.container?.querySelector(".home-modern-rows-viewport");
       if (this.layoutMode !== "modern" || !main || !direction || this.shouldUseImmediateFocusScroll()) {
         // Constrained TV runtimes cannot sustain a frame-by-frame scrollTop write
-        // over the fully mounted Home DOM. Let the existing throttled focus path
-        // handle repeated D-pad input with immediate focus scrolling instead.
+        // over the fully mounted Home DOM. Let the throttled focus path handle
+        // repeated D-pad input with its bounded focus tween instead.
         return false;
       }
+      // Every row can cross the screen within a second.
+      this.completeHomeRows?.(this.homeCompactRowKeys || []);
       this.cancelModernCameraFollow({ stopAnimations: true });
       if (this._mainVertRaf) {
         cancelAnimationFrame(this._mainVertRaf);
@@ -195,6 +206,15 @@ export function createHomeScreenMethods17() {
     },
     ensureMainVerticalVisibility(target, direction = null, current = null, layoutAdjustment = 0) {
       if (this.layoutMode === "modern") {
+        if (
+          (direction === "left" || direction === "right") &&
+          current &&
+          this.getMainFocusAnchor(current) === this.getMainFocusAnchor(target)
+        ) {
+          // Preserve a pending vertical move when the next key only changes
+          // cards in that row; it still needs to bring the row into view.
+          return;
+        }
         if (this._mainVertRaf) {
           cancelAnimationFrame(this._mainVertRaf);
         }
@@ -213,13 +233,6 @@ export function createHomeScreenMethods17() {
           }
           const delta = Math.abs(Number(next.container.scrollTop || 0) - Number(next.value || 0));
           if (delta <= 1) {
-            return;
-          }
-          if (this.shouldUseImmediateFocusScroll()) {
-            this.cancelScrollAnimation(next.container, "y");
-            const rounded = Math.round(Number(next.value || 0));
-            next.container.scrollTop = rounded;
-            this.onHomeViewportVerticalScrollFrame?.(next.container, rounded);
             return;
           }
           this.modernCameraFollowLastVerticalContainer = next.container;
@@ -249,7 +262,6 @@ export function createHomeScreenMethods17() {
       this.applyClassicMainVerticalVisibility(target, direction, current, layoutAdjustment);
     },
     applyClassicMainVerticalVisibility(target, direction = null, current = null, layoutAdjustment = 0) {
-      void direction;
       void current;
       const main =
         this.layoutMode === "modern"
@@ -258,12 +270,27 @@ export function createHomeScreenMethods17() {
       if (!main || !target || !this.container?.contains(target)) {
         return;
       }
+      if (this.layoutMode === "grid") {
+        // Android follows the focused card: a grid section can be taller than
+        // the screen, so aligning its edges would alternate between the two.
+        const card = target.querySelector(".home-poster-frame, .home-seeall-card-inner") || target;
+        const viewportRect = main.getBoundingClientRect();
+        const cardRect = card.getBoundingClientRect();
+        const cardCenter = (cardRect.top + cardRect.bottom) / 2 - viewportRect.top + main.scrollTop;
+        this.animateScroll(main, "y", cardCenter - main.clientHeight * GRID_FOCUS_VIEWPORT_TARGET, this.getScrollDuration(150));
+        return;
+      }
+      if (this.layoutMode === "classic" && direction && this.viewMode !== "ROWS") {
+        const cardTop = target.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+        this.animateScroll(main, "y", cardTop - scaleUiPx(CLASSIC_ROW_HEADER_FOCUS_INSET), this.getScrollDuration(150));
+        return;
+      }
       const anchor = this.getMainFocusAnchor(target);
       const mainRect = main.getBoundingClientRect();
       const anchorRect = anchor.getBoundingClientRect();
       const inset = this.getRowFocusInset();
       const visibleTop = mainRect.top + inset;
-      const visibleBottom = mainRect.bottom - 24;
+      const visibleBottom = mainRect.bottom - scaleUiPx(24);
       const anchorTop = anchorRect.top - mainRect.top + main.scrollTop - Number(layoutAdjustment || 0);
       const anchorBottom = anchorRect.bottom - mainRect.top + main.scrollTop - Number(layoutAdjustment || 0);
 
@@ -273,7 +300,7 @@ export function createHomeScreenMethods17() {
       }
 
       if (anchorRect.bottom > visibleBottom) {
-        const targetScrollTop = anchorBottom - main.clientHeight + 24;
+        const targetScrollTop = anchorBottom - main.clientHeight + scaleUiPx(24);
         this.animateScroll(main, "y", targetScrollTop, this.getScrollDuration(150));
       }
     },
@@ -282,16 +309,6 @@ export function createHomeScreenMethods17() {
         if (this._trackHorizRaf) {
           cancelAnimationFrame(this._trackHorizRaf);
           this._trackHorizRaf = null;
-        }
-        if (this.shouldUseImmediateHorizontalScrollForNode(target) || this.shouldUseImmediateFocusScroll()) {
-          const next = this.getModernTrackAlignedScrollTarget(target, layoutAdjustment);
-          if (next?.container) {
-            this.cancelScrollAnimation(next.container, "x");
-            if (Math.abs(Number(next.container.scrollLeft || 0) - Number(next.value || 0)) > 1) {
-              next.container.scrollLeft = Math.round(Number(next.value || 0));
-            }
-          }
-          return;
         }
         const _target = target;
         const _adj = layoutAdjustment;
@@ -329,7 +346,7 @@ export function createHomeScreenMethods17() {
             return;
           }
           this.modernCameraFollowLastHorizontalContainer = next.container;
-          this.animateSpringScroll(next.container, "x", next.value);
+          this.animateSpringScroll(next.container, "x", next.value, { startInFrame: true });
         });
         return;
       }
@@ -345,33 +362,16 @@ export function createHomeScreenMethods17() {
       const visibleRight = metrics.visibleRight;
 
       if (targetLeft < visibleLeft) {
-        if (this.shouldUseImmediateHorizontalScrollForNode(target)) {
-          this.cancelScrollAnimation(track, "x");
-          track.scrollLeft = Math.max(0, Math.round(targetLeft - metrics.leftPadding));
-          return;
-        }
         this.animateScroll(track, "x", targetLeft - metrics.leftPadding, this.getScrollDuration(160));
         return;
       }
       if (targetRight > visibleRight) {
-        if (this.shouldUseImmediateHorizontalScrollForNode(target)) {
-          this.cancelScrollAnimation(track, "x");
-          const maxScrollLeft = Math.max(0, Number(track.scrollWidth || 0) - Number(track.clientWidth || 0));
-          track.scrollLeft = Math.max(0, Math.min(maxScrollLeft, Math.round(targetRight - track.clientWidth + metrics.safeRightPadding)));
-          return;
-        }
         this.animateScroll(track, "x", targetRight - track.clientWidth + metrics.safeRightPadding, this.getScrollDuration(160));
         return;
       }
       if (this.layoutMode !== "modern" && !direction) {
         const targetCenter = targetLeft + target.offsetWidth / 2;
         const centeredLeft = targetCenter - track.clientWidth / 2;
-        if (this.shouldUseImmediateHorizontalScrollForNode(target)) {
-          this.cancelScrollAnimation(track, "x");
-          const maxScrollLeft = Math.max(0, Number(track.scrollWidth || 0) - Number(track.clientWidth || 0));
-          track.scrollLeft = Math.max(0, Math.min(maxScrollLeft, Math.round(centeredLeft)));
-          return;
-        }
         this.animateScroll(track, "x", centeredLeft, this.getScrollDuration(160));
       }
     }

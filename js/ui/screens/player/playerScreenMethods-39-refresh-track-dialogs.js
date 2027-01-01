@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 
 export function createPlayerScreenMethods39() {
@@ -34,8 +33,18 @@ export function createPlayerScreenMethods39() {
         }
         this.startupAudioFallbackApplied = false;
         this.startupAudioPreferenceApplied = false;
+        this.startupAudioPreferenceRetryExhausted = false;
       }
       this.startupAudioTrackSetSignature = audioTrackSetSignature;
+      // AVPlay can list the preferred track only after playback has started.
+      if (
+        Environment.isTizen() &&
+        this.startupAudioPreferenceApplied &&
+        !this.userAudioTrackSelected &&
+        this.findStartupPreferredAudioOption()?.requiresAudioConversion === false
+      ) {
+        this.maybeReapplyTizenStartupAudioPreference();
+      }
       this.ensureSupportedAudioTrackSelected();
       if (this.startupTrackPreferenceReady) {
         this.applyStartupAudioPreference();
@@ -286,7 +295,7 @@ export function createPlayerScreenMethods39() {
           this.trackDiscoveryInProgress = false;
           this.clearTrackDiscoveryTimer();
           if (webOsStartupPreferenceWaitExpired) {
-            this.clearStartupAudioPreferenceRetry();
+            this.clearStartupAudioPreferenceRetry({ exhausted: true });
           }
           this.refreshTrackDialogs();
           return;

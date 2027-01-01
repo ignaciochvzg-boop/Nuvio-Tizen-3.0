@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./settingsScreenContext.js";
 import { registerPerformanceSettingsActions, renderPerformanceSettingsRows } from "./settingsScreenPerformanceSection.js";
 import { CalendarRepository } from "../../../data/repository/calendarRepository.js";
@@ -8,6 +7,10 @@ import { APP_ICON_OPTIONS, getAppIconOption, setAppIconOption } from "../../../d
 import { queueProfileSettingsCloudSync } from "../../../data/local/profileScopedStore.js";
 import { renderAmbientSection } from "./settingsAmbientSection.js";
 import { DeviceLocalPlayerPreferences } from "../../../data/local/deviceLocalPlayerPreferences.js";
+
+function scaleUiPx(value) {
+  return Number(value) * (Number(globalThis.__NUVIO_WEBOS_UI_PLANE__?.scale) || 1);
+}
 
 export function createSettingsScreenMethods05() {
   const {
@@ -300,7 +303,6 @@ export function createSettingsScreenMethods05() {
       const networkValue = networkRunning ? networkPhaseLabel : "";
       const streamValue = streamRunning ? streamPhaseLabel : "";
       const hasNetworkResults = this.networkSpeedTestState === "done" || this.networkSpeedTestState === "error";
-      const hasStreamResults = this.streamSpeedTestState === "done" || this.streamSpeedTestState === "error";
       const networkError =
         this.networkSpeedTestState === "error"
           ? t("network_error_prefix", [this.networkSpeedTestError || ""], `Error: ${this.networkSpeedTestError || ""}`)
@@ -436,12 +438,13 @@ export function createSettingsScreenMethods05() {
       );
 
       const previewLabel = escapeHtml(t("custom_theme_preview", {}, "PREVIEW"));
-      const messageHtml = `<div style="display:flex;flex-direction:column;gap:10px;padding:4px 0 8px;">
-        <span style="font-size:16px;letter-spacing:0.08em;opacity:0.75;">${previewLabel}</span>
-        <span style="display:block;height:20px;border-radius:999px;background:${gradient};"></span>
-        <span style="display:inline-block;align-self:flex-start;padding:8px 12px;border:2px solid ${
+      const px = (value) => `${Number(scaleUiPx(value).toFixed(2))}px`;
+      const messageHtml = `<div style="display:flex;flex-direction:column;gap:${px(10)};padding:${px(4)} 0 ${px(8)};">
+        <span style="font-size:${px(16)};letter-spacing:0.08em;opacity:0.75;">${previewLabel}</span>
+        <span style="display:block;height:${px(20)};border-radius:999px;background:${gradient};"></span>
+        <span style="display:inline-block;align-self:flex-start;padding:${px(8)} ${px(12)};border:${px(2)} solid ${
           previewPalette["--focus-color"]
-        };border-radius:10px;background:${visibleColors[1]};color:${
+        };border-radius:${px(10)};background:${visibleColors[1]};color:${
           previewPalette["--on-secondary"]
         };">${escapeHtml(t("custom_theme_preview_ring", {}, "Focused Item"))}</span>
       </div>`;

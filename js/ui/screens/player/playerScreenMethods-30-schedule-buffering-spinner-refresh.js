@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 import { markPlaybackProbePresented } from "../../../core/player/playbackProbe.js";
 
@@ -81,6 +80,11 @@ export function createPlayerScreenMethods30() {
       // A user pause during the loading overlay must survive the gate release;
       // otherwise the heartbeat's release tick starts the film again.
       PlayerController.setStartupAudioGate?.(false, { resume: resume && !this.paused });
+      if (this.loadingVisible === false && !this.isStartupErrorVisible?.() && !this.isExternalFrameMode?.()) {
+        // The loading screen was already hidden (for example by a rebuffer
+        // after the first frame), so no presentStartedPlayback tick will clear it.
+        PlayerController.setStartupPresentationAudioMuted?.(false);
+      }
     },
     syncStartupGateAndParentalGuide() {
       // Track discovery can finish after the loading overlay is gone, so the
@@ -401,7 +405,7 @@ export function createPlayerScreenMethods30() {
       if (!this.seekLoadingFastPollStartedAt) {
         this.seekLoadingFastPollStartedAt = now;
       }
-      if (now - Number(this.seekLoadingFastPollStartedAt || 0) >= SEEK_LOADING_FAST_POLL_WINDOW_MS) {
+      if (this.isPlaybackFrameReady() && now - Number(this.seekLoadingFastPollStartedAt || 0) >= SEEK_LOADING_FAST_POLL_WINDOW_MS) {
         return;
       }
       this.seekLoadingProgressPollTimer = setTimeout(() => {
@@ -437,11 +441,14 @@ export function createPlayerScreenMethods30() {
         this.clearSeekLoadingProgressPoll();
         return false;
       }
+      const paused = this.getPlaybackControlPaused();
+      const ended = PlayerController.isPlaybackEnded?.() || PlayerController.video?.ended;
+      const buffering = !this.isPlaybackFrameReady();
       if (
         !this.hasSeekLoadingSettled() ||
         PlayerController.avplaySeekInFlight ||
         PlayerController.video?.seeking ||
-        !this.isPlaybackFrameReady()
+        (buffering && (paused || ended || !this.isTizenAvPlaySeekActive()))
       ) {
         this.seekLoadingProgressSeconds = null;
         this.seekLoadingProgressAt = 0;
@@ -453,13 +460,16 @@ export function createPlayerScreenMethods30() {
         this.clearSeekLoadingProgressPoll();
         return false;
       }
-      const paused = this.getPlaybackControlPaused();
-      const ended = PlayerController.isPlaybackEnded?.() || PlayerController.video?.ended;
       if (!paused && !ended) {
         const now = Date.now();
+        if (buffering !== this.seekLoadingSampledBuffering) {
+          this.seekLoadingSampledBuffering = buffering;
+          this.seekLoadingProgressSeconds = null;
+        }
         const previous = this.seekLoadingProgressSeconds;
         const previousAt = Number(this.seekLoadingProgressAt || 0);
         if (previous == null || previousAt <= 0) {
+          this.seekLoadingBufferingAdvances = 0;
           this.seekLoadingProgressSeconds = current;
           this.seekLoadingProgressAt = now;
           this.clearSeekLoadingProgressPoll();
@@ -480,13 +490,19 @@ export function createPlayerScreenMethods30() {
           // Re-baseline on a backward keyframe snap or after an extended freeze,
           // while preserving the baseline timestamp across short coarse ticks.
           if (advancedSeconds < -0.01 || now - previousAt >= SEEK_LOADING_COARSE_CLOCK_HOLD_MS) {
+            this.seekLoadingBufferingAdvances = 0;
             this.seekLoadingProgressSeconds = current;
             this.seekLoadingProgressAt = now;
           }
           this.scheduleSeekLoadingProgressPoll(now);
           return false;
         }
-        if (advancedSeconds > maxPlausibleAdvanceSeconds) {
+        // Tizen 4 reports the end of buffering up to seconds after the picture
+        // moves again (#2462), so the clock decides there too. A single step can
+        // be the snap to a keyframe: only a second one proves playback.
+        const needsSecondAdvance = buffering && !this.seekLoadingBufferingAdvances;
+        if (advancedSeconds > maxPlausibleAdvanceSeconds || needsSecondAdvance) {
+          this.seekLoadingBufferingAdvances = advancedSeconds > maxPlausibleAdvanceSeconds ? 0 : 1;
           this.seekLoadingProgressSeconds = current;
           this.seekLoadingProgressAt = now;
           this.scheduleSeekLoadingProgressPoll(now);
@@ -584,6 +600,9 @@ export function createPlayerScreenMethods30() {
         snapshot.settled &&
         !advanced &&
         !this.seekLoadingWatchdogRetried &&
+        // Converted audio can take longer than this to prepare and buffer; a second
+        // seek would start it over. Its own stall check covers a real failure (#2103).
+        !PlayerController.isTizenDtsAudioBuffering?.() &&
         snapshot.elapsedMs >= SEEK_LOADING_WATCHDOG_RETRY_AFTER_MS &&
         Number.isFinite(snapshot.targetSeconds) &&
         typeof PlayerController.seekToSeconds === "function"

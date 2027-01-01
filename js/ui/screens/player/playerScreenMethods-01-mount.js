@@ -5,7 +5,6 @@ import { sourceFallbackKey } from "../../../core/player/sourceFallback.js";
 import { PluginRuntime } from "../../../core/player/pluginRuntime.js";
 import { currentContentEndPercent } from "../../../core/player/playerContentEndPolicy.js";
 import { suspendIdleArtworkWorkers, suspendIdleHomeArtworkWorkers } from "../../images/tvPosterRescaler.js";
-/* global __NUVIO_APP_VERSION__ */
 import * as internals from "./playerScreenContext.js";
 import { initializePlayerMountState } from "./playerMountStateInitialization.js";
 
@@ -14,6 +13,7 @@ export function createPlayerScreenMethods01() {
     PlayerController,
     shouldAllowNativePlaybackDuringStartupAudioGate,
     ASPECT_MODE_DEFINITIONS,
+    resolvePlatformAspectModeIds,
     ensureWebOsImageProxyReady,
     onWebOsImageProxyReady,
     streamRepository,
@@ -30,7 +30,6 @@ export function createPlayerScreenMethods01() {
     AUDIO_AMPLIFICATION_MIN_DB,
     AUDIO_AMPLIFICATION_MAX_DB,
     t,
-    normalizeSubtitleRenderMode,
     resolveRouteContentLanguage,
     clamp,
     extractSubtitleLanguageSetting,
@@ -61,6 +60,7 @@ export function createPlayerScreenMethods01() {
       this.playerMountStartedAt = Date.now();
       this.shuffleNextCache = null;
       this.shuffleRemoteWatched = new Set();
+      this.episodePanelWatchedKeys = new Set();
       this.playerRouteActive = true;
       this.startStreamUrlRefreshTicker();
       this.webOsClockLocaleInfo = null;
@@ -118,14 +118,12 @@ export function createPlayerScreenMethods01() {
         void ensureWebOsImageProxyReady();
       }
 
-      // TV players only scale the picture safely without zooming the element:
-      // a zoom also enlarges or pushes off screen the cues the engine draws.
-      // Samsung documents letter-box and full-screen only; LG offers web apps no
-      // picture format at all (object-fit is ignored there).
-      const platformAspectModes = Environment.isWebOS() ? ["ORIGINAL"] : Environment.isTizen() ? ["ORIGINAL", "STRETCH"] : null;
-      this.aspectModes = ASPECT_MODE_DEFINITIONS.filter(
-        (definition) => !platformAspectModes || platformAspectModes.includes(definition.id)
-      ).map((definition) => ({
+      const platformAspectModes = resolvePlatformAspectModeIds({
+        webOS: Environment.isWebOS(),
+        webOSMajorVersion: Number(Environment.getWebOsMajorVersion?.() || 0),
+        tizen: Environment.isTizen()
+      });
+      this.aspectModes = ASPECT_MODE_DEFINITIONS.filter((definition) => platformAspectModes.includes(definition.id)).map((definition) => ({
         ...definition,
         label: t(definition.labelKey, {}, definition.fallbackLabel)
       }));
@@ -275,6 +273,9 @@ export function createPlayerScreenMethods01() {
           }
           this.scheduleSourceStartupTimeout?.();
           const playbackContext = this.buildPlaybackContext(sourceCandidate);
+          if (prioritizeWebOsRemoteMkvPlayback) {
+            playbackContext.prepareNativeSource = () => this.prepareDirectAudioConversion?.();
+          }
           if (this.hdrAwaitingStreamStartToken === awaitingStreamStartToken) {
             this.hdrAwaitingStreamStart = "starting";
           }

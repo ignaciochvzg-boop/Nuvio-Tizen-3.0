@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 import { scraperIdFromPluginBingeGroup } from "../../../core/streams/pluginBingeGroup.js";
 import { postCreditsSkipStartSeconds } from "./playerNextEpisodeRules.js";
@@ -54,7 +53,7 @@ export function createPlayerScreenMethods22() {
     },
     isNaturalPlaybackCompletionEligible(durationSeconds = this.getPlaybackDurationSeconds()) {
       const duration = Number(durationSeconds);
-      if (!Number.isFinite(duration) || duration <= 0) {
+      if (!Number.isFinite(duration) || duration <= 0 || PlayerController.isAvPlayEndedEarly?.()) {
         return false;
       }
       return shouldTreatAsNaturalPlaybackCompletion({

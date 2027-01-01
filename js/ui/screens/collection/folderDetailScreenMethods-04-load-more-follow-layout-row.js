@@ -1,28 +1,57 @@
-/* eslint-disable no-unused-vars */
+import { registerHomeDomNodes } from "../home/homeDomUpdate.js";
+import { fetchModernHeroTmdbEnrichment } from "../home/homeScreenHelpers-06-resolve-trailer-source.js";
 import * as internals from "./folderDetailScreen.js";
 
 export function createFolderDetailScreenMethods04() {
-  const {
-    Router,
-    ScreenUtils,
-    TmdbService,
-    TmdbSettingsStore,
-    TmdbMetadataService,
-    HomeScreen,
-    createPosterCardMarkup,
-    firstNonEmpty,
-    hasTmdbItemId,
-    buildEnrichedTmdbItem,
-    fetchSourceItems
-  } = internals;
+  const { Router, ScreenUtils, TmdbSettingsStore, HomeScreen, LayoutPreferences, createPosterCardMarkup, fetchSourceItems } = internals;
 
   return {
-    async loadMoreFollowLayoutRow(rowKey, track) {
+    appendFollowLayoutCards(rowIndex, track) {
+      const rowData = this.rows?.[rowIndex];
+      const items = rowData?.result?.data?.items || [];
+      const startIndex = track?.isConnected ? track.querySelectorAll(".home-poster-card:not(.home-poster-card-loading)").length : 0;
+      if (!startIndex || startIndex >= items.length) {
+        return false;
+      }
+      const nextItems = items.slice(startIndex, startIndex + this.getRowItemLimit());
+      const posterSettings = LayoutPreferences.get();
+      const newMarkup = nextItems
+        .map((item, index) =>
+          createPosterCardMarkup(
+            item,
+            rowIndex,
+            startIndex + index,
+            rowData.type || "movie",
+            rowData,
+            this.layoutMode !== "modern",
+            this.layoutMode,
+            false,
+            Boolean(this.layoutPrefs?.modernLandscapePostersEnabled),
+            false,
+            this.watchedTitleIds,
+            posterSettings
+          )
+        )
+        .join("");
+      const fragment = document.createRange().createContextualFragment(newMarkup);
+      registerHomeDomNodes(Array.from(fragment.children));
+      track.insertBefore(fragment, track.querySelector(".home-seeall-card"));
+      this.tabs[rowData.folderTabIndex].visibleItemCount = startIndex + nextItems.length;
+      ScreenUtils.indexFocusables(track);
+      HomeScreen.buildNavigationModel.call(this);
+      return true;
+    },
+    async loadMoreFollowLayoutRow(rowKey, track, { requested = false } = {}) {
       const rowIndex = (this.rows || []).findIndex((row) => String(row?.homeCatalogKey || "") === String(rowKey || ""));
       const rowData = rowIndex >= 0 ? this.rows[rowIndex] : null;
       const tabIndex = Number(rowData?.folderTabIndex ?? -1);
       const tab = this.tabs?.[tabIndex] || null;
-      if (!rowData || !tab || tab.isAllTab || tab.loading || !tab.hasMore) {
+      if (!rowData || !tab || tab.isAllTab) {
+        return;
+      }
+      // Android keeps every loaded title in the row and asks for the next page
+      // near the end of all of them, so show what is already loaded first.
+      if (this.appendFollowLayoutCards(rowIndex, track) || tab.loading || !tab.hasMore || (this.layoutMode !== "modern" && !requested)) {
         return;
       }
       this._trackPaginationInFlight = this._trackPaginationInFlight || new Set();
@@ -59,44 +88,19 @@ export function createFolderDetailScreenMethods04() {
           error: ""
         };
         this.rebuildAllTab();
-        if (rowData?.result?.data) {
-          rowData.result.data.items = merged;
-          rowData.result.data.hasMore = hasMore;
-          rowData.result.data.supportsSkip = result.supportsSkip !== false;
-          rowData.result.data.skipStep = Number(result.skipStep || tab.skipStep || 100);
-          rowData.result.data.currentPage = Number(result.page || nextPage);
-          rowData.result.data.nextSkip = Number.isFinite(Number(result.nextSkip))
+        // The track outlives a render that lands while the page loads, its row object does not.
+        const liveRowData = this.rows?.[rowIndex]?.result?.data;
+        if (liveRowData) {
+          liveRowData.items = merged;
+          liveRowData.hasMore = hasMore;
+          liveRowData.supportsSkip = result.supportsSkip !== false;
+          liveRowData.skipStep = Number(result.skipStep || tab.skipStep || 100);
+          liveRowData.currentPage = Number(result.page || nextPage);
+          liveRowData.nextSkip = Number.isFinite(Number(result.nextSkip))
             ? Math.max(0, Math.trunc(Number(result.nextSkip)))
             : Number(tab.nextSkip || 0);
         }
-        if (incoming.length && track?.isConnected) {
-          const modernLandscapePostersEnabled = Boolean(this.layoutPrefs?.modernLandscapePostersEnabled);
-          const startIndex = existing.length;
-          const newMarkup = incoming
-            .map((item, index) =>
-              createPosterCardMarkup(
-                item,
-                rowIndex,
-                startIndex + index,
-                rowData.type || "movie",
-                rowData,
-                false,
-                "modern",
-                false,
-                modernLandscapePostersEnabled,
-                false,
-                this.watchedTitleIds
-              )
-            )
-            .join("");
-          const fragment = document.createRange().createContextualFragment(newMarkup);
-          track.appendChild(fragment);
-          ScreenUtils.indexFocusables(track);
-          HomeScreen.buildNavigationModel.call(this);
-          this.heroCandidates = [this.heroItem, ...(this.rows || []).flatMap((row) => row?.result?.data?.items || [])].filter(
-            (item) => item?.id
-          );
-        }
+        this.appendFollowLayoutCards(rowIndex, track);
       } catch (error) {
         if (token !== this.folderLoadToken || Router.getCurrent() !== "folderDetail") {
           return;
@@ -114,6 +118,25 @@ export function createFolderDetailScreenMethods04() {
         this._trackPaginationInFlight?.delete(rowKey);
       }
     },
+    // The last card of a classic row: Android loads the next page into the row.
+    async openCatalogSeeAllFromNode(node) {
+      const track = node?.closest?.(".home-track");
+      const rowKey = String(track?.dataset.trackRowKey || "");
+      const token = this.folderLoadToken;
+      if (!rowKey || this._trackPaginationInFlight?.has(rowKey)) {
+        return;
+      }
+      const firstNewIndex = track.querySelectorAll(".home-poster-card").length;
+      await this.loadMoreFollowLayoutRow(rowKey, track, { requested: true });
+      if (token !== this.folderLoadToken || Router.getCurrent() !== "folderDetail") {
+        return;
+      }
+      const target = track.querySelectorAll(".home-poster-card")[firstNewIndex];
+      if (target && node.classList.contains("focused")) {
+        HomeScreen.focusNode.call(this, node, target, "right");
+      }
+      this.render();
+    },
     mergeHeroIntoFolderTabs(itemId, mergedHero) {
       const mergeItems = (items = []) =>
         (Array.isArray(items) ? items : []).map((item) => {
@@ -128,84 +151,34 @@ export function createFolderDetailScreenMethods04() {
         items: mergeItems(tab.items)
       }));
     },
+    mergeHeroIntoCatalogState(itemId, mergedHero) {
+      HomeScreen.mergeHeroIntoCatalogState.call(this, itemId, mergedHero);
+      this.mergeHeroIntoFolderTabs(itemId, mergedHero);
+    },
+    // Unlike Home, Android's folder asks the addons only for what TMDB lacks: the
+    // whole title, or its artwork when the TMDB one is off and it has no logo.
+    async fetchHeroMetadata(hero, itemType, { focused = false } = {}) {
+      const tmdbEnrichment = await fetchModernHeroTmdbEnrichment(hero, itemType);
+      const artworkOnly = Boolean(tmdbEnrichment) && !TmdbSettingsStore.get().useArtwork && !hero.logo;
+      if ((tmdbEnrichment && !artworkOnly) || LayoutPreferences.get().preferExternalMetaAddonDetail === false) {
+        return [tmdbEnrichment, null];
+      }
+      const [, result] = await HomeScreen.fetchHeroMetadata.call(this, hero, itemType, { focused, tmdb: false });
+      if (result?.status !== "success" || !result.data) {
+        // Android asks once per focused title: an empty answer keeps the list data.
+        return [tmdbEnrichment, focused ? { status: "success", data: {} } : null];
+      }
+      const { name, description, background, logo, genres, imdbRating, releaseInfo } = result.data;
+      const data = artworkOnly
+        ? { background, logo }
+        : { localizedName: name === "Untitled" ? "" : name, description, background, logo, genres, imdbRating, releaseInfo };
+      return [tmdbEnrichment, { status: "success", data }];
+    },
     async enrichCurrentHeroAsync(hero, focusToken = Number(this.heroFocusToken || 0), options = {}) {
-      if (!this.useHomeFollowLayout) {
+      if (!this.useHomeFollowLayout || hero?.heroMetaEnriched) {
         return;
       }
-      if (!hero || !hero.id || hero.heroSource === "continueWatching" || hero.heroSource === "collection" || hero.heroMetaEnriched) {
-        return;
-      }
-      if (!hasTmdbItemId(hero)) {
-        return HomeScreen.enrichCurrentHeroAsync.call(this, hero, focusToken, {
-          ...options,
-          routeName: "folderDetail"
-        });
-      }
-
-      const itemId = String(hero.id || "");
-      const itemType = String(hero.type || hero.apiType || "movie");
-      const deferCommit = Boolean(options?.deferCommit);
-      const token = (this.heroEnrichmentToken = Number(this.heroEnrichmentToken || 0) + 1);
-      const matchesHero = (candidate) => {
-        return String(candidate?.id || "") === itemId && String(candidate?.type || candidate?.apiType || "movie") === itemType;
-      };
-      const canCommitHero = () => {
-        if (Number(this.heroEnrichmentToken) !== token || Number(this.heroFocusToken || 0) !== Number(focusToken || 0)) {
-          return false;
-        }
-        if (!deferCommit) {
-          return matchesHero(this.heroItem);
-        }
-        return Router.getCurrent() === "folderDetail" && matchesHero(this.getNodeHeroSource(this.getCurrentFocusedNode()));
-      };
-      const commitHero = (resolvedHero, { merge = false } = {}) => {
-        if (!canCommitHero()) {
-          return false;
-        }
-        this.heroItem = resolvedHero;
-        if (merge) {
-          HomeScreen.mergeHeroIntoCatalogState.call(this, itemId, resolvedHero);
-          this.mergeHeroIntoFolderTabs(itemId, resolvedHero);
-        }
-        HomeScreen.applyHeroToDom.call(this);
-        return true;
-      };
-      try {
-        const settings = TmdbSettingsStore.get();
-        const tmdbId = await TmdbService.ensureTmdbId(firstNonEmpty(hero.tmdbId, hero.id), itemType);
-        if (!tmdbId) {
-          commitHero({
-            ...(deferCommit ? hero : this.heroItem),
-            heroMetaEnriched: true,
-            heroMetaEnriching: false
-          });
-          return;
-        }
-        const enriched = await TmdbMetadataService.fetchEnrichment({
-          tmdbId,
-          contentType: itemType,
-          language: settings.language
-        });
-        if (!canCommitHero()) {
-          return;
-        }
-        const sourceHero = deferCommit ? hero : this.heroItem;
-        const mergedHero = enriched
-          ? {
-              ...sourceHero,
-              ...buildEnrichedTmdbItem(sourceHero, enriched, settings),
-              heroMetaEnriched: true,
-              heroMetaEnriching: false
-            }
-          : { ...sourceHero, heroMetaEnriched: true, heroMetaEnriching: false };
-        commitHero(mergedHero, { merge: true });
-      } catch (_error) {
-        commitHero({
-          ...(deferCommit ? hero : this.heroItem),
-          heroMetaEnriched: true,
-          heroMetaEnriching: false
-        });
-      }
+      return HomeScreen.enrichCurrentHeroAsync.call(this, hero, focusToken, { ...options, routeName: "folderDetail" });
     }
   };
 }

@@ -1,8 +1,8 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./searchScreen.js";
 
 export function createSearchScreenMethods01() {
   const {
+    searchPosterStyle,
     Router,
     ScreenUtils,
     watchedItemsRepository,
@@ -21,7 +21,8 @@ export function createSearchScreenMethods01() {
     t,
     getInputSelectionSnapshot,
     restoreInputSelection,
-    buildRowStateKey
+    buildRowStateKey,
+    getHomeTrackScrollLeft
   } = internals;
 
   return {
@@ -44,7 +45,7 @@ export function createSearchScreenMethods01() {
         const rowKey = String(rowNode.dataset.rowKey || "").trim();
         const track = rowNode.querySelector(".search-results-track");
         if (rowKey && track) {
-          rowScrollLeftByKey[rowKey] = Number(track.scrollLeft || 0);
+          rowScrollLeftByKey[rowKey] = getHomeTrackScrollLeft(track);
         }
       });
       const focused = this.container?.querySelector(".focusable.focused");
@@ -57,6 +58,7 @@ export function createSearchScreenMethods01() {
               stateKey: row.stateKey || buildRowStateKey(row, index)
             }))
           : [],
+        searchError: String(this.searchError || ""),
         focusZone: String(this.focusZone || "content"),
         lastContentFocus: this.lastContentFocus ? { ...this.lastContentFocus } : null,
         sidebarExpanded: Boolean(this.sidebarExpanded),
@@ -91,6 +93,7 @@ export function createSearchScreenMethods01() {
             stateKey: row.stateKey || buildRowStateKey(row, index)
           }))
         : [];
+      this.searchError = String(snapshot?.searchError || "");
       this.focusZone = String(snapshot?.focusZone || this.focusZone || "content");
       this.lastContentFocus = snapshot?.lastContentFocus ? { ...snapshot.lastContentFocus } : this.lastContentFocus || null;
       this.sidebarExpanded = Boolean(this.layoutPrefs?.modernSidebar && snapshot?.sidebarExpanded);
@@ -142,6 +145,7 @@ export function createSearchScreenMethods01() {
       });
     },
     async refreshWatchedTitleIds(items = null) {
+      const refreshToken = (this.watchedRefreshToken = (this.watchedRefreshToken || 0) + 1);
       const watchedItems = await watchedItemsRepository.getAll(5000).catch(() => []);
       const catalogItems = Array.isArray(items) ? items : (this.rows || []).flatMap((row) => (Array.isArray(row?.items) ? row.items : []));
       const projectedItems = await watchedTitleStateRepository
@@ -150,6 +154,10 @@ export function createSearchScreenMethods01() {
           limit: 5000
         })
         .catch(() => watchedItems);
+      // The first page may arrive before the history: the newest refresh knows more titles.
+      if (refreshToken !== this.watchedRefreshToken) {
+        return;
+      }
       const nextIds = buildWatchedTitleIdSet(projectedItems);
       const previousIds = this.watchedTitleIds;
       let changed = !previousIds || previousIds.size !== nextIds.size;
@@ -176,7 +184,7 @@ export function createSearchScreenMethods01() {
         const rowKey = String(rowNode.dataset.rowKey || "");
         const track = rowNode.querySelector(".search-results-track");
         if (rowKey && track) {
-          nextRowScroll[rowKey] = Number(track.scrollLeft || 0);
+          nextRowScroll[rowKey] = getHomeTrackScrollLeft(track);
         }
       });
       if (Object.keys(nextRowScroll).length) {
@@ -246,6 +254,12 @@ export function createSearchScreenMethods01() {
       const shouldUseRestoredState = Boolean(
         navigationContext?.restoredState && (!hasExplicitQuery || restoredQuery === String(params.query || "").trim())
       );
+      if (this.mode === "search" && !shouldUseRestoredState) {
+        this.pendingSearchToken = routeLoadToken;
+      }
+      if (!shouldUseRestoredState) {
+        this.watchedTitleIds = new Set();
+      }
       // Android composes the search surface before catalog and watched-state IO
       // completes. Paint the Smart TV shell now so the native input and sidebar
       // remain usable while the row request runs in the background.
@@ -260,17 +274,29 @@ export function createSearchScreenMethods01() {
         this.sidebarProfile = profile;
       });
 
+      // Android watches the history next to the content load: a slow tracking service
+      // only delays the badges.
+      void watchedTitleIdsPromise.then(() => {
+        if (
+          !shouldUseRestoredState &&
+          this.watchedBadgesDirty &&
+          this.rows.length &&
+          routeLoadToken === this.loadToken &&
+          Router.getCurrent() === "search"
+        ) {
+          this.updateResultsView();
+        }
+      });
       void (async () => {
         try {
+          if (!shouldUseRestoredState) {
+            await this.reloadRows();
+            return;
+          }
           await watchedTitleIdsPromise;
-          if (routeLoadToken !== this.loadToken || Router.getCurrent() !== "search") {
-            return;
-          }
-          if (shouldUseRestoredState) {
+          if (routeLoadToken === this.loadToken && Router.getCurrent() === "search") {
             this.requestRender();
-            return;
           }
-          await this.reloadRows();
         } catch (err) {
           if (routeLoadToken !== this.loadToken || Router.getCurrent() !== "search") {
             return;
@@ -283,7 +309,7 @@ export function createSearchScreenMethods01() {
     },
     renderLoading() {
       this.container.innerHTML = `
-          <div class="home-shell search-screen-shell${this.searchRouteEnterPending ? " search-route-enter" : ""}">
+          <div class="home-shell search-screen-shell${this.searchRouteEnterPending ? " search-route-enter" : ""}" style="${searchPosterStyle(this.layoutPrefs)}">
             ${renderRootSidebar({
               selectedRoute: "search",
               profile: this.sidebarProfile,
@@ -304,23 +330,36 @@ export function createSearchScreenMethods01() {
     async reloadRows() {
       const token = this.loadToken;
       const query = this.query;
+      this.searchError = "";
       let rows;
       if (this.mode === "search" && this.query.length >= 2) {
-        rows = await this.searchRows(query, {
-          token,
-          onRowsPublished: (rows) => {
-            if (token !== this.loadToken) return;
-            this.rows = rows;
-            this.resultsQuery = query;
-            this.updateResultsView();
+        this.pendingSearchToken = token;
+        this.syncSearchPending();
+        try {
+          rows = await this.searchRows(query, {
+            token,
+            onRowsPublished: (rows) => {
+              if (token !== this.loadToken) return;
+              this.rows = rows;
+              this.resultsQuery = query;
+              this.updateResultsView();
+            }
+          });
+        } catch (err) {
+          if (token === this.loadToken) {
+            this.searchError = t("search_error_load_addons_failed", {}, "Failed to load addons");
+            this.pendingSearchToken = null;
+            this.syncSearchPending();
           }
-        });
+          throw err;
+        }
       } else if (this.mode === "discover") {
         rows = await this.loadDiscoverRows();
       } else {
         rows = [];
       }
       if (token !== this.loadToken) return;
+      this.pendingSearchToken = null;
       this.rows = rows;
       this.resultsQuery = query;
       void this.refreshWatchedTitleIds().then(() => {
@@ -329,6 +368,39 @@ export function createSearchScreenMethods01() {
         }
       });
       this.updateResultsView();
+    },
+    /** Covers the typing debounce and the catalogs still answering, as on Android TV. */
+    isSearchPending() {
+      const isWaitingToRun = Boolean(this.inputSearchTimer) && String(this.query || "").trim().length >= 2;
+      return isWaitingToRun || (this.pendingSearchToken != null && this.pendingSearchToken === this.loadToken);
+    },
+    /** Adds or removes the skeleton rows without touching the input, the focus or the rows on screen. */
+    syncSearchPending() {
+      const content = this.container?.querySelector(".search-content");
+      const header = content?.querySelector(".search-header");
+      if (!header) return;
+      const pending = this.isSearchPending();
+      const skeletons = Array.from(content.querySelectorAll(".search-skeleton-row"));
+      if (pending === skeletons.length > 0) return;
+      if ((this.rows || []).length) {
+        if (pending) {
+          content.insertAdjacentHTML("beforeend", this.renderSkeletonRows(1));
+        } else {
+          skeletons.forEach((node) => node.remove());
+        }
+        return;
+      }
+      if (!this.isSearchInputEditingActive()) {
+        this.requestRender();
+        return;
+      }
+      while (header.nextSibling) {
+        header.nextSibling.remove();
+      }
+      content.insertAdjacentHTML("beforeend", this.renderRows());
+      ScreenUtils.indexFocusables(this.container);
+      this.buildNavigationModel();
+      this.bindActionEvents();
     },
     shouldPatchResultsWithoutReplacingInput() {
       return this.isSearchInputEditingActive() && !this.pendingAutoFocusResults;
@@ -444,6 +516,9 @@ export function createSearchScreenMethods01() {
             content.insertAdjacentHTML("beforeend", html);
           }
         });
+        if (this.isSearchPending()) {
+          content.insertAdjacentHTML("beforeend", this.renderSkeletonRows(1));
+        }
         if (this.watchedBadgesDirty) {
           this.updateRenderedResultBadges();
         }

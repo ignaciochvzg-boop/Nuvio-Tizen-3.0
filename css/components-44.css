@@ -407,7 +407,10 @@
 }
 
 .performance-constrained .player-loading-spinner.hidden .nuvio-loading-indicator-arc,
-.performance-constrained .player-loading-overlay.hidden .nuvio-loading-indicator-arc,
+.performance-constrained .player-loading-overlay.hidden .nuvio-loading-indicator-arc {
+  animation-play-state: paused !important;
+}
+
 .performance-constrained
   .detail-trailer-ready
   .detail-trailer-loading-spinner
@@ -440,7 +443,6 @@
 
 .performance-constrained .nuvio-route-slide-enter,
 .performance-constrained .home-route-content-enter,
-.performance-constrained .addons-route-enter,
 .performance-constrained .search-route-enter,
 .performance-constrained .library-route-enter,
 .performance-constrained .settings-route-enter,

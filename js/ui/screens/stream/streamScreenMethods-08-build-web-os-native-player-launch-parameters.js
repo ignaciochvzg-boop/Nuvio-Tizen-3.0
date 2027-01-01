@@ -1,7 +1,6 @@
 import { saveReusableStreamLink } from "../../../core/streams/streamLinkReuse.js";
 import { hasClearKeys } from "../../../core/streams/clearKeys.js";
 import { streamProviderHeader } from "../../../core/streams/streamOrdering.js";
-/* eslint-disable no-unused-vars */
 import * as internals from "./streamScreen.js";
 
 export function createStreamScreenMethods08() {
@@ -167,6 +166,8 @@ export function createStreamScreenMethods08() {
         ScreenUtils.indexFocusables(this.container, ".focusable:not([hidden])");
         if (this.focusState?.zone === "filter") {
           this.applyFocus();
+        } else {
+          this.revealSourceChip();
         }
       }
       if (filterReset || !this.renderedStreamListStable || this.renderedStreamListStreams !== this.streams) {

@@ -1,34 +1,3 @@
-.discover-subtitle {
-  max-width: 920px;
-  font-size: 22px;
-  line-height: 1.3;
-  color: var(--text-secondary);
-}
-
-.discover-summary-pill {
-  flex: 0 0 auto;
-  align-self: center;
-  min-height: 56px;
-  padding: 0 20px;
-  border-radius: 999px;
-  border: 1px solid rgba(var(--focus-color-rgb-legacy), 0.18);
-  background: rgba(var(--focus-color-rgb-legacy), 0.1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--text-color);
-}
-
-.discover-filters {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  position: relative;
-  z-index: 4;
-}
-
 .discover-filter-shell {
   position: relative;
 }
@@ -37,57 +6,14 @@
   z-index: 12;
 }
 
-.discover-meta-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-height: 16px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.discover-meta-dot {
-  color: var(--text-secondary);
-}
-
-.discover-results-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-}
-
-.discover-results-copy {
-  min-width: 0;
-}
-
-.discover-results-title {
-  font-size: 34px;
-  line-height: 1.1;
-  font-weight: 650;
-  color: var(--text-color);
-}
-
-.discover-results-subtitle {
-  margin-top: 6px;
-  font-size: 18px;
-  line-height: 1.35;
-  color: var(--text-secondary);
-}
-
-.discover-grid {
+.discover-grid.seeall-grid {
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(auto-fit, minmax(248px, 1fr));
-  justify-content: start;
-  gap: 16px 10px;
+  gap: 32px 20px;
   padding-bottom: 32px;
 }
 
 .discover-card {
-  width: 248px;
   scroll-margin-block: 12px;
   transition: transform 180ms ease;
 }
@@ -106,125 +32,6 @@
   box-shadow: none;
 }
 
-.discover-card-poster {
-  width: 100%;
-  height: 372px;
-  border-radius: 12px;
-  overflow: hidden;
-  background: var(--card-bg);
-  border: 2px solid transparent;
-  box-sizing: border-box;
-  transition:
-    transform 180ms ease,
-    border-color 180ms ease;
-}
-
-.discover-card.focused .discover-card-poster {
-  border-color: var(--secondary-color);
-  box-shadow: 0 0 0 2px var(--secondary-color);
-  transform: scale(1.02);
-  transform-origin: center center;
-}
-
-.discover-card-poster-image {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-/* 16:9 card for addon items with posterShape "landscape" and for Android's
-   Landscape Poster Mode. Fixed heights keep the old Tizen/iOS engines happy. */
-.discover-card.is-landscape .seeall-card-poster-wrap {
-  height: 140px;
-}
-
-.discover-grid.discover-grid-landscape {
-  grid-template-columns: repeat(auto-fill, minmax(372px, 1fr));
-}
-
-.discover-grid.discover-grid-landscape .discover-card {
-  width: 372px;
-}
-
-.discover-grid.discover-grid-landscape .discover-card.is-landscape .seeall-card-poster-wrap {
-  height: 209px;
-}
-
-.discover-card-poster-placeholder {
-  width: 100%;
-  height: 100%;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.01)),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0));
-}
-
-.discover-card-title {
-  margin-top: 0;
-  padding: 0;
-  font-size: 28px;
-  line-height: 1.2;
-  font-weight: 500;
-  color: var(--text-color);
-}
-
-.discover-card-body {
-  margin-top: 10px;
-  padding: 0 2px;
-}
-
-.discover-card-title {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.discover-card-meta {
-  margin-top: 6px;
-  font-size: 18px;
-  line-height: 1.3;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.discover-loading-state,
-.discover-empty-state {
-  min-height: 400px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  text-align: center;
-}
-
-.discover-loading-label {
-  font-size: 18px;
-  line-height: 24px;
-  color: var(--text-secondary);
-}
-
-.discover-empty-icon {
-  font-size: 80px;
-  line-height: 1;
-  color: var(--text-tertiary);
-}
-
-.discover-empty-title {
-  font-size: 34px;
-  line-height: 1.08;
-  font-weight: 650;
-}
-
-.discover-empty-copy {
-  max-width: 520px;
-  font-size: 20px;
-  line-height: 1.35;
-  color: var(--text-secondary);
-}
-
 @keyframes discoverMenuIn {
   from {
     opacity: 0;
@@ -233,6 +40,37 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+.search-skeleton-row {
+  margin-bottom: 16px;
+  pointer-events: none;
+}
+
+/* Android TV placeholderCardShimmer: a 600px band crossing each poster every 1.6s. */
+.search-skeleton-row .search-result-poster-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 600px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.07) 40%,
+    rgba(255, 255, 255, 0.13) 50%,
+    rgba(255, 255, 255, 0.07) 60%,
+    transparent
+  );
+  transform: translateX(-1000px);
+  animation: searchSkeletonShimmer 1.6s linear infinite;
+}
+
+@keyframes searchSkeletonShimmer {
+  to {
+    transform: translateX(2000px);
   }
 }
 
@@ -261,7 +99,7 @@
 .search-results-track {
   margin-top: 10px;
   display: flex;
-  gap: 16px;
+  gap: 32px;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 4px 64px 14px 48px;
@@ -279,8 +117,8 @@ body:not(.performance-constrained) .search-results-track {
 }
 
 .search-result-card {
-  flex: 0 0 248px;
-  width: 248px;
+  flex: 0 0 var(--home-poster-width, 252px);
+  width: var(--home-poster-width, 252px);
   border-radius: var(--home-poster-radius, 24px);
   background: transparent;
   border: none;
@@ -288,6 +126,17 @@ body:not(.performance-constrained) .search-results-track {
   scroll-margin-inline: 48px;
   transform-origin: center center;
   transition: transform 160ms ease;
+}
+
+/* Android ContentCard: a wide card is as wide as a poster is tall, a square is 170 dp. */
+.search-result-card.is-landscape {
+  --home-poster-width: 378px;
+  --home-poster-height: 212px;
+}
+
+.search-result-card.is-square {
+  --home-poster-width: 340px;
+  --home-poster-height: 340px;
 }
 
 .search-result-card.focused {
@@ -300,7 +149,7 @@ body:not(.performance-constrained) .search-results-track {
 .search-result-poster-wrap {
   position: relative;
   width: 100%;
-  height: 372px;
+  height: var(--home-poster-height, 378px);
   border: 2px solid transparent;
   border-radius: calc(var(--home-poster-radius, 24px) - 2px);
   overflow: hidden;
@@ -330,7 +179,7 @@ body:not(.performance-constrained) .search-result-card:not(.search-seeall-card):
   left: 0;
   z-index: 2;
   width: 100%;
-  height: 372px;
+  height: var(--home-poster-height, 378px);
   box-sizing: border-box;
   border: 2px solid var(--secondary-color);
   border-radius: calc(var(--home-poster-radius, 24px) - 2px);
@@ -381,16 +230,17 @@ body:not(.performance-constrained) .search-result-card.focused .search-result-po
 }
 
 .search-seeall-card {
-  flex: 0 0 248px;
-  width: 248px;
+  flex: 0 0 var(--home-poster-width, 252px);
+  width: var(--home-poster-width, 252px);
   height: auto;
   background: transparent;
   border: none;
 }
 
 .search-seeall-inner {
+  box-sizing: border-box;
   width: 100%;
-  height: 100%;
+  height: var(--home-poster-height, 378px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -455,6 +305,11 @@ body:not(.performance-constrained) .search-result-card.focused .search-result-po
   font-weight: 600;
   line-height: 1;
   letter-spacing: 1px;
+}
+
+/* ATV draws the built-in header transparent while the floating pill stands in its place. */
+.library-page-header.is-covered-by-pill {
+  visibility: hidden;
 }
 
 .library-page-source {

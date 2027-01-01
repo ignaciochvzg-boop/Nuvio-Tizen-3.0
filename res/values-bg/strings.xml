@@ -2505,7 +2505,6 @@
     <string name="supporters_error_api_http">Грешка в API за дарения: %1$d</string>
     <string name="sponsors_error_api_http">Грешка в API на спонсорите: %1$d</string>
     <string name="contributor_role_translator">Преводач</string>
-    <string name="contributor_role_maintainer">Поддържащ</string>
     <string name="network_error_empty_response_body">Празно тяло на отговора</string>
     <string name="network_error_unknown">Възникна неизвестна грешка</string>
     <string name="network_fast_error_script_path_missing">fast.com: пътят до скрипта не е намерен</string>
@@ -3685,4 +3684,6 @@
     <string name="mdblist_library_lists_summary">Показани са %1$d от %2$d</string>
     <string name="advanced_player_stats_hud">Наслагване на статистика за възпроизвеждане</string>
     <string name="advanced_player_stats_hud_subtitle">Показване на бутон в информацията за източника, за да се превключват показанията на процесора, паметта, буфера, битрейта и температурата в реално време по време на възпроизвеждане</string>
+    <string name="mdblist_ratings_credentials_subtitle">Използвайте вашия MDBList акаунт, свързан в Tracking, или въведете отделен API ключ за оценки.</string>
+    <string name="mdblist_ratings_connected_account">Използване на свързан акаунт</string>
 </resources>

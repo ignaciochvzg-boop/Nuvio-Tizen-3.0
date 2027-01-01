@@ -7,6 +7,7 @@ import { fetchSupabaseAuth } from "./supabaseAuthFetch.js";
 import { resetSyncBackoff } from "../sync/syncBackoffPolicy.js";
 import { PluginCodeStore } from "../../data/local/pluginCodeStore.js";
 import { HomeCatalogSnapshotStore } from "../../data/local/homeCatalogSnapshotStore.js";
+import { CollectionsStore } from "../../data/local/collectionsStore.js";
 import { ServerConfigurationStore } from "../../data/local/serverConfigurationStore.js";
 import {
   notifySessionTeardownHandlers,
@@ -643,6 +644,16 @@ class AuthManagerClass {
         }
       }
 
+      let collectionsDataCleared = true;
+      if (shouldClearAccountData && this.sessionGeneration === teardownGeneration) {
+        try {
+          collectionsDataCleared = (await CollectionsStore.clearAll()) !== false;
+        } catch (error) {
+          collectionsDataCleared = false;
+          console.warn("Collections reset failed during session teardown", error);
+        }
+      }
+
       if (!verify) {
         return true;
       }
@@ -664,6 +675,7 @@ class AuthManagerClass {
         sessionBackupCleared &&
         pluginDataCleared &&
         homeCatalogDataCleared &&
+        collectionsDataCleared &&
         accountDataVerified &&
         !SessionStore.accessToken &&
         !SessionStore.refreshToken &&
@@ -1063,61 +1075,6 @@ class AuthManagerClass {
       pollIntervalSeconds: Number(row.poll_interval_seconds || 3),
       legacy: false
     };
-  }
-
-  async pollTvLoginSession(code, deviceNonce) {
-    const res = await fetchSupabaseAuth("/rest/v1/rpc/poll_tv_login_session", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: publishableKey(),
-        Authorization: `Bearer ${SessionStore.accessToken || publishableKey()}`
-      },
-      body: JSON.stringify({
-        p_code: code,
-        p_device_nonce: deviceNonce
-      }),
-      signal: this.getSessionSignal()
-    });
-
-    if (!res.ok) throw new Error(await parseResponseError(res));
-
-    const data = await res.json();
-    return data?.[0] || null;
-  }
-
-  async exchangeTvLoginSession(code, deviceNonce) {
-    const generation = this.sessionGeneration;
-    const serverSwitchGeneration = this.serverSwitchGeneration;
-    const res = await fetchSupabaseAuth("/functions/v1/tv-logins-exchange", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: publishableKey(),
-        Authorization: `Bearer ${SessionStore.accessToken || publishableKey()}`
-      },
-      body: JSON.stringify({
-        code,
-        device_nonce: deviceNonce
-      }),
-      signal: this.getSessionSignal()
-    });
-
-    if (!res.ok) throw new Error(await parseResponseError(res));
-
-    const data = await res.json();
-    const accessToken = data?.accessToken || data?.access_token;
-    const refreshToken = data?.refreshToken || data?.refresh_token;
-    if (!accessToken || !refreshToken) {
-      throw new Error("QR exchange missing session tokens");
-    }
-    await this.commitAuthenticatedSession({
-      accessToken,
-      refreshToken,
-      expectedGeneration: generation,
-      expectedServerSwitchGeneration: serverSwitchGeneration
-    });
-    return data;
   }
 
   // ------------------------------------

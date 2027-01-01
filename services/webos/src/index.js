@@ -110,6 +110,8 @@ function ensureRuntimeStarted(force) {
     };
     console.error("[" + SERVICE_ID + "] failed to boot local media runtime:", error);
   } finally {
+    // The restart cooldown starts here: on slow TVs loading alone takes longer than it.
+    runtimeState.bootAtMs = Date.now();
     runtimeState.starting = false;
   }
 }
@@ -1590,6 +1592,81 @@ registerTorrentProxyCommands();
 registerEngineFsDiagnosticCommand();
 registerDevModeRenewalCommands(service);
 registerAppUpdateCommands(service);
+
+var playbackBuffer = require("./playbackBuffer");
+service.register("playbackBufferCreate", function (message) {
+  var payload = getMessagePayload(message);
+  probeLocalServerWithRecovery(function (status) {
+    if (!status || !status.port) {
+      respond(
+        message,
+        buildErrorPayload(
+          (runtimeState.error && runtimeState.error.message) || "Local media server unavailable"
+        )
+      );
+      return;
+    }
+    var session;
+    try {
+      session = playbackBuffer.createSession({
+        url: payload.url,
+        headers: payload.headers,
+        bufferMb: payload.bufferMb,
+        connections: payload.connections,
+        fallbackUrl: payload.fallbackUrl,
+        sourceType: payload.sourceType,
+        userAgent: payload.userAgent
+      });
+    } catch (error) {
+      respond(message, buildErrorPayload(error));
+      return;
+    }
+    if (!session || !session.id) {
+      respond(
+        message,
+        Object.assign(buildBasePayload(), {
+          returnValue: true,
+          enabled: false,
+          reason: (session && session.reason) || "unavailable",
+          requestedMb: Number(session && session.requestedMb) || 0,
+          bufferMb: 0
+        })
+      );
+      return;
+    }
+    respond(
+      message,
+      Object.assign(buildBasePayload(), {
+        returnValue: true,
+        enabled: true,
+        id: session.id,
+        path: session.path,
+        url: "http://127.0.0.1:" + status.port + session.path,
+        requestedMb: session.requestedMb,
+        bufferMb: session.bufferMb
+      })
+    );
+  });
+});
+service.register("playbackBufferStatus", function (message) {
+  var status = playbackBuffer.status(getMessagePayload(message).id);
+  respond(
+    message,
+    Object.assign(buildBasePayload(), { returnValue: true, active: Boolean(status) }, status)
+  );
+});
+
+service.register("playbackBufferStop", function (message) {
+  var payload = getMessagePayload(message);
+  var stopped = playbackBuffer.stop(payload.id);
+  respond(
+    message,
+    Object.assign(buildBasePayload(), {
+      returnValue: true,
+      stopped: stopped
+    })
+  );
+});
 
 var audioTranscode = require("./audioTranscode");
 service.register("audioTranscodeCreate", function (message) {

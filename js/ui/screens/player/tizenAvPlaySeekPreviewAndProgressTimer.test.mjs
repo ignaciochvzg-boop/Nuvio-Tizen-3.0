@@ -192,7 +192,10 @@ function createPlayerSeekHarness(controllerState = {}) {
       syncHtmlSubtitleClearance: () => {},
       buildPlayerSlowTickStateKey: () => "k",
       shouldRunPlayerSlowTick: () => false,
-      MediaServerScrobbleService: { update() {} }
+      MediaServerScrobbleService: { update() {} },
+      // REVISAR (fork Tizen 3): stub del guard fork `touchPlaybackProbe` que
+      // el archivo importa en su cabecera.
+      touchPlaybackProbe: () => {}
     }
   );
 

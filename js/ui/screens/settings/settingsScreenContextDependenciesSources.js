@@ -104,6 +104,14 @@ export { SupabaseApi } from "../../../data/remote/supabase/supabaseApi.js";
 
 export { Platform } from "../../../platform/index.js";
 
+export { WebOsPlaybackBuffer } from "../../../platform/webos/webosPlaybackBuffer.js";
+
+export {
+  DeviceLocalPlayerPreferences,
+  WEBOS_PARALLEL_CONNECTION_OPTIONS,
+  WEBOS_PLAYBACK_BUFFER_OPTIONS
+} from "../../../data/local/deviceLocalPlayerPreferences.js";
+
 export { TizenCapabilities } from "../../../platform/tizen/tizenCapabilities.js";
 
 export { isFastHorizontalNavigationEnabled } from "../../../platform/sharedKeys.js";

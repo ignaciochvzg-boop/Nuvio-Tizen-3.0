@@ -152,3 +152,27 @@ test("the legacy core-js bundle still polyfills the neighbours of the kept built
   assert.equal(runInNewContext(`typeof "".matchAll`, context), "function");
   assert.equal(runInNewContext(`" x ".trimStart() + "|" + " x ".trimEnd()`, context), "x | x");
 });
+
+test("the legacy bundle avoids unsupported MessagePort transfers on webOS 4", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const source = await readFile(path.join(rootDir, "dist", "core-js.legacy.bundle.js"), "utf8");
+  let transfers = 0;
+  class MessageChannel {
+    port1 = {
+      postMessage(_, list) {
+        if (list?.length) transfers++;
+      }
+    };
+    port2 = this.port1;
+  }
+  // REVISAR (sync 1.9.3): el fork compila el bundle legacy para Chromium 47,
+  // que ya trae DOMException nativo; core-js incluye solo el parche de stack
+  // que asume ese global. El sandbox vm de Node no lo define, así que se
+  // aporta un DOMException de navegador para ejecutar el bundle fielmente.
+  runInNewContext(source, {
+    MessageChannel,
+    structuredClone: undefined,
+    DOMException: globalThis.DOMException || class DOMException extends Error {}
+  });
+  assert.equal(transfers, 0);
+});

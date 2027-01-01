@@ -186,10 +186,7 @@ test("SupabaseApi 401 with invalid_grant lands in SESSION_EXPIRED keeping local 
       localStorage.getItem("mdbListAccounts"),
       JSON.stringify({ 1: { generation: "old" } })
     );
-    assert.equal(
-      localStorage.getItem("profiles"),
-      JSON.stringify([{ id: "1", name: "User" }])
-    );
+    assert.equal(localStorage.getItem("profiles"), JSON.stringify([{ id: "1", name: "User" }]));
     assert.equal(
       AuthManager.getSessionSignal()?.aborted,
       false,

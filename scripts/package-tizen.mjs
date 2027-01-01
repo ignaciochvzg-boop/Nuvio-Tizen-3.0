@@ -15,14 +15,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 const distDir = path.join(rootDir, "dist");
 const cacheDir = path.join(rootDir, ".cache");
-const stagingDir = path.join(cacheDir, "tizen-package");
-const signedOutputDir = path.join(cacheDir, "tizen-signed-output");
+// Sync 1.9.3: aislar el staging por proceso. Varias pruebas (test-route-chunks y
+// test-tizen-lean-package) invocan package-tizen.mjs en paralelo y compartir
+// .cache/tizen-package provocaba que una borrase/parcializase el bundle de la
+// otra (splitLegacyBundle sin wrapper IIFE).
+const stagingDir = path.join(cacheDir, `tizen-package-${process.pid}`);
+const signedOutputDir = path.join(cacheDir, `tizen-signed-output-${process.pid}`);
 const requireConfiguredRuntimeEnv = /^(1|true|yes|on)$/i.test(
   String(process.env.NUVIO_REQUIRE_LOCAL_PROPERTIES || "")
 );
 const requireFromRoot = createRequire(import.meta.url);
 
-const appName = "Nuvio TV";
+const appName = "Nuvio";
 const defaultTizenPackageId = "NuvioTV001";
 const defaultTizenAppId = "NuvioTV001.NuvioTV";
 const defaultWidgetUri = "https://nuvio.tv";
@@ -494,6 +498,10 @@ async function stageTizenPluginService() {
       path.join(stagingDir, "services/phone-config.cjs")
     ),
     cp(
+      path.join(rootDir, "services/lan-address.cjs"),
+      path.join(stagingDir, "services/lan-address.cjs")
+    ),
+    cp(
       path.join(rootDir, tizenPluginServiceSourceRelativePath),
       path.join(stagingDir, tizenPluginServiceSourceRelativePath)
     ),
@@ -541,6 +549,7 @@ async function stagePackage({
 
   await Promise.all([
     copyDistFolder("assets"),
+    copyDistFolder("chunks"),
     copyDistFolder("css"),
     copyDistFolder("res"),
     cp(path.join(distDir, "app.bundle.js"), path.join(stagingDir, "app.bundle.js")),
@@ -613,6 +622,7 @@ async function stagePackage({
   );
 
   await pruneCssFileForPlatform(path.join(stagingDir, "css", "bundle.css"), "tizen");
+  await pruneCssFileForPlatform(path.join(stagingDir, "css", "bundle-rtl.css"), "tizen");
   // webOS-only library; nothing in the Tizen package references it.
   await rm(path.join(stagingDir, "assets", "libs", "webOSTV.js"), { force: true });
   // Tizen 3.0 (Chromium 47) no tiene WebAssembly: estas piezas nunca se ejecutan.
@@ -630,6 +640,14 @@ async function stagePackage({
         rm(path.join(stagingDir, relativePath), { force: true })
       )
     );
+    // Tizen 3.0 (Chromium 47) no tiene WebAssembly ni module workers: JASSUB
+    // (libass, target Chrome 80 en upstream 1.9.3) nunca se carga porque
+    // isJassubSupported() devuelve false y Subtítulos ASS usa ass.js. Se quita
+    // del paquete como en package-webos/stage-vega para no meter WASM.
+    await rm(path.join(stagingDir, "assets", "libs", "jassub"), {
+      recursive: true,
+      force: true
+    });
   }
   if (includeEngineFsService) {
     await stageTizenEngineFsService();
@@ -929,6 +947,8 @@ function requiredTizenServiceFiles({
           tizenEngineFsServiceRelativePath,
           `${tizenEngineFsRuntimeDirRelativePath}/media-http.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/tizen-media-runtime-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/enginefs-upload-speed-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/enginefs-seeds-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/playback-proxy-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/usenet-nzb-selection-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/usenet-provider-test-patch.cjs`,
@@ -940,6 +960,7 @@ function requiredTizenServiceFiles({
           `${tizenEngineFsRuntimeDirRelativePath}/playback-http2-fallback-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/playback-connection-reuse-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/playback-redirect-pinning-patch.cjs`,
+          `${tizenEngineFsRuntimeDirRelativePath}/playback-url-encoding-patch.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/tx3g-subtitle-parser.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/tx3g-subtitle-service.cjs`,
           `${tizenEngineFsRuntimeDirRelativePath}/embedded-text-subtitle-parser.cjs`,
@@ -1010,6 +1031,8 @@ async function assertTizenServicePackage(
     const runtimeSource = runtimeEntry ? await runtimeEntry.async("string") : "";
     for (const marker of [
       "/* NUVIO_CACHE_ROUTES */",
+      "/* NUVIO_ENGINEFS_UPLOAD_SPEED */",
+      "/* NUVIO_ENGINEFS_SEEDS */",
       "/* NUVIO_USENET_NZB_SELECTION */",
       "/* NUVIO_USENET_PROVIDER_TEST */",
       "/* NUVIO_USENET_STATS */",

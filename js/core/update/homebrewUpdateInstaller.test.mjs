@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseWebosPackage } from "./appUpdateService.js";
+import { getLatestAppUpdate, parseWebosPackage } from "./appUpdateService.js";
 import { hasHomebrewChannel, resolveHomebrewInstaller } from "./homebrewUpdateInstaller.js";
 
 const HASH = "ab".repeat(32);
@@ -25,6 +25,51 @@ test("the package needs the exact asset, a checksum and an official URL", () => 
   assert.equal(parse({ name: "NuvioTV-webOS-1.5.3.ipk" }), null);
   assert.equal(parse({ browser_download_url: "https://example.com/x.ipk" }), null);
   assert.equal(parseWebosPackage({}, "1.5.4"), null);
+});
+
+test("a 1280x720 graphics plane takes only the Full HD package", () => {
+  const asset = (name) => ({
+    name,
+    browser_download_url: `https://github.com/NuvioMedia/NuvioTVSmart/releases/download/1.9.0/${name}`,
+    digest: `sha256:${HASH}`
+  });
+  const uhd = asset("NuvioTV-webOS-1.9.0.ipk");
+  const fullHd = asset("NuvioTV-webOS-FullHD-1.9.0.ipk");
+  const urlFor = (...assets) => parseWebosPackage({ assets }, "1.9.0")?.url;
+  assert.equal(urlFor(uhd, fullHd), uhd.browser_download_url);
+  globalThis.__NUVIO_WEBOS_UI_PLANE__ = { width: 1280, height: 720, scale: 2 / 3 };
+  try {
+    assert.equal(urlFor(uhd, fullHd), fullHd.browser_download_url);
+    assert.equal(urlFor(uhd), undefined);
+  } finally {
+    delete globalThis.__NUVIO_WEBOS_UI_PLANE__;
+  }
+});
+
+test("webOS announces a release only once the package for this TV is uploaded", async () => {
+  const asset = (name) => ({
+    name,
+    browser_download_url: `https://github.com/NuvioMedia/NuvioTVSmart/releases/download/1.9.0/${name}`,
+    digest: `sha256:${HASH}`
+  });
+  const uhd = asset("NuvioTV-webOS-1.9.0.ipk");
+  const fullHd = asset("NuvioTV-webOS-FullHD-1.9.0.ipk");
+  const check = (...assets) =>
+    getLatestAppUpdate({
+      currentVersion: "1.8.2",
+      platform: "webos",
+      fetchImpl: async () => ({ ok: true, json: async () => ({ tag_name: "1.9.0", assets }) })
+    });
+  assert.equal(await check(), null);
+  assert.equal(await check({ ...uhd, digest: null }), null);
+  assert.equal((await check(uhd)).webosPackage.url, uhd.browser_download_url);
+  globalThis.__NUVIO_WEBOS_UI_PLANE__ = { width: 1280, height: 720, scale: 2 / 3 };
+  try {
+    assert.equal(await check(uhd), null);
+    assert.equal((await check(uhd, fullHd)).webosPackage.url, fullHd.browser_download_url);
+  } finally {
+    delete globalThis.__NUVIO_WEBOS_UI_PLANE__;
+  }
 });
 
 test("every other setup keeps the installer prompt", async () => {
@@ -88,4 +133,27 @@ test("a failed install rejects and cancels the subscription", async () => {
   const installer = await resolveHomebrewInstaller(update, { platform: webos, luna, appId });
   await assert.rejects(installer.install(), /checksum/);
   assert.equal(cancelled, true);
+});
+
+test("the packaged resolution wins over viewport measurements during updates", () => {
+  const assets = ["", "FullHD-"].map((suffix) => {
+    const name = `NuvioTV-webOS-${suffix}1.9.0.ipk`;
+    return {
+      name,
+      browser_download_url: `https://github.com/NuvioMedia/NuvioTVSmart/releases/download/1.9.0/${name}`,
+      digest: `sha256:${HASH}`
+    };
+  });
+  try {
+    globalThis.__NUVIO_WEBOS_RESOLUTION__ = "1280x720";
+    assert.equal(parseWebosPackage({ assets }, "1.9.0").url, assets[1].browser_download_url);
+    assert.equal(parseWebosPackage({ assets: [assets[0]] }, "1.9.0"), null);
+    globalThis.__NUVIO_WEBOS_RESOLUTION__ = "1920x1080";
+    globalThis.__NUVIO_WEBOS_UI_PLANE__ = { width: 1280, height: 720 };
+    assert.equal(parseWebosPackage({ assets }, "1.9.0").url, assets[0].browser_download_url);
+    assert.equal(parseWebosPackage({ assets: [assets[1]] }, "1.9.0"), null);
+  } finally {
+    delete globalThis.__NUVIO_WEBOS_RESOLUTION__;
+    delete globalThis.__NUVIO_WEBOS_UI_PLANE__;
+  }
 });

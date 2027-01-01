@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 
 export function createPlayerScreenMethods40() {
@@ -63,6 +62,11 @@ export function createPlayerScreenMethods40() {
           localMediaTracksRepository.getTracks(probeUrl, { filename: this.getCurrentStreamFilenameHint() })
         ]);
         if (requestToken !== this.embeddedSubtitleLoadToken) {
+          return;
+        }
+
+        // A failed read also returns no tracks: keep the ones already known.
+        if (!tracks.length && preserveExistingTracks) {
           return;
         }
 
@@ -186,8 +190,14 @@ export function createPlayerScreenMethods40() {
       const embeddedSubtitleByNativeIndex = new Map();
       const embeddedSubtitleByEmbeddedIndex = new Map();
 
+      // nativeTrackIndex assumes webOS leaves out the tracks it cannot decode. When the
+      // TV lists every track, the positions are the container ones.
+      const useSourceOrder =
+        Environment.isWebOS() &&
+        !PlayerController.webOsDtsAudioState?.id &&
+        this.getVideoAudioTrackList()?.length === this.embeddedAudioTracks?.length;
       (this.embeddedAudioTracks || []).forEach((track, index) => {
-        const nativeTrackIndex = Number(track?.nativeTrackIndex);
+        const nativeTrackIndex = useSourceOrder ? index : Number(track?.nativeTrackIndex);
         const embeddedTrackIndex = Number(track?.embeddedTrackIndex);
         if (Number.isFinite(nativeTrackIndex) && nativeTrackIndex >= 0) {
           embeddedAudioByNativeIndex.set(nativeTrackIndex, track);

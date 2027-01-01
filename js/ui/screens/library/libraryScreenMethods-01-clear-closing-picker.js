@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./libraryScreen.js";
 
 export function createLibraryScreenMethods01() {
@@ -107,6 +106,11 @@ export function createLibraryScreenMethods01() {
         }
         this.pendingHydrationState = null;
         this.updateRenderedLibraryContent(nextState, { preservePickerRow: false });
+        return;
+      }
+
+      // An open options menu draws the page again when it closes.
+      if (change?.reason === "watchedTitleProjection" && this.posterOptionsController?.dialog) {
         return;
       }
 

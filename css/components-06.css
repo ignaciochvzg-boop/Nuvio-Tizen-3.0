@@ -256,6 +256,14 @@
   transform: scale(1.1);
 }
 
+/* TV Material3 disabled: surfaceVariant and onSurface at 40% */
+
+.nuvio-dialog-button:disabled {
+  background: rgba(45, 45, 45, 0.4);
+  color: rgba(255, 255, 255, 0.4);
+  cursor: default;
+}
+
 /* Danger unfocused: dark red bg */
 
 .nuvio-dialog-button.nuvio-dialog-button-danger {
@@ -275,36 +283,114 @@
   max-height: min(86vh, 900px);
 }
 
-.poster-list-picker-actions {
-  gap: 20px;
-  max-height: 600px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  margin: 0 -56px;
-  padding: 2px 56px;
-  scroll-padding: 12px;
+.poster-list-picker-dialog-panel.is-split {
+  padding: 64px; /* ATV 32dp */
 }
 
-.poster-list-picker-actions::-webkit-scrollbar {
+.poster-list-picker-actions {
+  min-height: 0;
+}
+
+.poster-list-picker-body {
+  display: flex;
+  min-height: 0;
+  max-height: 600px; /* ATV 300dp */
+}
+
+.poster-list-picker-divider {
+  flex: 0 0 auto;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.poster-list-picker-sources {
+  display: flex;
+  flex: 0 0 480px; /* ATV 240dp */
+  flex-direction: column;
+  gap: 20px;
+  margin-right: 32px;
+  padding: 8px 0;
+}
+
+[dir="rtl"] .poster-list-picker-sources {
+  margin-right: 0;
+  margin-left: 32px;
+}
+
+/* The padding leaves room for the focused button's scale inside the clipped list. */
+.poster-list-picker-lists {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin: 0 -48px;
+  padding: 8px 48px;
+}
+
+.is-split .poster-list-picker-lists {
+  margin: 0 -56px;
+  padding: 8px 56px;
+}
+
+.poster-list-picker-lists::-webkit-scrollbar {
   width: 8px;
 }
 
-.poster-list-picker-actions::-webkit-scrollbar-thumb {
+.poster-list-picker-lists::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.18);
   border-radius: 999px;
+}
+
+.nuvio-dialog-button.poster-list-picker-source-button {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.nuvio-dialog-button.poster-list-picker-source-button.is-active {
+  font-weight: 600;
+}
+
+.nuvio-dialog-button.poster-list-picker-source-button.is-active:not(.focused) {
+  background: var(--focus-bg);
+}
+
+.poster-list-picker-source-button > span {
+  max-width: 100%;
+}
+
+.poster-list-picker-source-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 24px; /* ATV bodySmall 12sp */
+  line-height: 32px;
+  font-weight: 400;
+  opacity: 0.72;
+}
+
+.poster-list-picker-source-summary:empty {
+  display: none;
 }
 
 /* Android PosterListPickerDialog: same card colour either way; a saved list
    gets a semibold name and a trailing 20dp check with a 12dp gap. */
 .nuvio-dialog-button.poster-list-picker-list-button {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 19px;
 }
 
 .nuvio-dialog-button.poster-list-picker-list-button .nuvio-dialog-button-label {
   flex: 1 1 auto;
-  text-align: left;
+  text-align: start;
 }
 
 .nuvio-dialog-button.poster-list-picker-list-button.selected .nuvio-dialog-button-label {
@@ -349,23 +435,10 @@
 
 .nuvio-dialog-button.poster-list-picker-save-button {
   align-self: flex-end;
+  flex: 0 0 auto;
   width: auto;
   min-width: 160px;
   text-align: center;
-  margin-top: 30px;
-  position: relative;
-}
-
-.nuvio-dialog-button.poster-list-picker-save-button::before {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: -24px;
-  width: calc(52vw - 96px);
-  max-width: calc(100vw - 192px);
-  height: 2px;
-  background: rgba(255, 255, 255, 0.08);
-  pointer-events: none;
 }
 
 .nuvio-dialog-button.poster-list-picker-save-button.focused {
@@ -373,43 +446,6 @@
 }
 
 /* ─── Legacy profile-specific dialog aliases (kept for compat) ─── */
-
-.profile-dialog {
-  width: min(92vw, 500px);
-  padding: 34px 34px 28px;
-  box-sizing: border-box;
-}
-
-.profile-dialog-small {
-  width: min(92vw, 420px);
-}
-
-.profile-dialog-medium {
-  width: min(92vw, 500px);
-}
-
-.profile-dialog-title {
-  font-size: 32px;
-  line-height: 1.16;
-  font-weight: 700;
-  color: var(--text-color);
-  text-align: center;
-}
-
-.profile-dialog-subtitle {
-  margin: 16px 0 0;
-  font-size: 18px;
-  line-height: 1.45;
-  color: var(--text-secondary);
-  text-align: center;
-}
-
-.profile-dialog-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-top: 26px;
-}
 
 .profile-dialog-button {
   width: 100%;
@@ -421,20 +457,6 @@
   font-size: 17px;
   line-height: 1.2;
   font-weight: 600;
-}
-
-.profile-dialog-button-danger {
-  background: var(--error-bg);
-  color: var(--error-color);
-}
-
-.profile-dialog-button-danger.focused {
-  background: var(--error-bg);
-  border-color: var(--error-color);
-  color: #fff;
-  box-shadow:
-    inset 0 0 0 1px var(--error-color),
-    0 0 0 1px rgba(var(--focus-color-rgb-legacy), 0.28);
 }
 
 .content-poster {
@@ -456,19 +478,6 @@
 img:not([src]),
 img.placeholder {
   content: url("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
-}
-
-.featured-backdrop {
-  width: 100%;
-  max-height: 220px;
-  object-fit: cover;
-  border-radius: 6px;
-  margin-bottom: 10px;
-  opacity: 0.92;
-}
-
-.home-loading {
-  margin: 40px;
 }
 
 .home-loading-state {
@@ -506,61 +515,139 @@ img.placeholder {
 }
 
 /* The arc above animates stroke-dash data on the main thread, so it freezes
-   while Home mounts. A pre-rendered strip of the same Android frames scrolls
+   while Home mounts or the player seeks. A pre-rendered sheet of the same Android frames scrolls
    with a transform, which the compositor keeps moving through that task. */
-.home-loading-spinner.has-loader-sprite {
+.nuvio-loading-indicator.has-loader-sprite {
   overflow: hidden;
 }
 
-.home-loading-spinner.has-loader-sprite .nuvio-loading-indicator-svg {
+.nuvio-loading-indicator.has-loader-sprite .nuvio-loading-indicator-svg {
   opacity: 0;
 }
 
-.home-loading-spinner.has-loader-sprite .nuvio-loading-indicator-arc {
+.nuvio-loading-indicator.has-loader-sprite .nuvio-loading-indicator-arc {
   animation: none;
 }
 
-/* The strip is 120 frames wide and the 96px box clips it, so translating it
-   swaps frames without moving the loader itself. */
-.home-loading-spinner.has-loader-sprite::before {
+/* The sheet holds 12 frames per row and the 96px box clips it, so translating
+   it swaps frames without moving the loader itself. Each keyframe pair walks
+   one row. */
+.nuvio-loading-indicator.has-loader-sprite::before {
   content: "";
   position: absolute;
   top: 0;
   left: 0;
-  width: calc(96px * 120);
-  height: 96px;
+  width: 1152px;
+  height: 960px;
   background-image: var(--loader-sprite);
   background-repeat: no-repeat;
-  background-size: calc(96px * 120) 96px;
-  animation: homeLoadingSprite 2000ms steps(120) infinite;
+  background-size: 1152px 960px;
+  animation: homeLoadingSprite 2000ms steps(12) infinite;
   animation-delay: var(--loader-sprite-delay, 0ms);
   will-change: transform;
 }
 
 @keyframes homeLoadingSprite {
-  from {
-    transform: translateX(0);
+  0% {
+    transform: translate(0, 0);
   }
-  to {
-    transform: translateX(calc(-96px * 120));
+  9.9999% {
+    transform: translate(-1152px, 0);
+  }
+  10% {
+    transform: translate(0, -96px);
+  }
+  19.9999% {
+    transform: translate(-1152px, -96px);
+  }
+  20% {
+    transform: translate(0, -192px);
+  }
+  29.9999% {
+    transform: translate(-1152px, -192px);
+  }
+  30% {
+    transform: translate(0, -288px);
+  }
+  39.9999% {
+    transform: translate(-1152px, -288px);
+  }
+  40% {
+    transform: translate(0, -384px);
+  }
+  49.9999% {
+    transform: translate(-1152px, -384px);
+  }
+  50% {
+    transform: translate(0, -480px);
+  }
+  59.9999% {
+    transform: translate(-1152px, -480px);
+  }
+  60% {
+    transform: translate(0, -576px);
+  }
+  69.9999% {
+    transform: translate(-1152px, -576px);
+  }
+  70% {
+    transform: translate(0, -672px);
+  }
+  79.9999% {
+    transform: translate(-1152px, -672px);
+  }
+  80% {
+    transform: translate(0, -768px);
+  }
+  89.9999% {
+    transform: translate(-1152px, -768px);
+  }
+  90% {
+    transform: translate(0, -864px);
+  }
+  100% {
+    transform: translate(-1152px, -864px);
   }
 }
 
-/* Constrained and legacy TVs get half the frames, so the strip is half as
-   wide and half the decoded texture. */
-.home-loading-spinner.has-loader-sprite.has-loader-sprite-60::before {
-  width: calc(96px * 60);
-  background-size: calc(96px * 60) 96px;
-  animation: homeLoadingSprite60 2000ms steps(60) infinite;
-  animation-delay: var(--loader-sprite-delay, 0ms);
+/* Constrained and legacy TVs get half the frames, so the sheet has half the
+   rows and half the decoded texture. */
+.nuvio-loading-indicator.has-loader-sprite.has-loader-sprite-60::before {
+  height: 480px;
+  background-size: 1152px 480px;
+  animation-name: homeLoadingSprite60;
 }
 
 @keyframes homeLoadingSprite60 {
-  from {
-    transform: translateX(0);
+  0% {
+    transform: translate(0, 0);
   }
-  to {
-    transform: translateX(calc(-96px * 60));
+  19.9999% {
+    transform: translate(-1152px, 0);
+  }
+  20% {
+    transform: translate(0, -96px);
+  }
+  39.9999% {
+    transform: translate(-1152px, -96px);
+  }
+  40% {
+    transform: translate(0, -192px);
+  }
+  59.9999% {
+    transform: translate(-1152px, -192px);
+  }
+  60% {
+    transform: translate(0, -288px);
+  }
+  79.9999% {
+    transform: translate(-1152px, -288px);
+  }
+  80% {
+    transform: translate(0, -384px);
+  }
+  100% {
+    transform: translate(-1152px, -384px);
   }
 }
 

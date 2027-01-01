@@ -185,7 +185,12 @@ function compactRow(row = {}, maxItemsPerRow = MAX_ITEMS_PER_ROW) {
   if (!Array.isArray(items) || !items.length) return null;
   // Keep the whole catalog descriptor (type, skip settings...): a row painted
   // from disk must render exactly like the network row that replaces it.
-  const { result: _result, loadingItems: _loadingItems, ...descriptor } = row;
+  const {
+    result: _result,
+    loadingItems: _loadingItems,
+    retryPending: _retryPending,
+    ...descriptor
+  } = row;
   return {
     ...cloneJson(descriptor),
     result: {

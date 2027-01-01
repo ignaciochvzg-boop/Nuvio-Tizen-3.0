@@ -9,6 +9,7 @@ const fixtures = {
   renderRootSidebar: () => "",
   bindRootSidebarEvents() {},
   escapeHtml: String,
+  searchPosterStyle: () => "",
   Router: { getCurrent: () => "search" },
   t: (_key, _params, fallback) => fallback
 };
@@ -50,7 +51,7 @@ function screen(query = "alien") {
     rows: [],
     navModel: { rows: [] },
     focusZone: "content",
-    container: { querySelector: () => input },
+    container: { querySelector: (selector) => (selector === ".search-content" ? null : input) },
     input,
     keyboardOpen: true,
     renders: 0,

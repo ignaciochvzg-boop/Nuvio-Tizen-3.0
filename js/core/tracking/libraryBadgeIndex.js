@@ -49,8 +49,9 @@ export function libraryBadgeEnabled() {
   return LayoutPreferences.get().showLibraryBadge !== false;
 }
 
-export function isItemInLibrary(item = {}) {
-  if (!libraryBadgeEnabled()) {
+// A render batch passes the setting it already read: every read clones the preferences.
+export function isItemInLibrary(item = {}, badgeEnabled = libraryBadgeEnabled()) {
+  if (!badgeEnabled) {
     return false;
   }
   const ids = readIndex();

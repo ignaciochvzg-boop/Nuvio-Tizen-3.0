@@ -1,3 +1,4 @@
+import { syncClassicFocusGradient } from "./classicFocusGradient.js";
 import { ensureHeroMdbListRatings } from "./homeHeroMdbListLoad.js";
 import { registerHomeDomNodes } from "./homeDomUpdate.js";
 import { createHeroDescriptionAutoScroller } from "./heroDescriptionAutoScroll.js";
@@ -8,7 +9,6 @@ const HERO_DESCRIPTION_SCROLL_POLL_MS = 120;
 
 export function createHomeScreenMethods05() {
   const {
-    getTvHeroTransitionMode,
     focusWithoutAutoScroll,
     setLegacySidebarExpanded,
     HOME_LEGACY_HERO_BACKDROP_CROSSFADE_MS,
@@ -44,6 +44,10 @@ export function createHomeScreenMethods05() {
       if (!display) {
         return;
       }
+      // The pending pass already moved the id to the new title, so its class tells.
+      const showsNewTitle =
+        this.layoutMode === "modern" &&
+        (heroNode.dataset.itemId !== String(hero?.id || "") || heroNode.classList.contains("is-hero-meta-enriching"));
       heroNode.dataset.itemId = hero?.id || "";
       heroNode.dataset.itemType = hero?.type || "movie";
       heroNode.dataset.itemTitle = hero?.name || "Untitled";
@@ -51,21 +55,28 @@ export function createHomeScreenMethods05() {
       heroNode.classList.remove("is-hero-focus-pending");
       const heroCrossfadeMs =
         this.layoutMode === "modern" ? HOME_MODERN_HERO_BACKDROP_CROSSFADE_MS : HOME_LEGACY_HERO_BACKDROP_CROSSFADE_MS;
-      const heroTransitionMode = getTvHeroTransitionMode();
+
+      const indicators = heroNode.querySelector(".home-hero-indicators");
+      if (indicators) {
+        indicators.innerHTML = buildHeroIndicators(this.heroCandidates, hero);
+      }
+
+      // Android's pending hero scene carries no preview: the previous backdrop,
+      // copy and logo stay frozen (and the copy hidden by the enriching class)
+      // until the single enriched result arrives. Touching them here would
+      // fetch the raw artwork/logo and paint intermediate metadata.
+      if (hero?.heroMetaEnriching) {
+        if (indicators) {
+          registerHomeDomNodes([indicators]);
+        }
+        return;
+      }
 
       const backdrop = heroNode.querySelector(".home-hero-backdrop:not(.home-hero-backdrop-transition-ghost)");
       if (backdrop) {
         const src = display.backdrop || "";
         if (backdrop instanceof HTMLImageElement) {
-          const shouldFreezeBackdrop =
-            Boolean(hero?.heroMetaEnriching) && String(backdrop.heroBackdropCanvasSrc || backdrop.getAttribute("src") || "").trim();
-          if (!shouldFreezeBackdrop) {
-            animateHeroBackdropSwap(backdrop, src, display.title || "featured", heroCrossfadeMs, {
-              transitionMode: heroTransitionMode
-            });
-          } else {
-            backdrop.setAttribute("alt", "");
-          }
+          animateHeroBackdropSwap(backdrop, src, display.title || "featured", heroCrossfadeMs);
         } else if (src) {
           if (typeof document?.createElement === "function" && backdrop.parentNode) {
             const img = document.createElement("img");
@@ -75,9 +86,7 @@ export function createHomeScreenMethods05() {
             img.setAttribute("fetchpriority", "high");
             backdrop.parentNode.replaceChild(img, backdrop);
             registerHomeDomNodes([img]);
-            animateHeroBackdropSwap(img, src, display.title || "featured", heroCrossfadeMs, {
-              transitionMode: heroTransitionMode
-            });
+            animateHeroBackdropSwap(img, src, display.title || "featured", heroCrossfadeMs);
           } else {
             backdrop.setAttribute("src", src);
             backdrop.setAttribute("alt", "");
@@ -97,13 +106,17 @@ export function createHomeScreenMethods05() {
         titleNode.classList.toggle("is-hidden", Boolean(display.logo) || !hasTitleText);
       }
 
-      const logoNode = heroNode.querySelector(".home-hero-logo:not(.home-hero-logo-transition-ghost)");
+      let logoNode = heroNode.querySelector(".home-hero-logo:not(.home-hero-logo-transition-ghost)");
+      // Like Android's AsyncImage, the previous title's logo goes at once: it must
+      // not stay next to the new text until the new logo has loaded.
+      if (logoNode && showsNewTitle && (logoNode.heroLogoSourceUrl || logoNode.getAttribute("src")) !== display.logo) {
+        logoNode.remove();
+        logoNode = null;
+      }
       const brandNode = heroNode.querySelector(".home-hero-brand");
       if (display.logo) {
         if (logoNode) {
-          animateHeroLogoSwap(logoNode, display.logo, display.title || "logo", heroCrossfadeMs, {
-            transitionMode: heroTransitionMode
-          });
+          animateHeroLogoSwap(logoNode, display.logo, display.title || "logo", heroCrossfadeMs);
         } else if (brandNode) {
           const insertedLogo = document.createElement("img");
           insertedLogo.className = "home-hero-logo";
@@ -116,9 +129,7 @@ export function createHomeScreenMethods05() {
           // The logo belongs to the rendered hero, unlike temporary transition
           // ghosts. Let incremental refreshes reuse or remove it.
           registerHomeDomNodes([insertedLogo]);
-          animateHeroLogoSwap(insertedLogo, display.logo, display.title || "logo", heroCrossfadeMs, {
-            transitionMode: heroTransitionMode
-          });
+          animateHeroLogoSwap(insertedLogo, display.logo, display.title || "logo", heroCrossfadeMs);
         }
       } else if (logoNode) {
         logoNode.remove();
@@ -176,10 +187,6 @@ export function createHomeScreenMethods05() {
       this.scheduleHomeTruncationUpdate({ scope: heroNode });
       this.syncCollectionHeroMedia(hero);
 
-      const indicators = heroNode.querySelector(".home-hero-indicators");
-      if (indicators) {
-        indicators.innerHTML = buildHeroIndicators(this.heroCandidates, hero);
-      }
       // These nodes were replaced outside the incremental renderer. Register
       // their new children so the next refresh replaces them instead of appending.
       registerHomeDomNodes(
@@ -404,6 +411,7 @@ export function createHomeScreenMethods05() {
       this.setCurrentFocusedNode(target);
       this.focusWithoutAutoScroll(target, { suppressDelegatedFocus });
       this.scheduleHomeLazyImageHydration(target);
+      syncClassicFocusGradient(this, target);
       return target;
     },
     markUserInteractionSinceHomePaint() {

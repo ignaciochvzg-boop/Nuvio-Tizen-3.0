@@ -23,6 +23,8 @@ export function createHomeScreenMethods18() {
         return false;
       }
       this.refreshPendingHomeTrailerCleanup();
+      this.completeHomeRowsAround?.(target);
+      this.endedHeroTrailerKey = "";
       this.homeRowWindow?.ensureReady(target);
       const focusStart = HOME_PERF_DEBUG ? homePerfNow() : 0;
       const scrollAdjustments = this.getExpandedPosterScrollAdjustments(current, target, direction);
@@ -165,6 +167,22 @@ export function createHomeScreenMethods18() {
       });
       return true;
     },
+    // Android: Back past the first card of a row returns to it. Grid posters (.home-grid-track) are not rows.
+    focusRowStart() {
+      const current = this.getCurrentFocusedNode();
+      const track = current?.closest?.(".home-track");
+      if (!track || !(Number(current.dataset.navCol || 0) > 0)) {
+        return false;
+      }
+      const target = this.navModel?.rows?.[Number(current.dataset.navRow || 0)]?.[0] || null;
+      if (!target || target === current) {
+        return false;
+      }
+      // Android jumps there (scrollToItem), however far the card is.
+      this.cancelScrollAnimation(track, "x");
+      track.scrollLeft = 0;
+      return this.focusNode(current, target, "left");
+    },
     buildNavigationModel() {
       const sidebar = this.layoutPrefs?.modernSidebar
         ? Array.from(this.container?.querySelectorAll(".modern-sidebar-panel .focusable") || [])
@@ -298,6 +316,8 @@ export function createHomeScreenMethods18() {
       const rowKeys = Object.entries(state?.trackStates || {})
         .filter(([, scrollLeft]) => Number(scrollLeft) > 0)
         .map(([rowKey]) => rowKey);
+      this.completeHomeRows?.([...rowKeys, String(state?.rowKey || "")]);
+      this.scheduleHomeRowCompletion?.();
       this.homeRowWindow?.ensureRowKeysReady([...rowKeys, state?.rowKey]);
     },
     syncHomeRowWindow() {

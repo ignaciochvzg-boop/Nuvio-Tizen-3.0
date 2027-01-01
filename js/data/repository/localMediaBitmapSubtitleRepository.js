@@ -48,7 +48,7 @@ async function requestTizenBitmapSubtitleWindow({ url, trackNumber, startSeconds
   const capabilities = TizenCapabilities.get();
   if (
     (capabilities.tizenVersionKnown && capabilities.tizenMajorVersion < 4) ||
-    !capabilities.supportsWebService
+    !capabilities.engineFsServicePackaged
   ) {
     throw new Error("Tizen bitmap subtitles are not supported on this TV");
   }
@@ -58,7 +58,13 @@ async function requestTizenBitmapSubtitleWindow({ url, trackNumber, startSeconds
     "Tizen bitmap subtitle service start timed out"
   );
   if (service?.status !== "success") {
-    throw new Error(service?.detail || "Tizen bitmap subtitle service unavailable");
+    const detail = service?.detail || "Tizen bitmap subtitle service unavailable";
+    // The TV reports no service support and the start failed too: "not supported" stops the retries.
+    throw new Error(
+      capabilities.supportsWebService
+        ? detail
+        : `Tizen bitmap subtitles are not supported on this TV: ${detail}`
+    );
   }
 
   const endpoint = getTizenBitmapSubtitleServiceUrl();
@@ -125,7 +131,8 @@ export const localMediaBitmapSubtitleRepository = {
     const request = withTimeout(
       requestWebOsCompanionService({
         method: "bitmapSubtitlePrepare",
-        parameters: { url: targetUrl }
+        parameters: { url: targetUrl },
+        timeoutMs: REQUEST_TIMEOUT_MS
       }),
       REQUEST_TIMEOUT_MS
     )
@@ -173,7 +180,8 @@ export const localMediaBitmapSubtitleRepository = {
                 trackNumber: targetTrack,
                 startSeconds: Math.max(0, Number(startSeconds) || 0),
                 endSeconds: Math.max(1, Number(endSeconds) || 0)
-              }
+              },
+              timeoutMs: WINDOW_REQUEST_TIMEOUT_MS
             }),
         WINDOW_REQUEST_TIMEOUT_MS
       );

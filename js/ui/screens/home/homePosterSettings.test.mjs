@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
+globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
+const { posterShape } = await import("../../components/posterGrid.js");
+
 test("poster settings are read once per layout, stay fresh, and preserve card markup", async () => {
   let reads = 0;
   let pattern = "https://posters.example/a/{imdb_id}";
@@ -16,11 +19,13 @@ test("poster settings are read once per layout, stay fresh, and preserve card ma
     },
     Router: { getCurrent: () => "home" },
     I18n: { getLocale: () => locale },
-    Platform: { isTizen: () => false, isWebOS: () => false },
+    Platform: { isTizen: () => false, isWebOS: () => false, isTv: () => false },
     isCollectionFolderItem: () => false,
+    posterShape,
     normalizeCatalogItem: (item) => item,
     firstNonEmpty: (...values) => values.find(Boolean) || "",
     buildPosterSubtitle: () => "",
+    cardSizedTmdbBackdropUrl: (value) => value,
     normalizeTmdbBackdropUrl: (value) => value,
     normalizeTmdbPosterUrl: (value) => value,
     isTitleItemWatched: () => false,
@@ -29,7 +34,10 @@ test("poster settings are read once per layout, stay fresh, and preserve card ma
     buildLazyImageAttributes: (src, { defer = false } = {}) =>
       defer ? `data-src="${src}"` : `src="${src}"`,
     getTvRuntimePerformanceProfile: () => ({ isTvRuntime: false }),
-    isMediaServerResumeRow: () => false
+    isMediaServerResumeRow: () => false,
+    uniqueNonEmptyValues: (values) => Array.from(new Set(values.filter(Boolean))),
+    encodeHeroBackdropFallbacks: (sources) => sources.map(encodeURIComponent).join("|"),
+    buildImageFallbackErrorHandler: () => ""
   });
   const poster = await readFile(
     new URL("../../../core/poster/customPoster.js", import.meta.url),
@@ -134,17 +142,22 @@ test("landscape artwork keeps its own branding while backdrop fallbacks retain o
     Router: { getCurrent: () => "home" },
     getTvRuntimePerformanceProfile: () => ({ isTvRuntime: false }),
     isCollectionFolderItem: () => false,
+    posterShape,
     customPosterForItem: (item) => item,
     normalizeCatalogItem: (item) => item,
     firstNonEmpty: (...values) => values.find(Boolean) || "",
     buildPosterSubtitle: () => "2026",
+    cardSizedTmdbBackdropUrl: (value) => value,
     normalizeTmdbBackdropUrl: (value) => value,
     normalizeTmdbPosterUrl: (value) => value,
     isTitleItemWatched: () => false,
     escapeHtml: String,
     escapeAttribute: String,
     buildLazyImageAttributes: (src) => `src="${src}"`,
-    LayoutPreferences: { get: () => ({}) }
+    LayoutPreferences: { get: () => ({}) },
+    uniqueNonEmptyValues: (values) => Array.from(new Set(values.filter(Boolean))),
+    encodeHeroBackdropFallbacks: (sources) => sources.map(encodeURIComponent).join("|"),
+    buildImageFallbackErrorHandler: () => ""
   });
   const source = await readFile(
     new URL("./homeScreenHelpers-15-create-poster-card-markup.js", import.meta.url),
@@ -179,6 +192,29 @@ test("landscape artwork keeps its own branding while backdrop fallbacks retain o
     { alwaysShowLandscapeClearlogo: true }
   );
   assert.ok(!ignored.includes("has-landscape-artwork"));
+  for (const [shape, landscapeMode, expected] of [
+    ["square", false, "is-shape-square"],
+    ["landscape", false, "is-shape-landscape"],
+    ["square", true, "is-landscape"]
+  ]) {
+    const [, classes] = context
+      .createPosterCardMarkup(
+        { id: "tt1", name: "Title", poster: "poster.png", posterShape: shape },
+        0,
+        0,
+        "movie",
+        { homeCatalogKey: "test" },
+        true,
+        "classic",
+        false,
+        landscapeMode
+      )
+      .match(/class="([^"]*)"/);
+    assert.deepEqual(
+      classes.split(" ").filter((name) => /shape|landscape/.test(name)),
+      [expected]
+    );
+  }
   assert.ok(!ignored.includes("landscape.png"));
   assert.ok(ignored.includes('class="home-poster-landscape-copy"'));
   for (const logo of ["", "logo.png"]) {
@@ -272,6 +308,33 @@ test("landscape artwork stays unobscured until the card trailer is revealed", as
   }
 });
 
+test("a fullscreen hero trailer hides the hero gradients with the rows (#2487)", async () => {
+  const { load } = await import("cheerio");
+  const { default: postcss } = await import("postcss");
+  const css = await readFile(new URL("../../../../css/components-17.css", import.meta.url), "utf8");
+  const hidden = [];
+  postcss.parse(css).walkDecls("opacity", (decl) => {
+    if (decl.value === "0") hidden.push(...decl.parent.selectors);
+  });
+  for (const fullscreen of [false, true]) {
+    for (const playing of [false, true]) {
+      const $ = load(
+        `<div class="home-screen-shell home-layout-modern ${fullscreen ? "home-modern-fullscreen-backdrop" : ""}"><section class="home-modern-stage ${playing ? "is-hero-trailer-active" : ""}"><div class="home-modern-hero-media"></div><div class="home-modern-rows-viewport"></div></section></div>`
+      );
+      const isHidden = (target, pseudo) =>
+        hidden.some(
+          (selector) =>
+            (pseudo ? selector.endsWith(pseudo) : !selector.includes("::")) &&
+            $(target).is(selector.slice(0, -pseudo.length || undefined))
+        );
+      const label = `fullscreen=${fullscreen}, playing=${playing}`;
+      assert.equal(isHidden(".home-modern-hero-media", "::before"), fullscreen && playing, label);
+      assert.equal(isHidden(".home-modern-hero-media", "::after"), fullscreen && playing, label);
+      assert.equal(isHidden(".home-modern-rows-viewport", ""), fullscreen && playing, label);
+    }
+  }
+});
+
 test("catalog normalization separates card and hero artwork and survives enrichment (#1999)", async () => {
   const source = await readFile(
     new URL("./homeScreenHelpers-08-partition-continue-watching-rows.js", import.meta.url),
@@ -303,4 +366,93 @@ test("catalog normalization separates card and hero artwork and survives enrichm
   assert.equal(enriched.background, "hero.jpg");
   assert.equal(enriched.frozenBackdropUrl, "poster.jpg");
   assert.equal(enriched.landscapePoster, "");
+});
+
+test("Home cards keep the addon raw poster and artwork alternates as error fallbacks", async () => {
+  const context = vm.createContext({
+    Router: { getCurrent: () => "home" },
+    getTvRuntimePerformanceProfile: () => ({ isTvRuntime: true }),
+    isCollectionFolderItem: () => false,
+    posterShape,
+    customPosterForItem: (item) => item,
+    normalizeCatalogItem: (item) => item,
+    firstNonEmpty: (...values) => values.find(Boolean) || "",
+    buildPosterSubtitle: () => "",
+    cardSizedTmdbBackdropUrl: (value) => value,
+    normalizeTmdbBackdropUrl: (value) => String(value || "").replace("/original/", "/w1280/"),
+    normalizeTmdbPosterUrl: (value) => String(value || "").replace("/original/", "/w500/"),
+    isTitleItemWatched: () => false,
+    escapeHtml: String,
+    escapeAttribute: (value) =>
+      String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;"),
+    buildLazyImageAttributes: (src, { defer = false } = {}) =>
+      defer ? `data-src="${src}" loading="lazy" decoding="async"` : `src="${src}"`,
+    LayoutPreferences: { get: () => ({}) },
+    uniqueNonEmptyValues: (values) => Array.from(new Set(values.filter(Boolean))),
+    encodeHeroBackdropFallbacks: (sources) => sources.map(encodeURIComponent).join("|"),
+    buildImageFallbackErrorHandler: () => "FALLBACK_HANDLER"
+  });
+  const source = await readFile(
+    new URL("./homeScreenHelpers-15-create-poster-card-markup.js", import.meta.url),
+    "utf8"
+  );
+  vm.runInContext(
+    source
+      .slice(source.indexOf("export function createPosterCardMarkup"))
+      .replace(/^export /gm, ""),
+    context
+  );
+  const markup = context.createPosterCardMarkup(
+    {
+      id: "tt1",
+      name: "Title",
+      poster: "https://poster.example/tt1.jpg",
+      rawPosterUrl: "https://image.tmdb.org/t/p/original/fallback.jpg",
+      background: "https://image.tmdb.org/t/p/original/background.jpg"
+    },
+    0,
+    0,
+    "movie",
+    { homeCatalogKey: "test" },
+    true,
+    "modern",
+    false,
+    false,
+    true
+  );
+  assert.match(
+    markup,
+    /<img class="content-poster" data-src="https:\/\/poster\.example\/tt1\.jpg"/
+  );
+  const fallbacks = [
+    encodeURIComponent("https://image.tmdb.org/t/p/w500/fallback.jpg"),
+    encodeURIComponent("https://image.tmdb.org/t/p/w500/background.jpg")
+  ].join("|");
+  assert.ok(markup.includes(`data-fallback-srcs="${fallbacks}"`));
+  assert.ok(markup.includes('onerror="FALLBACK_HANDLER"'));
+
+  const backgroundOnly = context.createPosterCardMarkup(
+    {
+      id: "tt2",
+      name: "Background Only",
+      background: "https://image.tmdb.org/t/p/original/background.jpg"
+    },
+    0,
+    1,
+    "movie",
+    { homeCatalogKey: "test" },
+    true,
+    "modern",
+    false,
+    false,
+    true
+  );
+  assert.match(
+    backgroundOnly,
+    /<img class="content-poster" data-src="https:\/\/image\.tmdb\.org\/t\/p\/w500\/background\.jpg"/
+  );
 });

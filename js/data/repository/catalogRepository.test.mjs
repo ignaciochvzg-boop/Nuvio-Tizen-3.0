@@ -58,6 +58,24 @@ test("a transient empty catalog response is retried on the next request", async 
   assert.equal(stub.calls.length, 2);
 });
 
+test("filters containing separators do not share a cached page", async (t) => {
+  catalogRepository.clearCache();
+  const stub = stubCatalogResponse([{ id: "tt1", name: "One", type: "movie" }]);
+  t.after(() => stub.restore());
+
+  const query = descriptor("filters");
+  const requestWith = (extraArgs) => catalogRepository.getCatalog({ ...query, extraArgs });
+  await requestWith({ genre: "Action", year: "2024" });
+  await requestWith({ year: "2024", genre: "Action" });
+  assert.equal(stub.calls.length, 1, "the filter order does not matter");
+
+  await requestWith({ genre: "Action&year=2024" });
+  assert.deepEqual(stub.calls, [
+    "https://example.test/addon/catalog/movie/filters/genre=Action&year=2024.json",
+    "https://example.test/addon/catalog/movie/filters/genre=Action%26year%3D2024.json"
+  ]);
+});
+
 test("the response cache keeps only the most recently used pages", async (t) => {
   catalogRepository.clearCache();
   const stub = stubCatalogResponse([
@@ -201,4 +219,42 @@ test("catalog meta keeps imdbId for MDBList hero ratings (#5075)", () => {
   );
   assert.equal(catalogRepository.mapMeta({ imdbId: "tt7654321" }).imdbId, "tt7654321");
   assert.equal(catalogRepository.mapMeta({}).imdbId, null);
+});
+
+test("catalog meta keeps the addon's IMDb rating for Home (#2478)", () => {
+  assert.equal(catalogRepository.mapMeta({ id: "tt1", imdbRating: "7.4" }).imdbRating, 7.4);
+  assert.equal(catalogRepository.mapMeta({ id: "tt1", imdbRating: 8 }).imdbRating, 8);
+  assert.equal(catalogRepository.mapMeta({ id: "tt1", imdbRating: "" }).imdbRating, null);
+  assert.equal(catalogRepository.mapMeta({ id: "tt1", imdbRating: "N/A" }).imdbRating, null);
+  assert.equal(catalogRepository.mapMeta({ id: "tt1" }).imdbRating, null);
+});
+
+test("a catalog row hands Home the rating that came with the list (#2478)", async (t) => {
+  catalogRepository.clearCache();
+  const stub = stubCatalogResponse([
+    { id: "tt1", name: "One", type: "movie", imdbRating: "7.4" },
+    { id: "tt2", name: "Two", type: "movie" }
+  ]);
+  t.after(() => stub.restore());
+
+  const result = await catalogRepository.getCatalog(descriptor("rated"));
+  const { normalizeCatalogItem } =
+    await import("../../ui/screens/home/homeScreenHelpers-08-partition-continue-watching-rows.js");
+  const [rated, unrated] = result.data.items.map((item) => normalizeCatalogItem(item));
+
+  assert.equal(rated.imdbRating, "7.4");
+  assert.equal(unrated.imdbRating, null);
+});
+
+test("catalog meta keeps the addon raw poster for fallback (#2212)", () => {
+  const withRaw = catalogRepository.mapMeta({
+    id: "tt1",
+    name: "One",
+    poster: "https://poster.example/generated/tt1.jpg",
+    _rawPosterUrl: "https://image.tmdb.org/t/p/original/raw.jpg",
+    background: "https://image.tmdb.org/t/p/original/bg.jpg"
+  });
+  assert.equal(withRaw.poster, "https://poster.example/generated/tt1.jpg");
+  assert.equal(withRaw.rawPosterUrl, "https://image.tmdb.org/t/p/original/raw.jpg");
+  assert.equal(catalogRepository.mapMeta({ id: "tt2", name: "Two" }).rawPosterUrl, null);
 });

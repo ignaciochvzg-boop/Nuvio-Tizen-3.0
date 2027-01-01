@@ -59,7 +59,9 @@ import { getDeviceMemoryGb, isLowMemoryDevice } from "./platform/tvPerformancePo
 import { LocalStore } from "./core/storage/localStore.js";
 import { runVersionStamp } from "./core/storage/versionStamp.js";
 import { LocalStoreBackup } from "./core/storage/localStoreBackup.js";
+import { CollectionsStore } from "./data/local/collectionsStore.js";
 import { I18n } from "./i18n/index.js";
+import { setPhysicalArrowsProvider } from "./i18n/layoutDirection.js";
 import { SubtitleFontStore } from "./core/player/subtitleFonts.js";
 import { getLatestAppUpdateWithRetry } from "./core/update/appUpdateService.js";
 import { shouldShowUpdate } from "./core/update/updateBannerPolicy.js";
@@ -1110,6 +1112,7 @@ async function bootstrapApp() {
   installFrameBudgetSampler();
   markBootStage("Restoring local settings");
   await LocalStoreBackup.hydrateMissingFromBackup();
+  await CollectionsStore.hydrate();
   // Capturing pre-existing keys is only needed once per install; keep the
   // synchronous localStorage walk off the first-paint path.
   runAfterFirstHomePaint(() => {
@@ -1129,6 +1132,7 @@ async function bootstrapApp() {
   // V4: on constrained profiles the Ambient Mode idle watcher waits for the
   // first Home paint + the startup window; other profiles start it at once.
   runAfterHomeStartupWindow(() => AmbientMode.start());
+  setPhysicalArrowsProvider(() => Boolean(Router.getCurrentScreen?.()?.usesPhysicalArrows?.()));
   FocusEngine.init();
   setupProviderCredentialForegroundLifecycle();
   setupTizenPlaybackLifecycle();

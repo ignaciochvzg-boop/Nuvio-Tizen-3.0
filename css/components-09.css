@@ -56,10 +56,6 @@
   animation: searchRouteEnter 350ms ease both;
 }
 
-.addons-shell.addons-route-enter {
-  animation: searchRouteEnter 350ms ease both;
-}
-
 .settings-shell.settings-route-enter {
   animation: searchRouteEnter 350ms ease both;
 }
@@ -283,6 +279,47 @@ body:not(.performance-constrained) .search-content {
   line-height: 1.2;
 }
 
+/* Android ErrorState: bodyLarge, 16dp gap, card-colored button with 12dp corners. */
+.search-error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 32px;
+  text-align: center;
+}
+
+.search-error-state p {
+  margin: 0 0 32px;
+  color: var(--text-secondary);
+  font-size: 32px;
+  line-height: 48px;
+  letter-spacing: 1px;
+  white-space: pre-line;
+}
+
+.search-error-state strong {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.search-error-retry {
+  padding: 20px 32px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--card-bg);
+  color: var(--text-color);
+  font: inherit;
+  font-size: 28px;
+  line-height: 40px;
+  font-weight: 500;
+}
+
+.search-error-retry.focused {
+  background: var(--focus-bg);
+  color: #9e9e9e; /* Android Primary */
+  transform: scale(1.1);
+}
+
 .search-recent-section {
   margin: 0 48px 16px;
   padding-bottom: 28px;
@@ -422,17 +459,6 @@ body:not(.performance-constrained) .search-content {
   margin-left: var(--legacy-sidebar-rail-width);
 }
 
-.discover-content {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-height: 100%;
-}
-
-.discover-page-header {
-  padding-bottom: 4px;
-}
-
 .discover-picker-row {
   margin-bottom: 24px;
   gap: 12px;
@@ -449,55 +475,4 @@ body:not(.performance-constrained) .search-content {
 
 .discover-header {
   margin-bottom: 24px;
-}
-
-.discover-hero {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 28px 30px;
-  border-radius: 30px;
-  background:
-    radial-gradient(
-      circle at top right,
-      rgba(var(--secondary-color-rgb-legacy), 0.24),
-      transparent 34%
-    ),
-    linear-gradient(
-      135deg,
-      rgba(var(--bg-elevated-rgb-legacy), 0.96),
-      rgba(var(--bg-color-rgb-legacy), 0.98)
-    );
-  border: 1px solid rgba(var(--focus-color-rgb-legacy), 0.18);
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.24);
-}
-
-.discover-hero-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.discover-kicker {
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-}
-
-.discover-title {
-  margin: 0;
-  font-size: 56px;
-  line-height: 1.04;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-}
-
-.discover-context-line {
-  font-size: 18px;
-  line-height: 1.3;
-  color: var(--text-secondary);
 }

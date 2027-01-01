@@ -1,4 +1,5 @@
 import * as internals from "./homeScreenContext.js";
+import { catalogRequiredExtraDefaults } from "../../../core/addons/homeCatalogs.js";
 import {
   CW_RELEASE_REFRESH_MARGIN_MS,
   CW_RELEASE_REFRESH_MAX_WAIT_MS,
@@ -153,18 +154,29 @@ export function createHomeScreenMethods04() {
       if (!force && !this.continueWatchingInitialResolved) {
         return;
       }
-      const guard = globalThis.NuvioBootGuard;
-      if (guard?.isSplashVisible() && !guard.isActive() && Router.getCurrent() === "home") {
-        guard.ready();
-      }
       this.isInitialHomeLoading = false;
-      this.cancelInitialHomeLoadTimeout();
+      if (force) {
+        this.homeStableGateReleased = true;
+      }
     },
-    scheduleInitialHomeLoadTimeout(loadToken) {
+    // Android's stable Home gate: catalogs that are still expected keep the splash or the loader up
+    // until one has content. The timeout stays armed until then and forces the release.
+    updateHomeStableGate() {
+      if (!this.homeStableGateReleased && !this.isInitialHomeLoading) {
+        this.homeStableGateReleased =
+          !this.homeCatalogsExpected ||
+          (this.rows || []).some((row) => row?.result?.status === "loading" || Boolean(row?.result?.data?.items?.length));
+      }
+      if (this.homeStableGateReleased) {
+        this.cancelInitialHomeLoadTimeout();
+      }
+      return this.homeStableGateReleased;
+    },
+    scheduleInitialHomeLoadTimeout() {
       this.cancelInitialHomeLoadTimeout();
       this.initialHomeLoadTimeout = setTimeout(() => {
         this.initialHomeLoadTimeout = null;
-        if (loadToken !== this.homeLoadToken || Router.getCurrent() !== "home" || !this.isInitialHomeLoading) {
+        if (Router.getCurrent() !== "home" || this.homeStableGateReleased) {
           return;
         }
         // Match Android's stable Home gate: a slow or incomplete startup must
@@ -447,7 +459,8 @@ export function createHomeScreenMethods04() {
                 catalogName: catalog.name,
                 type: catalog.apiType,
                 supportsSkip: catalogSupportsExtra(catalog, "skip"),
-                skipStep: catalogSkipStep(catalog)
+                skipStep: catalogSkipStep(catalog),
+                extraArgs: catalogRequiredExtraDefaults(catalog)
               };
               const descriptorKey = JSON.stringify([descriptor.addonBaseUrl, descriptor.addonId, descriptor.catalogId, descriptor.type]);
               if (!seenDescriptors.has(descriptorKey)) {
@@ -748,6 +761,10 @@ export function createHomeScreenMethods04() {
         clearTimeout(this.heroEnrichDwellTimer);
         this.heroEnrichDwellTimer = null;
       }
+      if (this.heroAdjacentPreloadTimer) {
+        clearTimeout(this.heroAdjacentPreloadTimer);
+        this.heroAdjacentPreloadTimer = null;
+      }
       if (this.deferredContinueWatchingFocusTimer) {
         clearTimeout(this.deferredContinueWatchingFocusTimer);
         this.deferredContinueWatchingFocusTimer = null;
@@ -783,7 +800,7 @@ export function createHomeScreenMethods04() {
       this.startHeroRotation();
       const total = this.heroCandidates.length;
       this.heroIndex = (Number(this.heroIndex || 0) + step + total) % total;
-      this.heroItem = this.heroCandidates[this.heroIndex];
+      this.heroItem = this.getEnrichedHero(this.heroCandidates[this.heroIndex]);
       if (this.layoutMode === "modern") {
         this.applyHeroToDom();
         return;
@@ -800,6 +817,7 @@ export function createHomeScreenMethods04() {
           return;
         }
         this.applyHeroToDom();
+        void this.enrichShownHero();
       });
     }
   };

@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerController.js";
 
 // Every field read while building the parsed track entries must feed this
@@ -232,6 +231,23 @@ export function createPlayerControllerMethods04() {
       } else if (!this.avplaySubtitleTracks.length) {
         this.selectedAvPlaySubtitleTrackIndex = -1;
       }
+    },
+    // The startup and track-switch retries mostly find nothing new, and each
+    // event makes the player screen rebuild its track lists (#472).
+    emitAvPlayTracksChanged({ onlyIfChanged = false } = {}) {
+      const state = [
+        this.avplayAudioTracks,
+        this.avplaySubtitleTracks,
+        this.selectedAvPlayAudioTrackIndex,
+        this.selectedAvPlaySubtitleTrackIndex,
+        this.avplaySubtitlesSilent
+      ];
+      const notified = this.avplayNotifiedTrackState;
+      this.avplayNotifiedTrackState = state;
+      if (onlyIfChanged && notified && state.every((value, index) => value === notified[index])) {
+        return;
+      }
+      this.emitVideoEvent("avplaytrackschanged", { playbackEngine: this.playbackEngine });
     },
     getAvPlayAudioTracks() {
       return this.avplayAudioTracks.slice();

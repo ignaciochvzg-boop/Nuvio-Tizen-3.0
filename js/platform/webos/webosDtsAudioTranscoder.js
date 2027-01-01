@@ -1,4 +1,8 @@
 import { Platform } from "../index.js";
+import {
+  getAudioCodecFamily,
+  getAudioTrackCodecCompatibilityText
+} from "../../core/player/audioTrackCodecMetadata.js";
 import { requestWebOsCompanionService } from "./webosCompanionService.js";
 
 async function companion(method, parameters) {
@@ -112,14 +116,41 @@ function close(controller, state) {
   controller.video?.removeEventListener("error", state.onVideoError, true);
   if (state.id) void companion("audioTranscodeStop", { id: state.id }).catch(() => {});
 }
+// While a source loads or an exact seek decodes towards its target, currentTime
+// is a passing value, often the start of the file: use the position being restored.
+function playbackPosition(controller, state) {
+  const target = controller.getWebOsExactSeekTargetSeconds?.();
+  if (target != null) return target;
+  const video = controller.video;
+  if (state?.restoring || !(video.readyState > 0)) return state?.lastPosition || 0;
+  return Math.max(0, Number(video.currentTime) || 0);
+}
+// The encoder only sees an HTTP status and the last poll can be older than the
+// failure, so ask the service what stopped the conversion.
+async function readServiceState(state) {
+  if (!state.id) return null;
+  let timer;
+  const result = await Promise.race([
+    fetch(`${state.base}${state.path}/control`)
+      .then((response) => response.json())
+      .catch(() => null),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, 1000, null);
+    })
+  ]);
+  clearTimeout(timer);
+  return result;
+}
 async function reload(controller, state, url) {
   if (!active(controller, state)) return;
   const video = controller.video;
-  const position = Math.max(
-    0,
-    video.readyState > 0 ? Number(video.currentTime) || 0 : state.lastPosition || 0
-  );
+  // A fallback stored its position before the converted stream was closed.
+  const position = state.fallingBack
+    ? state.lastPosition || 0
+    : (state.startPosition ?? playbackPosition(controller, state));
+  state.startPosition = null;
   state.lastPosition = position;
+  state.restoring = true;
   state.reloadPresentation = {
     position,
     duration: Number(controller.getDurationSeconds?.() || video.duration || 0)
@@ -147,18 +178,25 @@ async function reload(controller, state, url) {
       // a plain currentTime on the preceding one (often the start). Use the exact
       // seek, which decodes silently to the position before playback is shown.
       let exact = false;
+      let target = position;
+      if (state.startsAtPosition && video.duration > 0) {
+        // The saved position can be past the end of a shorter version.
+        target = Math.min(position, Math.max(0, video.duration - 3));
+      }
       try {
-        if (position > 0) {
+        if (target > 0) {
           video.muted = state.originalMuted;
           exact =
             typeof controller.seekWebOsExactly === "function" &&
-            Boolean(controller.seekWebOsExactly(position, { paused: !state.resumePlayback }));
+            Boolean(controller.seekWebOsExactly(target, { paused: !state.resumePlayback }));
           if (!exact) {
             video.muted = true;
-            video.currentTime = position;
+            video.currentTime = target;
           }
         }
       } catch (_) {}
+      state.restoring = false;
+      state.needsRestore = false;
       state.preparing = false;
       if (!exact) {
         if (state.resumePlayback) {
@@ -181,13 +219,17 @@ async function reload(controller, state, url) {
       .catch(failed);
   });
 }
+// Native ids count only the tracks the TV lists, so they do not say where the
+// converted one is when several tracks before it are left out, or none (#2673).
+function convertedPosition(controller, state) {
+  const tracks = controller.nativeAudioTrackListToArray();
+  return tracks.length === state.listedCount
+    ? state.listedIndex
+    : tracks.findIndex((track) => String(track.id) === String(state.targetIndex));
+}
 function select(controller, state) {
   const converted = Boolean(state.id && !state.fallingBack);
-  const convertedIndex = converted
-    ? controller
-        .nativeAudioTrackListToArray()
-        .findIndex((track) => String(track.id) === String(state.targetIndex))
-    : -1;
+  const convertedIndex = converted ? convertedPosition(controller, state) : -1;
   // Persist the same native position used by HTML so Luna reapply cannot undo it.
   const targetIndex = convertedIndex >= 0 ? convertedIndex : state.targetIndex;
   return controller.requestConfirmedWebOsAudioTrackSelection({
@@ -200,11 +242,13 @@ function select(controller, state) {
       const identifiedIndex = tracks.findIndex(
         (track) => String(track.id) === String(state.targetIndex)
       );
-      const selectedIndex = converted
-        ? targetIndex
-        : identifiedIndex >= 0
-          ? identifiedIndex
-          : state.targetIndex;
+      // A native choice already is a position in this list, whatever the track ids are.
+      const selectedIndex =
+        converted || state.kind === "native"
+          ? targetIndex
+          : identifiedIndex >= 0
+            ? identifiedIndex
+            : state.targetIndex;
       tracks.forEach((track, index) => {
         try {
           if ("enabled" in track) track.enabled = index === selectedIndex;
@@ -220,9 +264,24 @@ function select(controller, state) {
     }
   });
 }
-async function fallback(controller, state) {
+async function fallback(controller, state, error) {
   if (!active(controller, state) || state.fallingBack) return;
+  state.lastPosition = playbackPosition(controller, state);
   state.fallingBack = true;
+  state.restoring = true;
+  state.needsRestore = true;
+  const service = (await readServiceState(state)) || state.lastControl || null;
+  if (!active(controller, state)) return;
+  const reason = String(error?.errorText || error?.message || error || "unknown");
+  const cause = service?.error || service?.mediaError;
+  // Reason and counters only: the stream URL can carry credentials.
+  console.warn("webOS audio track conversion failed", {
+    reason: cause && cause !== reason ? `${reason}: ${cause}` : reason,
+    format: state.format || "",
+    positionSeconds: Math.round(state.lastPosition || 0),
+    elapsedMs: Math.round(performance.now() - state.startedAt),
+    service
+  });
   state.preparing = false;
   state.stopPresentationObserver?.();
   setBuffering(controller, state, false);
@@ -247,7 +306,51 @@ async function fallback(controller, state) {
       });
   }
 }
+// One worker follows every generation. Starting another one for each seek waited
+// for the next poll, for its start and for the engine to optimize the decoder again.
+function startWorker(controller, state) {
+  const url = URL.createObjectURL(
+    new Blob(
+      [`importScripts(${JSON.stringify(`${state.base}/audio-transcode/assets/worker.js`)});`],
+      { type: "application/javascript" }
+    )
+  );
+  try {
+    state.worker = new Worker(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  const worker = state.worker;
+  worker.onerror = (event) => {
+    if (active(controller, state) && state.worker === worker)
+      void fallback(controller, state, event?.message || "worker");
+  };
+  worker.onmessage = ({ data }) => {
+    if (!active(controller, state) || state.worker !== worker) return;
+    if (data.type === "generation") state.workerGeneration = data.g;
+    if (data.type === "ready" || data.type === "progress") state.heap = data.heap;
+    if (data.type) return;
+    if (data.error || data.ret !== 0) {
+      void fallback(controller, state, data.error || `encoder ${data.ret}`);
+      return;
+    }
+    // End of the file: a later seek starts a new generation and another worker.
+    state.finishedGeneration = state.workerGeneration;
+    worker.terminate();
+    state.worker = null;
+  };
+  worker.postMessage({
+    base: state.base,
+    path: state.path,
+    g: 0,
+    downmix: state.downmix,
+    format: state.format,
+    bitrate: state.bitrate,
+    follow: true
+  });
+}
 function poll(controller, state) {
+  startWorker(controller, state);
   let busy = false,
     generation = 0,
     lastProgress = performance.now(),
@@ -261,7 +364,7 @@ function poll(controller, state) {
       // mute state a later conversion reload must restore.
       if (!state.cancelReload && !controller.isWebOsExactSeekInFlight?.())
         state.originalMuted = video.muted;
-      if (video.readyState > 0) state.lastPosition = Math.max(0, Number(video.currentTime) || 0);
+      state.lastPosition = playbackPosition(controller, state);
       const response = await fetch(
         `${state.base}${state.path}/control?time=${Math.max(0, Number(video.currentTime) || 0)}`,
         { signal: state.abort.signal }
@@ -269,53 +372,20 @@ function poll(controller, state) {
       if (!response.ok) throw new Error("Audio conversion service unavailable");
       const result = await response.json();
       if (!active(controller, state)) return;
-      if (result.error) throw new Error("Audio conversion failed");
+      state.lastControl = result;
+      if (result.error) throw new Error(result.error);
       if (video.paused || video.currentTime !== lastTime) lastProgress = performance.now();
       lastTime = video.currentTime;
       if (result.g && result.g !== generation) {
         generation = result.g;
         lastProgress = performance.now();
-        state.worker?.terminate();
-        const currentGeneration = generation;
-        const url = URL.createObjectURL(
-          new Blob(
-            [`importScripts(${JSON.stringify(`${state.base}/audio-transcode/assets/worker.js`)});`],
-            { type: "application/javascript" }
-          )
-        );
-        try {
-          state.worker = new Worker(url);
-        } finally {
-          URL.revokeObjectURL(url);
-        }
-        state.worker.onerror = () => {
-          if (active(controller, state) && generation === currentGeneration)
-            void fallback(controller, state);
-        };
-        state.worker.onmessage = ({ data }) => {
-          if (!active(controller, state) || generation !== currentGeneration) return;
-          // LG can request its resume/seek range before the next control poll.
-          // The old encoder then receives 409; the poll starts the new generation.
-          if (data.superseded) return;
-          if (data.type === "ready" || data.type === "progress") {
-            state.heap = data.heap;
-            return;
-          }
-          if (data.error || data.ret !== 0) void fallback(controller, state);
-        };
-        state.worker.postMessage({
-          base: state.base,
-          path: state.path,
-          g: currentGeneration,
-          downmix: state.downmix,
-          format: state.format,
-          bitrate: state.bitrate
-        });
       }
+      if (generation && !state.worker && generation !== state.finishedGeneration)
+        startWorker(controller, state);
       if (!video.paused && performance.now() - lastProgress > 30000)
         throw new Error("Audio conversion stalled");
-    } catch (_) {
-      if (active(controller, state)) void fallback(controller, state);
+    } catch (error) {
+      if (active(controller, state)) void fallback(controller, state, error);
     } finally {
       busy = false;
     }
@@ -323,6 +393,36 @@ function poll(controller, state) {
 }
 export function createWebOsDtsAudioMethods() {
   return {
+    // Nothing is loaded yet: the conversion only needs to know who will play it.
+    // False when the original file has to be loaded as usual.
+    async startReplacementSource(prepare) {
+      if (!Platform.isWebOS()) return false;
+      const token = this.playRequestToken;
+      this.playbackEngine = "native-file";
+      let start = null;
+      try {
+        start = await prepare();
+      } catch (_) {}
+      if (!start || this.playRequestToken !== token || !start() || !this.webOsDtsAudioState)
+        return false;
+      const state = this.webOsDtsAudioState;
+      state.startsAtPosition = true;
+      // There is no original to go back to: another choice has to load its source.
+      state.needsRestore = true;
+      // The element is paused because it is empty, not because the viewer paused it.
+      state.controlPaused = false;
+      return true;
+    },
+    // Whether a release name mentions audio this TV cannot play and the service can
+    // convert. A file without it starts as usual, without waiting for its track list.
+    mayNeedWebOsAudioConversion(filename) {
+      const name = String(filename || "").replace(/(dts|true-?hd)(?=[a-z0-9])/gi, "$1 ");
+      return (
+        Platform.isWebOS() &&
+        /dts|true-?hd/i.test(name) &&
+        this.isLikelyUnsupportedWebOsAudioTrackDescription(name.replace(/flac|opus/gi, ""))
+      );
+    },
     isWebOsDtsAudioBuffering() {
       const state = this.webOsDtsAudioState;
       return (
@@ -403,35 +503,55 @@ export function createWebOsDtsAudioMethods() {
       selectedIndex,
       kind = "embedded",
       attempt = false,
-      resumeAfterSwitch = false
+      resumeAfterSwitch = false,
+      startPosition = null
     ) {
       if (!Platform.isWebOS() || !this.video || !this.isUsingNativePlayback()) return false;
       const previous = this.webOsDtsAudioState;
       const originalUrl = previous?.originalUrl || this.currentPlaybackUrl;
-      const needsRestore = Boolean(previous?.id);
+      // A choice made while the previous one is still reloading its source aborts
+      // that load: this one has to finish it, at the same position (#2562).
+      const needsRestore = Boolean(previous?.id || previous?.needsRestore);
       const originalMuted =
         previous && (previous.cancelReload || this.isWebOsExactSeekInFlight?.())
           ? previous.originalMuted
           : this.video.muted;
+      const lastPosition = startPosition ?? playbackPosition(this, previous);
       this.stopWebOsDtsAudioTranscode();
+      const key = `${originalUrl}|${track.sourceTrackId || targetIndex}`;
+      // Some TVs deny both capability probes but can play TrueHD natively.
+      // On an explicit retry of that failed track, try the original once.
+      if (resumeAfterSwitch && this.webOsDtsAudioFailures.delete(key)) {
+        if (
+          kind === "native" &&
+          this.webosAudioCapabilities?.probesUnavailable &&
+          !this.webOsRejectedAudioCodecs?.has("truehd") &&
+          getAudioCodecFamily(getAudioTrackCodecCompatibilityText(track)) === "truehd"
+        ) {
+          attempt = false;
+        }
+      }
       const state = {
         originalUrl,
         targetIndex,
         selectedIndex,
         kind,
         originalMuted,
-        lastPosition: this.video.currentTime,
+        lastPosition,
+        startedAt: performance.now(),
+        startPosition,
+        needsRestore,
+        restoring: Boolean(previous?.restoring),
         cancelled: false,
         fallingBack: false,
-        controlPaused: Boolean(this.video.paused),
+        startsAtPosition: Boolean(previous?.startsAtPosition && previous.needsRestore),
+        controlPaused: previous?.needsRestore
+          ? Boolean(previous.controlPaused)
+          : Boolean(this.video.paused),
         resumePlayback: resumeAfterSwitch || this.isPlaying || this.startupAudioGateActive,
-        preparing: Boolean(
-          needsRestore ||
-          (attempt &&
-            !this.webOsDtsAudioFailures.has(`${originalUrl}|${track.sourceTrackId || targetIndex}`))
-        ),
+        preparing: Boolean(needsRestore || (attempt && !this.webOsDtsAudioFailures.has(key))),
         abort: new AbortController(),
-        key: `${originalUrl}|${track.sourceTrackId || targetIndex}`
+        key
       };
       this.webOsDtsAudioState = state;
       // At startup the original stream is silent (DTS) and the conversion takes a few
@@ -451,8 +571,8 @@ export function createWebOsDtsAudioMethods() {
             if (needsRestore)
               await reload(this, state, await playableOriginalUrl(this, originalUrl));
             if (active(this, state)) select(this, state);
-          } catch (_) {
-            void fallback(this, state);
+          } catch (error) {
+            void fallback(this, state, error);
           }
           return;
         }
@@ -479,12 +599,14 @@ export function createWebOsDtsAudioMethods() {
           state.format = ["truehd", "flac"].includes(created.format) ? created.format : "dts";
           state.bitrate = Number(created.bitrate) || 640;
           state.sourceTrackIndex = created.trackIndex;
+          state.listedIndex = created.listedIndex;
+          state.listedCount = created.listedCount;
           if (!state.id || !state.path) throw new Error("Audio conversion unavailable");
           state.onVideoError = (event) => {
             if (active(this, state) && this.video.currentSrc.includes(state.path)) {
               event.stopImmediatePropagation();
               if (!state.cancelReload) state.originalMuted = this.video.muted;
-              void fallback(this, state);
+              void fallback(this, state, `video error ${this.video.error?.code || ""}`);
             }
           };
           this.video.addEventListener("error", state.onVideoError, true);
@@ -493,12 +615,7 @@ export function createWebOsDtsAudioMethods() {
           await reload(this, state, `${state.base}${state.path}/media.mkv`);
           if (active(this, state)) select(this, state);
         } catch (error) {
-          if (active(this, state)) {
-            console.warn("webOS audio track conversion failed", {
-              reason: String(error?.errorText || error?.message || error)
-            });
-            void fallback(this, state);
-          }
+          if (active(this, state)) void fallback(this, state, error);
         }
       })();
       return true;

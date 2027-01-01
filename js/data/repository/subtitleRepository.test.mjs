@@ -8,13 +8,19 @@ globalThis.localStorage = {
   removeItem: (key) => storage.delete(key)
 };
 
-const [{ subtitleRepository }, { addonRepository }, { SubtitleApi }, { catalogRepository }] =
-  await Promise.all([
-    import("./subtitleRepository.js"),
-    import("./addonRepository.js"),
-    import("../remote/api/subtitleApi.js"),
-    import("./catalogRepository.js")
-  ]);
+const [
+  { subtitleRepository },
+  { addonRepository },
+  { SubtitleApi },
+  { catalogRepository },
+  { metaRepository }
+] = await Promise.all([
+  import("./subtitleRepository.js"),
+  import("./addonRepository.js"),
+  import("../remote/api/subtitleApi.js"),
+  import("./catalogRepository.js"),
+  import("./metaRepository.js")
+]);
 
 const BASE_URL = "https://subs.example.test";
 let requestedUrls = [];
@@ -137,4 +143,108 @@ test("asks a tt-only add-on with the resolved IMDb id of a tmdb title", async (t
     year: "1994"
   });
   assert.deepEqual(requestedUrls, [`${BASE_URL}/subtitles/movie/tt0111161.json`]);
+});
+
+function stubMeta(t, video) {
+  const original = metaRepository.getMetaFromAllAddons;
+  metaRepository.getMetaFromAllAddons = async (type, id) => {
+    assert.deepEqual([type, id], ["series", "kitsu:50024"]);
+    return video
+      ? { status: "success", data: { id, imdb_id: "tt7441658", videos: [video] } }
+      : { status: "error" };
+  };
+  t.after(() => {
+    metaRepository.getMetaFromAllAddons = original;
+  });
+}
+
+const animeEpisode = { id: "kitsu:50024:11", season: 1, episode: 11 };
+const kitsuUrl = `${BASE_URL}/subtitles/series/kitsu:50024:11.json`;
+const imdbUrl = `${BASE_URL}/subtitles/series/tt7441658:2:11.json`;
+
+async function requestAnimeSubtitles() {
+  requestedUrls = [];
+  await subtitleRepository.getSubtitles("series", "tt7441658", "kitsu:50024:11", {
+    contentId: "kitsu:50024",
+    season: 1,
+    episode: 11
+  });
+  return requestedUrls;
+}
+
+for (const [prefixes, expected] of [
+  [["tt"], [imdbUrl]],
+  [["kitsu:"], [kitsuUrl]],
+  [
+    ["tt", "kitsu:"],
+    [kitsuUrl, imdbUrl]
+  ]
+]) {
+  test(`asks a ${prefixes} add-on for the IMDb season of a kitsu episode`, async (t) => {
+    installAddon(t, { idPrefixes: prefixes, resourcePrefixes: prefixes });
+    stubSubtitleApi(t);
+    stubMeta(t, { ...animeEpisode, imdbSeason: 2, imdbEpisode: 11 });
+    assert.deepEqual(await requestAnimeSubtitles(), expected);
+  });
+}
+
+for (const video of [animeEpisode, null]) {
+  test(`sends only the kitsu id when the IMDb season is unknown (${video ? "no numbers" : "no meta"})`, async (t) => {
+    installAddon(t);
+    stubSubtitleApi(t);
+    stubMeta(t, video);
+    assert.deepEqual(await requestAnimeSubtitles(), [kitsuUrl]);
+  });
+}
+
+test("keeps the title's own numbering when an IMDb title lists kitsu episodes", async (t) => {
+  installAddon(t, { idPrefixes: ["tt"], resourcePrefixes: ["tt"] });
+  stubSubtitleApi(t);
+  requestedUrls = [];
+
+  await subtitleRepository.getSubtitles("series", "tt7441658", "kitsu:50024:11", {
+    contentId: "tt7441658",
+    season: 2,
+    episode: 11
+  });
+  assert.deepEqual(requestedUrls, [imdbUrl]);
+});
+
+test("two add-ons reusing one subtitle id keep distinct selection ids", async (t) => {
+  const originalGetInstalledAddons = addonRepository.getInstalledAddons;
+  const originalGetSubtitles = SubtitleApi.getSubtitles;
+  t.after(() => {
+    addonRepository.getInstalledAddons = originalGetInstalledAddons;
+    SubtitleApi.getSubtitles = originalGetSubtitles;
+  });
+  addonRepository.getInstalledAddons = async () => [
+    {
+      id: "subs-a",
+      name: "A",
+      displayName: "A",
+      baseUrl: "https://a.subs.example.test",
+      resources: [{ name: "subtitles", types: ["movie"] }]
+    },
+    {
+      id: "subs-b",
+      name: "B",
+      displayName: "B",
+      baseUrl: "https://b.subs.example.test",
+      resources: [{ name: "subtitles", types: ["movie"] }]
+    }
+  ];
+  SubtitleApi.getSubtitles = async (url) => ({
+    subtitles: [
+      {
+        id: "shared-id",
+        url: `https://${url.includes("a.subs.") ? "a" : "b"}.cdn.example.test/sub.srt`,
+        lang: "eng"
+      }
+    ]
+  });
+  const subtitles = await subtitleRepository.getSubtitles("movie", "tt0133093", null, {});
+  assert.equal(subtitles.length, 2);
+  assert.equal(new Set(subtitles.map((subtitle) => subtitle.id)).size, 2);
+  assert.equal(subtitles[0].id, "shared-id");
+  assert.match(subtitles[1].id, /^shared-id\|https:\/\/b\.cdn\.example\.test\/sub\.srt$/);
 });

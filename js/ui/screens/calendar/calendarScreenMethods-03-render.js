@@ -1,11 +1,9 @@
-/* eslint-disable no-unused-vars */
+import { contentTextDirection } from "../../../core/util/contentTextDirection.js";
 import * as internals from "./calendarScreen.js";
 
 export function createCalendarScreenMethods03() {
   const {
-    Router,
     ScreenUtils,
-    LayoutPreferences,
     I18n,
     bindRootSidebarEvents,
     renderRootSidebar,
@@ -72,7 +70,7 @@ export function createCalendarScreenMethods03() {
       const updating = Boolean(this.isRefreshing && (this.allDays || []).length);
       return `
         <header class="calendar-header">
-          <h1 class="calendar-title">${escapeHtml(t("calendar_title", {}, "Calendar"))}</h1>
+          <h1 class="calendar-title${this.layoutPrefs?.modernSidebar && !this.layoutPrefs?.collapseSidebar ? " is-covered-by-pill" : ""}">${escapeHtml(t("calendar_title", {}, "Calendar"))}</h1>
           <span class="calendar-updating${updating ? " is-visible" : ""}" aria-hidden="${updating ? "false" : "true"}">${escapeHtml(t("calendar_updating", {}, "Updating…"))}</span>
           <div class="calendar-view-switcher" role="tablist">
             ${this.renderViewModeButton("month", "calendar_view_month", "Month")}
@@ -283,7 +281,7 @@ export function createCalendarScreenMethods03() {
       `;
     },
 
-    renderCalendarDayRow(item, index) {
+    renderCalendarDayRow(item) {
       const key = calendarItemKey(item);
       const useThumbnails = this.layoutPrefs?.useEpisodeThumbnailsInCw !== false;
       const thumbnail = useThumbnails
@@ -300,8 +298,8 @@ export function createCalendarScreenMethods03() {
             ${thumbnail ? `<img src="${escapeAttribute(thumbnail)}" alt="" loading="lazy" decoding="async" />` : ""}
           </span>
           <span class="calendar-episode-copy">
-            <span class="calendar-episode-name" dir="auto">${escapeHtml(item.name || item.contentId)}</span>
-            <span class="calendar-episode-line">${escapeHtml(calendarEpisodeLine(item))}</span>
+            <span class="calendar-episode-name" dir="${contentTextDirection(item.name || item.contentId)}">${escapeHtml(item.name || item.contentId)}</span>
+            <span class="calendar-episode-line" dir="${contentTextDirection(item.episodeTitle || item.name)}">${escapeHtml(calendarEpisodeLine(item))}</span>
             <span class="calendar-episode-chip${item.isPremiere ? " is-premiere" : item.isNewSeasonRelease ? " is-new-season" : !item.hasAired ? " is-upcoming" : ""}">${escapeHtml(chip)}</span>
           </span>
         </button>

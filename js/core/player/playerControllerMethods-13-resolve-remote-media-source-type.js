@@ -1,6 +1,8 @@
 import { createStreamRedirectReporter } from "./streamRedirect.js";
 import { applyAdaptiveRequestHeaders } from "./adaptiveRequestHeaders.js";
 import { createClearKeyPlaylistLoader } from "./clearKeyEme.js";
+import { createExpiringHlsLoader } from "./expiringHls.js";
+import { createDelayedAudioStreamController } from "./hlsAudioDelay.js";
 import { stripAudioAdaptationSets } from "./dashVideoOnlyManifest.js";
 import { TizenCapabilities } from "../../platform/tizen/tizenCapabilities.js";
 /* eslint-disable no-unused-vars */
@@ -115,6 +117,7 @@ const HLS_NETWORK_RECOVERY_DELAY_MS = 1500;
 // differs between hls.js releases, so count every media error until playback
 // presents its first frame instead of matching one specific detail.
 const HLS_MAX_STARTUP_MEDIA_FAILURES = 3;
+const HLS_MAX_FRAGMENTS_WITHOUT_VIDEO = 2;
 // Android's player gives each socket read 15s (PlayerPlaybackNetworking.kt:64-65).
 // hls.js aborts a fragment after 10s without its first byte and starts over,
 // which on a slow proxy throws away requests that were about to arrive.
@@ -179,6 +182,13 @@ export function createPlayerControllerMethods13() {
       const isLivePlayback = this.isLivePlaybackItemType();
       const Hls = hlsJsEngine.getConstructor();
       const clearKeyLoader = this.currentClearKeys && Hls ? createClearKeyPlaylistLoader(Hls) : null;
+      const expiringLoader =
+        this.expiringHlsSession && Hls
+          ? createExpiringHlsLoader(clearKeyLoader || Hls.DefaultConfig.loader, this.expiringHlsSession)
+          : null;
+      const delayedAudioController = this.currentStreamAudioDelay
+        ? createDelayedAudioStreamController(Hls, this.currentStreamAudioDelay)
+        : null;
       return {
         autoStartLoad: false,
         enableWorker: !isWebOs,
@@ -189,12 +199,16 @@ export function createPlayerControllerMethods13() {
         maxMaxBufferLength: maxBufferSeconds,
         maxBufferHole: 0.5,
         startFragPrefetch: true,
+        // Some live proxies sign the segment path again on every playlist refresh.
+        // hls.js treats the changed path as a sequence mismatch and fails the
+        // channel; Android matches segments by media sequence only (#2340).
+        ignorePlaylistParsingErrors: true,
         // Android PlayerLoadErrorHandlingPolicy (DefaultLoadErrorHandlingPolicy(6)) keeps
         // retrying playlist 5xx for ~15s while buffered media plays. hls.js shares one
         // playlist error counter across video and audio playlists, hence 12 retries.
         playlistLoadPolicy: {
           default: {
-            maxTimeToFirstByteMs: 10000,
+            maxTimeToFirstByteMs: HLS_FIRST_BYTE_TIMEOUT_MS,
             maxLoadTimeMs: 20000,
             timeoutRetry: { maxNumRetry: 2, retryDelayMs: 0, maxRetryDelayMs: 0 },
             errorRetry: { maxNumRetry: 12, retryDelayMs: 1000, maxRetryDelayMs: 5000 }
@@ -228,8 +242,10 @@ export function createPlayerControllerMethods13() {
         // Cookie/Range/Sec-*; never try to set them from xhrSetup. Local
         // playback headers service URLs already carry the declared headers in
         // their query string.
-        xhrSetup: (xhr, requestUrl) => {
-          if (isLocalPlaybackHeadersProxyUrl(requestUrl)) {
+        xhrSetup: (xhr, url) => {
+          // An inline playlist has no server to send headers to.
+          if (/^data:/i.test(url)) return;
+          if (isLocalPlaybackHeadersProxyUrl(url)) {
             return;
           }
           Object.entries(forwardedHeaders).forEach(([headerName, headerValue]) => {
@@ -258,7 +274,8 @@ export function createPlayerControllerMethods13() {
         },
         // The ClearKey pairs are already in the CDM: skip the key tag hls.js
         // would otherwise download (see createClearKeyPlaylistLoader).
-        ...(clearKeyLoader ? { loader: clearKeyLoader } : {})
+        ...(expiringLoader || clearKeyLoader ? { loader: expiringLoader || clearKeyLoader } : {}),
+        ...(delayedAudioController ? { audioStreamController: delayedAudioController } : {})
       };
     },
     playWithHlsJs(url, requestHeaders = {}, playToken = null) {
@@ -323,6 +340,9 @@ export function createPlayerControllerMethods13() {
         // Keep diagnostics URL fields empty when the URL is not absolute.
       }
       this.hlsPlaybackDiagnostics = hlsDiagnostics;
+      let expectsVideo = false;
+      let videoBuffered = false;
+      let fragmentsWithoutVideo = 0;
 
       const emitFatalHlsNetworkError = (data = {}, responseCode = 0) => {
         this.lastPlaybackErrorCode = 2;
@@ -459,6 +479,16 @@ export function createPlayerControllerMethods13() {
         hls.on(Hls.Events.FRAG_BUFFERED, (_, data = {}) => {
           networkRecoveryAttempts = 0;
           startupMediaFailures = 0;
+          // Some TVs accept the video of a stream without an error and buffer none
+          // of it. Waiting for the startup watchdog only delays the next engine.
+          if (data.frag?.type === "main" && expectsVideo && !videoBuffered) {
+            fragmentsWithoutVideo += 1;
+            if (fragmentsWithoutVideo >= HLS_MAX_FRAGMENTS_WITHOUT_VIDEO && this.isPlaybackRequestActive(playToken, url)) {
+              console.warn("HLS video is not being buffered; leaving hls.js", { fragments: fragmentsWithoutVideo });
+              emitFatalHlsMediaError({ type: Hls.ErrorTypes.MEDIA_ERROR, details: "videoNotBuffered" });
+              return;
+            }
+          }
           if (!hlsDiagnostics.active) {
             return;
           }
@@ -539,6 +569,12 @@ export function createPlayerControllerMethods13() {
           };
         });
       }
+      hls.on(Hls.Events.BUFFER_CODECS, (_, data = {}) => {
+        expectsVideo = expectsVideo || Boolean(data.video);
+      });
+      hls.on(Hls.Events.BUFFER_APPENDED, (_, data = {}) => {
+        videoBuffered = videoBuffered || Number(data.timeRanges?.video?.length || 0) > 0;
+      });
 
       hls.on(Hls.Events.MEDIA_ATTACHED, () => {
         if (!this.isPlaybackRequestActive(playToken, url)) {

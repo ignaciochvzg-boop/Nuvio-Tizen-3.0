@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 import { computeOpenSubtitlesHash } from "../../../core/player/openSubtitlesHash.js";
 import { raceWithTimeout } from "./subtitleLookupTimeout.js";
@@ -9,16 +8,7 @@ const SUBTITLE_HASH_TIMEOUT_MS = 4000;
 const SUBTITLE_LOOKUP_TIMEOUT_MS = 8000;
 
 export function createPlayerScreenMethods68() {
-  const {
-    PlayerController,
-    subtitleRepository,
-    PlayerSettingsStore,
-    subtitleLabel,
-    normalizeTrackLanguageCode,
-    clamp,
-    normalizeSubtitleLanguageKey,
-    SUBTITLE_LANGUAGE_UNKNOWN_KEY
-  } = internals;
+  const { subtitleRepository, PlayerSettingsStore, clamp, normalizeSubtitleLanguageKey, SUBTITLE_LANGUAGE_UNKNOWN_KEY } = internals;
   const UNKNOWN_SUBTITLE_LANGUAGES = new Set(["", "und", "unk", "unknown", SUBTITLE_LANGUAGE_UNKNOWN_KEY]);
 
   return {
@@ -73,6 +63,7 @@ export function createPlayerScreenMethods68() {
           if (subtitleLookup.id && subtitleLookup.type) {
             repositorySubtitles = await raceWithTimeout(
               subtitleRepository.getSubtitles(subtitleLookup.type, subtitleLookup.id, subtitleLookup.videoId || null, {
+                contentId: subtitleLookup.contentId,
                 season: subtitleLookup.season,
                 episode: subtitleLookup.episode,
                 title: subtitleLookup.title,
@@ -134,36 +125,6 @@ export function createPlayerScreenMethods68() {
           this.reapplyPendingWebOsAddonSubtitle?.();
         }
       }
-    },
-    attachExternalSubtitles() {
-      const video = PlayerController.video;
-      if (!video) {
-        return;
-      }
-
-      this.clearMountedExternalSubtitleTracks();
-
-      this.builtInSubtitleCount = this.getTextTracks().length;
-      const usingAvPlay = typeof PlayerController.isUsingAvPlay === "function" ? PlayerController.isUsingAvPlay() : false;
-      if (usingAvPlay) {
-        return;
-      }
-
-      this.subtitles.forEach((subtitle, index) => {
-        if (!subtitle.url) {
-          return;
-        }
-        const subtitleId = subtitle.id || subtitle.url || `subtitle-${index}`;
-        const track = document.createElement("track");
-        track.kind = "subtitles";
-        track.label = subtitle.lang || subtitleLabel(index);
-        track.srclang = normalizeTrackLanguageCode(subtitle.lang) || "und";
-        track.src = subtitle.url;
-        track.default = false;
-        track.setAttribute("data-addon-subtitle-id", subtitleId);
-        video.appendChild(track);
-        this.externalTrackNodes.push(track);
-      });
     },
     moveControlFocus(delta) {
       const controls = this.getControlDefinitions();

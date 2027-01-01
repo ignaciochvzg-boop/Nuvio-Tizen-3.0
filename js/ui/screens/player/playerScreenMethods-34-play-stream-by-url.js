@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 import { LastPlaybackStore } from "../../../data/local/lastPlaybackStore.js";
 
@@ -164,7 +163,13 @@ export function createPlayerScreenMethods34() {
           });
         }
         this.cancelSeekPreview({ commit: false });
-        if (preservePlaybackState) {
+        // Live channels always reconnect at the live edge: a timestamp from the
+        // previous session is outside the new live window and seeking to it
+        // replays old scenes or stalls the reopened native player.
+        const isLivePlaybackItem = PlayerController.isLivePlaybackItemType?.() === true;
+        if (isLivePlaybackItem) {
+          this.pendingPlaybackRestore = null;
+        } else if (preservePlaybackState) {
           const liveSeconds = this.getPlaybackCurrentSeconds();
           const hasLivePosition = Number.isFinite(liveSeconds) && liveSeconds > 1;
           // An engine error or teardown zeroes the live read even though the
@@ -183,7 +188,13 @@ export function createPlayerScreenMethods34() {
             this.pendingPlaybackRestore &&
             (Number(this.pendingPlaybackRestore.timeSeconds || 0) > 1 || Number(this.pendingPlaybackRestore.progressPercent || 0) > 0)
           );
-          if (hasExistingResumeRestore && !hasLivePosition) {
+          // Without a position there is nothing to go back to. The startup gate keeps a direct file paused
+          // until the restore is gone, and a paused video sends no events that could finish it. Like
+          // Android, another source always starts playing; only a reload of the same one stays paused.
+          const nothingToRestore = !hasExistingResumeRestore && !(Number.isFinite(restoreTimeSeconds) && restoreTimeSeconds > 0);
+          if (nothingToRestore && (!this.paused || this.activePlaybackUrl !== streamUrl)) {
+            this.pendingPlaybackRestore = null;
+          } else if (hasExistingResumeRestore && !hasLivePosition) {
             // The resume position captured before the engine went away is more
             // trustworthy than a live read that already reports 0.
           } else if (restoreTimeSeconds > 1 || pausedRequested) {
@@ -235,6 +246,7 @@ export function createPlayerScreenMethods34() {
           this.startupAudioFallbackApplied = false;
           this.userAudioTrackSelected = false;
           this.tizenLateAudioPreferenceAttempted = false;
+          this.webOsLateAudioPreferenceAttempted = false;
           this.startupAudioTrackSetSignature = "";
           this.builtInSubtitleCount = 0;
           this.embeddedSubtitleTracks = [];
@@ -334,6 +346,9 @@ export function createPlayerScreenMethods34() {
           return playbackPromise;
         };
         if (prioritizeWebOsRemoteMkvPlayback) {
+          if (!preserveWebOsTrackSelections) {
+            playbackContext.prepareNativeSource = () => this.prepareDirectAudioConversion?.();
+          }
           // Claim the remote media request before the companion service probes the
           // same URL. Some providers rate-limit simultaneous Range requests.
           await startPlayback(this.activePlaybackUrl, playbackContext, {

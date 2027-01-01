@@ -23,10 +23,10 @@
     document.body.appendChild(splash);
   }
 
-  // Android holds the icon for at least 350 ms. The WebP keeps it for
+  // Android holds the icon for 350 ms. The WebP keeps it for
   // 68 ms during decode, then plays frames 1–71 of the 60 fps composition.
   // Allow for decoder startup before fading (WebP has no completion event).
-  var LAUNCH_MIN_HOLD_MS = 350;
+  var LAUNCH_HOLD_MS = 350;
   var LAUNCH_DURATION_MS = 1350;
   var LAUNCH_LOAD_TIMEOUT_MS = 3000;
   var LAUNCH_SLOW_RECHECK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -209,10 +209,10 @@
       "beforeend",
       '<img class="nuvio-launch-icon" src="' + launchArtwork.icon + '" alt="">'
     );
-    if (launchMode !== "animate" || !window.Image || !window.requestAnimationFrame) {
+    if (launchMode !== "animate" || !window.Image) {
       return;
     }
-    var intro = { timer: null, onReady: waitForSteadyFrames };
+    var intro = { timer: null };
     launchIntro = intro;
     var image = new window.Image();
     image.className = "nuvio-launch-animation";
@@ -231,31 +231,13 @@
       }, LAUNCH_DURATION_MS);
     };
 
-    // First-route rendering and image decoding vary across TV boards. Wait
-    // for a short run of 60Hz frames instead of guessing a fixed startup delay.
-    // The deadline starts here, when Home releases the splash, so a slow boot
-    // waits for its own first steady frames instead of losing the intro.
-    function waitForSteadyFrames() {
-      intro.onReady = null;
+    // Like Android TV, the intro plays while the app loads. Starting it once Home
+    // is ready would keep a finished Home covered and the remote blocked.
+    intro.timer = window.setTimeout(function loadLaunchAnimation() {
       intro.timer = window.setTimeout(image.onerror, LAUNCH_LOAD_TIMEOUT_MS);
-      var last = null;
-      var steady = 0;
-      window.requestAnimationFrame(function sample(now) {
-        if (launchIntro !== intro) {
-          return;
-        }
-        steady = last !== null && now > last && now - last < 20 ? steady + 1 : 0;
-        last = now;
-        if (steady < 9 || now - startedAt < LAUNCH_MIN_HOLD_MS) {
-          window.requestAnimationFrame(sample);
-          return;
-        }
-        window.clearTimeout(intro.timer);
-        splash.appendChild(image);
-        intro.timer = window.setTimeout(image.onerror, LAUNCH_LOAD_TIMEOUT_MS);
-        image.src = launchArtwork.animation;
-      });
-    }
+      splash.appendChild(image);
+      image.src = launchArtwork.animation;
+    }, LAUNCH_HOLD_MS);
 
     window.addEventListener("keydown", blockKeysDuringLaunchIntro, true);
   }
@@ -404,25 +386,80 @@
   // parse the modern bundle, so they get the ES5 build instead.
   var MODERN_BUNDLE_MIN_CHROMIUM = 47;
 
-  function isLegacyBundleRuntime() {
+  function isLegacyBundleRuntimeFromChrome() {
     var chromeMajor = parseChromeMajor();
     if (chromeMajor > 0) {
       return chromeMajor < MODERN_BUNDLE_MIN_CHROMIUM;
+    }
+    return true;
+  }
+
+  // Samsung UAs omit the Chrome token (e.g. "Tizen 9.0 ... 120.0.6099.5/9.0"),
+  // so read the Tizen version instead of forcing Tizen 4.0+ onto ES5.
+  function isLegacyBundleRuntimeForEngine() {
+    var chromeMajor = parseChromeMajor();
+    if (chromeMajor > 0) {
+      return chromeMajor < MODERN_BUNDLE_MIN_CHROMIUM;
+    }
+    var tizenMajor = parseTizenMajor();
+    if (tizenMajor > 0) {
+      return tizenMajor < 4; // Tizen 4.0 ships Chromium 56
     }
     // An unknown TV engine is safer on the ES5 bundle: it parses on every
     // supported runtime, while the modern bundle does not.
     return true;
   }
 
-  // The intro stays still on engines that cannot keep a steady 60Hz frame.
-  // Samsung UAs omit the Chrome token, so read the Tizen version there
-  // instead of treating a 2019 TV as an unknown 2014 engine.
-  function splashEngineCanAnimate() {
-    var chromeMajor = parseChromeMajor();
-    if (chromeMajor > 0) {
-      return chromeMajor >= MODERN_BUNDLE_MIN_CHROMIUM;
+  // Older builds staged only the bundle pair selected by the previous
+  // Chrome-only rule. New updates record the pair they contain.
+  function readStagedBundleRuntime() {
+    var loader = window.NuvioUpdateLoader;
+    if (!loader || !loader.fromUpdate) {
+      return "";
     }
-    return parseTizenMajor() >= 4; // Tizen 4.0 ships Chromium 56
+    try {
+      var state = typeof loader.read === "function" ? loader.read() : null;
+      if (!state) {
+        return "";
+      }
+      var running = String(loader.running || "");
+      var entry =
+        state.next && String(state.next.version || "") === running
+          ? state.next
+          : state.active && String(state.active.version || "") === running
+            ? state.active
+            : null;
+      return entry && entry.bundleRuntime ? String(entry.bundleRuntime) : "";
+    } catch (ignored) {
+      return "";
+    }
+  }
+
+  var legacyBundleRuntimeCache;
+
+  function isLegacyBundleRuntime() {
+    if (legacyBundleRuntimeCache !== undefined) {
+      return legacyBundleRuntimeCache;
+    }
+    var loader = window.NuvioUpdateLoader;
+    if (loader && loader.fromUpdate) {
+      var staged = readStagedBundleRuntime();
+      if (staged === "legacy") {
+        legacyBundleRuntimeCache = true;
+      } else if (staged === "modern") {
+        legacyBundleRuntimeCache = false;
+      } else {
+        legacyBundleRuntimeCache = isLegacyBundleRuntimeFromChrome();
+      }
+    } else {
+      legacyBundleRuntimeCache = isLegacyBundleRuntimeForEngine();
+    }
+    return legacyBundleRuntimeCache;
+  }
+
+  // The intro stays still on engines that cannot keep a steady 60Hz frame.
+  function splashEngineCanAnimate() {
+    return !isLegacyBundleRuntimeForEngine();
   }
 
   function resolveAppBundle() {
@@ -1208,9 +1245,6 @@
       if ((!waitForHome || launchMode === "off") && guard.isSplashVisible()) {
         if (launchIntro) {
           pendingSplashHide = true;
-          if (launchIntro.onReady) {
-            launchIntro.onReady();
-          }
         } else {
           hideSplash();
         }
@@ -1224,6 +1258,8 @@
     resolveCoreJsBundle: resolveCoreJsBundle,
 
     isLegacyBundleRuntime: isLegacyBundleRuntime,
+
+    isLegacyBundleRuntimeForEngine: isLegacyBundleRuntimeForEngine,
 
     writeCoreJsScript: function writeCoreJsScript(defer) {
       writeRuntimeScript(resolveCoreJsBundle(), defer);

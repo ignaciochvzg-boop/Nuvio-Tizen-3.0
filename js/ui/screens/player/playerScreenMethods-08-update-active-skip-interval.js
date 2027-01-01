@@ -1,7 +1,7 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 import { focusWithoutScroll } from "../../navigation/focusWithoutScroll.js";
 import { segmentCategory } from "../../../core/player/skipIntervalRules.js";
+import { scaleUiPx } from "../../../platform/uiPlane.js";
 
 export function createPlayerScreenMethods08() {
   const { PlayerSettingsStore, findActiveSkipIntervalRule, SKIP_INTRO_COUNTDOWN_MS, clamp, isPlayerDomNodeAttached, getSkipIntervalKey } =
@@ -82,18 +82,6 @@ export function createPlayerScreenMethods08() {
         this.updateSkipIntroCountdown(Date.now());
       }
     },
-    getSkipIntervalProgress(interval = this.activeSkipInterval, currentTime = this.getPlaybackCurrentSeconds()) {
-      if (!interval) {
-        return 0;
-      }
-      const start = Number(interval.startTime);
-      const end = Number(interval.endTime);
-      const current = Number(currentTime);
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || !Number.isFinite(current)) {
-        return 0;
-      }
-      return clamp((current - start) / (end - start), 0, 1);
-    },
     isSkipIntroPlaybackReady() {
       return Boolean(this.hasPresentedPlaybackFrame && !this.loadingVisible);
     },
@@ -106,7 +94,7 @@ export function createPlayerScreenMethods08() {
     },
     updateSkipIntroCountdown(now = Date.now()) {
       const playbackReady = this.isSkipIntroPlaybackReady();
-      const shouldTrack = Boolean(this.activeSkipInterval) && playbackReady && !this.skipIntervalDismissed;
+      const shouldTrack = Boolean(this.activeSkipInterval) && playbackReady && !this.skipIntervalDismissed && !this.pauseOverlayVisible;
       if (!shouldTrack) {
         this.stopSkipIntroCountdownAnimation();
         this.skipIntroAutoHidden = false;
@@ -137,6 +125,7 @@ export function createPlayerScreenMethods08() {
         !this.activeSkipInterval ||
         !this.isSkipIntroPlaybackReady() ||
         this.skipIntervalDismissed ||
+        this.pauseOverlayVisible ||
         this.controlsVisible ||
         this.skipIntroAutoHidden
       ) {
@@ -152,7 +141,13 @@ export function createPlayerScreenMethods08() {
 
       const tick = (timestamp) => {
         this.skipIntroAnimationFrame = null;
-        if (!this.activeSkipInterval || !this.isSkipIntroPlaybackReady() || this.skipIntervalDismissed || this.controlsVisible) {
+        if (
+          !this.activeSkipInterval ||
+          !this.isSkipIntroPlaybackReady() ||
+          this.skipIntervalDismissed ||
+          this.pauseOverlayVisible ||
+          this.controlsVisible
+        ) {
           this.syncSkipIntroButtonProgress();
           return;
         }
@@ -198,13 +193,13 @@ export function createPlayerScreenMethods08() {
       }
 
       const rootStyle = getComputedStyle(document.documentElement);
-      const focusBackground = rootStyle.getPropertyValue("--player-focus-background").trim() || "#303030";
-      const focusContent = rootStyle.getPropertyValue("--player-text-primary").trim() || "#ffffff";
-      const focusRing = rootStyle.getPropertyValue("--player-focus-ring").trim() || "#ffffff";
+      const focusBackground = rootStyle.getPropertyValue("--secondary-color").trim() || "#f5f5f5";
+      const focusContent = rootStyle.getPropertyValue("--on-secondary").trim() || "#111111";
+      const focusRing = rootStyle.getPropertyValue("--focus-color").trim() || "#ffffff";
       const isFocused = document.activeElement === target || target.classList.contains("focused");
       const background = isFocused ? focusBackground : "rgba(30, 30, 30, 0.85)";
       const color = isFocused ? focusContent : "#fff";
-      const boxShadow = isFocused ? `0 0 0 4px ${focusRing}` : "none";
+      const boxShadow = isFocused ? `0 0 0 ${scaleUiPx(4)}px ${focusRing}` : "none";
 
       target.style.setProperty("background", background, "important");
       target.style.setProperty("background-color", background, "important");

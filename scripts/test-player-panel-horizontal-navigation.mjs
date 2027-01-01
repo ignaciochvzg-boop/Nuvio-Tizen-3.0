@@ -125,6 +125,7 @@ const panel = Object.assign(Object.create(methods), {
   episodePanelStreamVideoId: ""
 });
 panel.renderEpisodePanel = () => {};
+panel.syncEpisodePanelFocusDom = () => {};
 panel.handleEpisodePanelKey(key(39));
 assert.equal(panel.episodePanelSeason, 2);
 assert.equal(panel.episodePanelIndex, 2);

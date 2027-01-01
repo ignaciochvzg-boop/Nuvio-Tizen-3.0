@@ -155,20 +155,6 @@
   line-height: 1.35;
 }
 
-.movie-ratings-row {
-  display: flex;
-  gap: 16px;
-  padding: 16px var(--tv-safe-gutter-wide) 10px;
-}
-
-.movie-rating-card {
-  width: 156px;
-  height: 116px;
-  border-radius: 14px;
-  background: #1a1a1a;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-}
-
 .detail-company-section {
   margin-top: 40px;
 }
@@ -291,12 +277,18 @@
   color: var(--detail-text-secondary);
 }
 
+.detail-error-state {
+  justify-content: center;
+  height: var(--app-screen-height, 100vh);
+  margin-top: 0;
+}
+
 .detail-loading-shell {
   position: relative;
   width: 100vw;
   height: var(--app-screen-height, 100vh);
   padding: 58px 56px;
-  background: #05090f;
+  background: var(--detail-bg, var(--bg-color));
   color: #edf2f8;
 }
 
@@ -323,6 +315,17 @@
   z-index: 1;
 }
 
+/* Android: a title that loads within 300 ms opens without its skeleton.
+   The fork's instant artwork stays immediate, so it is excluded from the delay. */
+.detail-loading-shell > *:not(.detail-loading-art) {
+  animation: detailLoadingAppear 400ms ease 300ms both;
+}
+
+@keyframes detailLoadingAppear {
+  from {
+    opacity: 0;
+  }
+}
 .detail-loading-top {
   margin-top: 260px;
 }
@@ -437,6 +440,15 @@
   overflow: hidden;
   background: var(--bg-color);
   color: var(--text-color);
+}
+
+.stream-route-loading-overlay {
+  z-index: 30;
+  background: #000;
+}
+
+.stream-route-loading-overlay .player-loading-backdrop {
+  background-color: #000;
 }
 
 .stream-route-autoplay {

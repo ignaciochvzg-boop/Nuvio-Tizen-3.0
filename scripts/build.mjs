@@ -9,6 +9,7 @@ import postcss from "postcss";
 import postcssCustomProperties from "postcss-custom-properties";
 import legacyCustomPropertyFallbacks from "./legacyCustomPropertyFallbacks.mjs";
 import cssnano from "cssnano";
+import { buildRtlCss } from "./rtlCss.mjs";
 import autoprefixer from "autoprefixer";
 import { readAppMetadata, syncVersionFiles } from "./appMetadata.mjs";
 import { compatibilityPolicy } from "./compatibilityPolicy.mjs";
@@ -16,6 +17,7 @@ import { writeRuntimeEnvScriptFile } from "./envProperties.mjs";
 import { buildI18nBundles } from "./buildI18nBundles.mjs";
 import { babelLegacyPass, verifyLegacySyntax } from "./babelLegacyPass.mjs";
 import { assSubtitleRuntimeSource } from "./assSubtitleRuntime.mjs";
+import { buildJassubRuntime } from "./jassubRuntime.mjs";
 import { scanJsWrites, scanThemeNames } from "./audit-css-vars.mjs";
 import { ES5_WORKER_POLYFILLS } from "../js/core/plugins-es5/es5WorkerPolyfills.js";
 
@@ -863,6 +865,7 @@ async function buildCSS() {
   await rm(distCssDir, { recursive: true, force: true });
   await mkdir(distCssDir, { recursive: true });
   await writeFile(outPath, frozen.css);
+  await writeFile(path.join(distCssDir, "bundle-rtl.css"), await buildRtlCss(frozen.css));
 }
 
 async function copyOptionalRootFile(fileName, { fallback = null, defaultContents = "" } = {}) {
@@ -903,6 +906,11 @@ async function copyOptionalRootFile(fileName, { fallback = null, defaultContents
 // scripts/test-legacy-native-builtins.mjs guards that the app source needs none
 // of what these modules add.
 const LEGACY_CORE_JS_EXCLUDED_MODULES = [
+  // The app does not use these APIs. Their transfer probe posts an
+  // unsupported ArrayBuffer through MessagePort on webOS 4.
+  "es.array-buffer.transfer",
+  "es.array-buffer.transfer-to-fixed-length",
+  "web.structured-clone",
   // Symbol.species / Symbol.isConcatSpreadable support.
   "es.array.concat",
   "es.array.filter",
@@ -1548,6 +1556,11 @@ async function runBuild() {
       )
     ]);
     await buildAssSubtitleLibrary();
+    await buildJassubRuntime({
+      rootDir,
+      outputDir: path.join(distDir, "assets", "libs", "jassub"),
+      minify: !debugBundle
+    });
     await buildPluginRuntimeAssets();
     await buildPluginEs5RuntimeAssets();
     await buildSubtitleAutoSyncWorker();

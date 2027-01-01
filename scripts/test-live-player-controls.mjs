@@ -84,6 +84,8 @@ const { createPlayerScreenMethods29 } =
   await import("../js/ui/screens/player/playerScreenMethods-29-sync-post-play-player-surface.js");
 const { createPlayerScreenMethods31 } =
   await import("../js/ui/screens/player/playerScreenMethods-31-seek-playback-seconds.js");
+const { createPlayerScreenMethods08 } =
+  await import("../js/ui/screens/player/playerScreenMethods-08-update-active-skip-interval.js");
 const { createPlayerScreenMethods09 } =
   await import("../js/ui/screens/player/playerScreenMethods-09-render-skip-intro-button.js");
 const { createPlayerScreenMethods64 } =
@@ -344,15 +346,13 @@ test("control row shows available audio/subtitles and reports the actual play/pa
   assert.equal(s.getControlDefinitions()[0].title, "Play");
 });
 
-test("a Tizen or webOS track reload does not flip the OSD to Play", () => {
-  const previousIsTizen = Platform.isTizen;
-  const previousIsWebOs = Platform.isWebOS;
+test("a track reload does not flip the OSD to Play on any TV", () => {
+  const previousPlatform = Platform.current;
   const previousIsPlaying = PlayerController.isPlaying;
   const previousIsPlaybackEnded = PlayerController.isPlaybackEnded;
   try {
-    for (const platform of ["tizen", "webos"]) {
-      Platform.isTizen = () => platform === "tizen";
-      Platform.isWebOS = () => platform === "webos";
+    for (const platform of ["tizen", "webos", "vega"]) {
+      Platform.current = { name: platform };
       PlayerController.isPlaying = true;
       PlayerController.isPlaybackEnded = () => false;
 
@@ -402,8 +402,7 @@ test("a Tizen or webOS track reload does not flip the OSD to Play", () => {
       );
     }
   } finally {
-    Platform.isTizen = previousIsTizen;
-    Platform.isWebOS = previousIsWebOs;
+    Platform.current = previousPlatform;
     PlayerController.isPlaying = previousIsPlaying;
     PlayerController.isPlaybackEnded = previousIsPlaybackEnded;
   }
@@ -690,7 +689,7 @@ test("initial live markup never flashes a VOD bar, end time or removed source li
     /id="playerProgressShell" class="player-progress-shell focusable hidden"/
   );
   assert.match(root.innerHTML, /id="playerEndsAt" class="player-ends-at hidden"/);
-  assert.match(root.innerHTML, /LIVE  0:00/);
+  assert.match(root.innerHTML, /LIVE {2}0:00/);
   assert.ok(!root.innerHTML.includes("playerStreamSource"));
 });
 
@@ -874,6 +873,68 @@ test("HLS setup no reenvía cabeceras declaradas a la URL local del servicio", (
   assert.equal(localFetchRequest.headers.get("X-Nuvio-Test"), null);
 });
 
+test("pause overlay hides the skip button until the overlay is dismissed", () => {
+  const skipButton = node();
+  skipButton.innerHTML = "";
+  skipButton.querySelector = () => null;
+  const pauseOverlay = node();
+  pauseOverlay.innerHTML = "";
+  const controlsOverlay = node();
+  const screen = {
+    ...createPlayerScreenMethods08(),
+    ...createPlayerScreenMethods09(),
+    ...createPlayerScreenMethods20(),
+    uiRefs: { skipIntro: skipButton, pauseOverlay, controlsOverlay },
+    activeSkipInterval: { type: "intro", startTime: 5, endTime: 30 },
+    skipIntervalDismissed: false,
+    skipIntroAutoHidden: false,
+    skipIntroCountdownProgress: 0,
+    skipIntroRenderedKey: "",
+    controlsVisible: true,
+    controlFocusZone: "buttons",
+    pauseOverlayVisible: false,
+    stillWatchingPromptVisible: false,
+    pauseOverlayMeta: { title: "Episode", cast: [] },
+    isSkipIntroPlaybackReady: () => true,
+    isPostPlayVisible: () => false,
+    isLivePlayback: () => false,
+    syncSkipIntroButtonProgress() {},
+    isBufferingForPauseOverlay: () => false,
+    getPlaybackDurationSeconds: () => 120,
+    isSeekBarAvailable: () => false
+  };
+
+  screen.renderSkipIntroButton();
+  assert.equal(skipButton.classList.contains("hidden"), false);
+  assert.match(skipButton.innerHTML, /player-skip-intro-btn/);
+
+  screen.pauseOverlayVisible = true;
+  screen.renderPauseOverlay();
+  assert.equal(skipButton.classList.contains("hidden"), true, "pause overlay owns the screen");
+  assert.equal(skipButton.innerHTML, "", "Android clears the skip interval while paused");
+  assert.equal(controlsOverlay.classList.contains("pause-overlay-active"), true);
+
+  screen.renderSkipIntroButton();
+  assert.equal(skipButton.classList.contains("hidden"), true, "the next tick keeps it hidden");
+
+  screen.controlsVisible = false;
+  screen.skipIntroAutoHidden = true;
+  screen.skipIntroCountdownProgress = 0.6;
+  screen.updateSkipIntroCountdown(1000);
+  assert.equal(screen.skipIntroAutoHidden, false, "Android resets auto-hide while paused");
+  assert.equal(screen.skipIntroCountdownProgress, 0);
+  screen.controlsVisible = true;
+
+  screen.pauseOverlayVisible = false;
+  screen.renderPauseOverlay();
+  assert.equal(
+    skipButton.classList.contains("hidden"),
+    false,
+    "dismissing the overlay restores the button"
+  );
+  assert.match(skipButton.innerHTML, /player-skip-intro-btn/);
+  assert.equal(controlsOverlay.classList.contains("pause-overlay-active"), false);
+});
 test("post-play window hides the skip button and keeps the playback surface", () => {
   const classes = new Set();
   const skipButton = {

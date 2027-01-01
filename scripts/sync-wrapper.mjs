@@ -9,7 +9,7 @@ import { writeRuntimeEnvScriptFile } from "./envProperties.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
 const distDir = path.join(rootDir, "dist");
-const appName = "Nuvio TV";
+const appName = "Nuvio";
 const bundledCssFile = "bundle.css";
 const webOsRuntimeScriptPath = "assets/libs/webOSTV.js";
 const legacyWebOsServiceSourceDirName = "space.nuvio.webos.service";
@@ -180,6 +180,7 @@ async function syncBuild(targetDir) {
   await mkdir(targetDir, { recursive: true });
   await Promise.all([
     syncFolder(targetDir, "assets"),
+    syncFolder(targetDir, "chunks"),
     syncFolder(targetDir, "css"),
     syncFolder(targetDir, "res")
   ]);
@@ -354,7 +355,7 @@ async function readTextFile(filePath, missingMessage) {
     return await readFile(filePath, "utf8");
   } catch (error) {
     if (error?.code === "ENOENT") {
-      throw new Error(missingMessage);
+      throw new Error(missingMessage, { cause: error });
     }
     throw error;
   }
@@ -664,6 +665,8 @@ await mkdir(targetDir, { recursive: true });
 if (platform === "webos") {
   await assertDistExists();
   await syncBuild(targetDir);
+  // libass is only used on Samsung TVs so far.
+  await rm(path.join(targetDir, "assets", "libs", "jassub"), { recursive: true });
   await updateWebOsMetadata(targetDir);
   await syncWebOsCompanionFiles(targetDir);
   const webOsScriptPath = await resolveBundledWebOsRuntime(targetDir);

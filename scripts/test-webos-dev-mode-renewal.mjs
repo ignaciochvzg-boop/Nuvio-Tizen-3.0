@@ -268,11 +268,16 @@ test("the service schedules and cancels its hourly activity and responds without
   registerDevModeRenewalCommands(service, { renewal, appId: "space.nuvio.webos" });
 
   const responses = [];
+  const answered = async (count) => {
+    for (let tries = 0; responses.length < count && tries < 400; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
   handlers.devModeRenewalConfigure({
     payload: { enabled: true },
     respond: (payload) => responses.push(payload)
   });
-  await waitFor(() => responses.length >= 1);
+  await answered(1);
   assert.equal(calls[0].uri, "luna://com.palm.activitymanager/create");
   assert.equal(calls[0].payload.activity.name, "space.nuvio.webos.service.devmode-renewal");
   assert.equal(calls[0].payload.activity.type.persist, true);
@@ -287,7 +292,7 @@ test("the service schedules and cancels its hourly activity and responds without
     activity: { id: 1 },
     respond: (payload) => responses.push(payload)
   });
-  await waitFor(() => responses.length >= 2);
+  await answered(2);
   assert.equal(completed[0].options.restart, true);
   assert.equal(responses[1].returnValue, true);
   assert.equal(responses[1].status, "healthy");
@@ -297,7 +302,7 @@ test("the service schedules and cancels its hourly activity and responds without
     payload: { enabled: false },
     respond: (payload) => responses.push(payload)
   });
-  await waitFor(() => responses.length >= 3);
+  await answered(3);
   assert.equal(calls[1].uri, "luna://com.palm.activitymanager/cancel");
   assert.equal(calls[1].payload.activityName, "space.nuvio.webos.service.devmode-renewal");
   assert.deepEqual(responses[2], { returnValue: true, enabled: false });
@@ -338,4 +343,24 @@ test("an app launch checks inside the daily cooldown but never renews twice with
   assert.equal((await renewal.run(true)).status, "healthy");
   assert.equal(readState(paths.stateFile).lastRenewedAt, 1_700_000_000_000);
   assert.equal((await renewal.run(false)).status, "cooldown");
+});
+
+test("a rejected activity leaves launch-time session checks enabled", async () => {
+  let enabled = false;
+  const commands = registerDevModeRenewalCommands(
+    { register() {} },
+    {
+      renewal: {
+        setEnabled(value) {
+          enabled = value;
+        },
+        run() {
+          return { status: enabled ? "healthy" : "disabled" };
+        }
+      },
+      scheduleActivity: async () => ({ returnValue: false })
+    }
+  );
+  assert.equal((await commands.configure(true)).returnValue, false);
+  assert.equal((await commands.runOnce(true)).status, "healthy");
 });

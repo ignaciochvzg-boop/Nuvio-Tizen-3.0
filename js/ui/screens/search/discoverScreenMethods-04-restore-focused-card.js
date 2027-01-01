@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./discoverScreen.js";
 import { getTvRuntimePerformanceProfile } from "../../../platform/tvRuntimePerformance.js";
 
@@ -135,7 +134,7 @@ export function createDiscoverScreenMethods04() {
       if (shouldLoadMore) {
         this.loadNextPage({ preserveViewport: true });
       }
-      if (this.maybeExpandRenderedItems(target.dataset.itemIndex)) {
+      if (this.maybeExpandRenderedItems(target.dataset.itemIndex) && !this.appendRenderedDiscoverCards()) {
         this.updateRenderedDiscoverResults();
       }
       if (!this.layoutPrefs?.modernSidebar) {

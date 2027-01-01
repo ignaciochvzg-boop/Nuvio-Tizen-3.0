@@ -305,9 +305,10 @@ function renderBannerMarkup(state, update, installed) {
     <button type="button" class="app-update-icon-button${hasNotes ? "" : " is-disabled"}" data-banner-action="notes" ${hasNotes ? "" : "disabled"} aria-label="${escapeHtml(t("update_release_notes", "Release notes"))}">
       <span class="material-icons" aria-hidden="true">info</span>
     </button>`;
-  const primary = installed
-    ? ""
-    : `<button type="button" class="app-update-banner-action${state.isDownloading ? " is-disabled" : ""}" data-banner-action="primary" ${state.isDownloading ? "disabled" : ""}>${escapeHtml(primaryLabel)}</button>`;
+  const primary =
+    installed || state.installerRequired
+      ? ""
+      : `<button type="button" class="app-update-banner-action${state.isDownloading ? " is-disabled" : ""}" data-banner-action="primary" ${state.isDownloading ? "disabled" : ""}>${escapeHtml(primaryLabel)}</button>`;
   let close = "";
   if (!state.isDownloading) {
     const closeButton = `
@@ -647,10 +648,6 @@ export function showUpdateToast(message) {
     toast?.classList.remove("is-visible");
     toastTimer = null;
   }, 3000);
-}
-
-export function isUpdateBannerFocused() {
-  return bannerFocused;
 }
 
 if (typeof document !== "undefined") {

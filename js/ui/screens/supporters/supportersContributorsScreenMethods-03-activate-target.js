@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./supportersContributorsScreen.js";
 
 export function createSupportersContributorsScreenMethods03() {
@@ -14,14 +13,14 @@ export function createSupportersContributorsScreenMethods03() {
       }
       if (action === "showMembershipQr") {
         this.showMembershipQr = true;
+        this.hasShownMembershipQr = true;
         this.focusKey = "membership:back";
+        this.syncMembershipLinks();
         await this.render();
         return true;
       }
       if (action === "hideMembershipQr") {
-        this.showMembershipQr = false;
-        this.focusKey = "membership:action";
-        await this.render();
+        await this.hideMembershipQr();
         return true;
       }
       if (action === "refreshMembership") {
@@ -123,9 +122,7 @@ export function createSupportersContributorsScreenMethods03() {
         return;
       }
       if (this.showMembershipQr) {
-        this.showMembershipQr = false;
-        this.focusKey = "membership:action";
-        await this.render();
+        await this.hideMembershipQr();
         return;
       }
       Router.back();

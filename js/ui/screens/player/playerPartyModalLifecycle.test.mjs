@@ -85,7 +85,10 @@ test("playerParty destroys active confirm dialogs on dismiss/cleanup and discard
     showInviteDialog: () => inviteDeferred.promise,
     setTimeout,
     clearTimeout,
-    performance: { now: () => 0 }
+    performance: { now: () => 0 },
+    // REVISAR (fork Tizen 3): stub del guard fork `clearPlaybackProbe` que
+    // playerScreenMethods-73-cleanup.js invoca tras el merge.
+    clearPlaybackProbe: () => {}
   });
   ctx.globalThis = ctx;
   vm.runInContext(

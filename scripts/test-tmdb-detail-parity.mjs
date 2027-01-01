@@ -538,7 +538,10 @@ async function loadScreen(
     resolveInitialSelectedSeason() {},
     refreshLibraryMembership() {},
     maybeAutoOpenContinueWatchingStream() {},
-    maybePlayOnLoad() {},
+    playbackRequests: 0,
+    maybePlayOnLoad() {
+      this.playbackRequests++;
+    },
     refreshTrailerSource() {},
     refreshRatingSource() {},
     loadTraktComments() {},
@@ -634,10 +637,169 @@ test("ratings start and finish while remote progress remains pending; stale meta
     await flush();
     assert.equal(ratingsLoaded, !stale);
     assert.equal(episodeRatingsLoaded, !stale);
-    assert.equal(screen.initial, undefined, "remote progress is still pending");
+    if (!stale) {
+      // Android draws the page with the metadata and applies the progress later.
+      api.advance(150);
+      await flush();
+      assert.equal(screen.initial?.name, "Original", "remote progress must not hold the page");
+      assert.equal(screen.playbackRequests, 0, "playback waits for the resume point");
+      const watched = [{ contentId: "7", season: 1, episode: 1 }];
+      progress.resolve(watched);
+      await loading;
+      await flush();
+      assert.deepEqual(screen.episodeState[0], watched);
+      assert.equal(screen.updates.length > 0, true, "late progress updates the visible page");
+      assert.equal(screen.playbackRequests, 1);
+      continue;
+    }
     progress.resolve([]);
     await loading;
+    assert.equal(screen.initial, undefined, "a page left behind is never drawn");
   }
+});
+
+test("details follow the add-on order of the setting and wait for slow add-ons", async () => {
+  const episodes = [{ season: 1, episode: 1 }];
+  const answer = (name) => ({
+    status: "success",
+    data: { id: "7", type: "series", name, videos: episodes }
+  });
+  const missing = { status: "error", message: "Meta not found", code: 404 };
+  for (const { external, addonBaseUrl = "https://catalog.example", answers, order } of [
+    { external: true, addonBaseUrl: "", answers: { all: answer("all") }, order: ["all"] },
+    { external: true, answers: { all: answer("all") }, order: ["all"] },
+    {
+      external: true,
+      answers: { all: missing, catalog: answer("catalog") },
+      order: ["all", "catalog"]
+    },
+    { external: false, answers: { catalog: answer("catalog") }, order: ["catalog"] },
+    {
+      external: false,
+      answers: { catalog: missing, all: answer("all") },
+      order: ["catalog", "all"]
+    }
+  ]) {
+    const api = await setup();
+    const asked = [];
+    const pending = { all: deferred(), catalog: deferred() };
+    const ask = (who) => {
+      asked.push(who);
+      return pending[who].promise;
+    };
+    let screen;
+    const loading = loadScreen(api, deferred(), undefined, null, (value) => {
+      screen = value;
+      screen.params.addonBaseUrl = addonBaseUrl;
+      api.fixtures.LayoutPreferences = { get: () => ({ preferExternalMetaAddonDetail: external }) };
+      api.fixtures.metaRepository = {
+        getMeta: () => ask("catalog"),
+        getMetaFromAllAddons: () => ask("all")
+      };
+    });
+    for (const who of order) {
+      await flush();
+      api.advance(15_000);
+      await flush();
+      assert.equal(screen.initial, undefined, "the page must wait for the add-on");
+      pending[who].resolve(answers[who]);
+    }
+    await loading;
+    assert.deepEqual(asked, order);
+    assert.equal(screen.initial.name, order[order.length - 1]);
+    assert.deepEqual(plain(screen.episodes), episodes);
+  }
+});
+
+test("without details the page shows the error, except for a TMDB title", async () => {
+  const failed = { status: "error", attemptedAddonNames: ["Addon"], failures: [] };
+  for (const [itemId, tmdbAnswers] of [
+    ["7", true],
+    ["tmdb:7", false],
+    ["tmdb:7", true]
+  ]) {
+    const api = await setup();
+    if (tmdbAnswers) api.fixtures.respond = async () => tvData();
+    let error;
+    const screen = await loadScreen(api, deferred(), undefined, null, (value) => {
+      Object.assign(value.params, { itemId, addonBaseUrl: "https://catalog.example" });
+      value.renderError = (...args) => (error = args);
+      api.fixtures.LayoutPreferences = { get: () => ({}) };
+      api.fixtures.metaRepository = {
+        getMeta: async () => ({ status: "error", message: "catalog" }),
+        getMetaFromAllAddons: async () => failed
+      };
+    });
+    if (itemId === "tmdb:7" && tmdbAnswers) {
+      assert.equal(error, undefined);
+      assert.equal(screen.initial.name, tvData().name);
+    } else {
+      assert.deepEqual(error, [failed, "series", itemId]);
+      assert.equal(screen.initial, undefined);
+      assert.equal(screen.playbackRequests, 0);
+    }
+  }
+});
+
+test("a slow add-on cannot hold a Continue Watching card, which opens its own episode", async () => {
+  const api = await setup();
+  let screen, target;
+  const loading = loadScreen(api, deferred(), undefined, null, (value) => {
+    screen = value;
+    Object.assign(screen.params, {
+      autoOpenContinueWatching: true,
+      resumeVideoId: "7:2:3",
+      resumeSeason: 2,
+      resumeEpisode: 3
+    });
+    screen.maybeAutoOpenContinueWatchingStream = () => {
+      target = api
+        .createMetaDetailsScreenMethods05()
+        .findContinueWatchingEpisodeTarget.call(screen);
+    };
+    api.fixtures.metaRepository = { getMetaFromAllAddons: () => new Promise(() => {}) };
+  });
+  await flush();
+  api.advance(4_500);
+  await loading;
+  assert.deepEqual(plain(target), { id: "7:2:3", season: 2, episode: 3 });
+});
+
+test("a failed tracking request leaves the detail page usable", async () => {
+  const api = await setup();
+  const screen = await loadScreen(
+    api,
+    deferred(),
+    () => ["cast"],
+    Promise.reject(new Error("offline"))
+  );
+  assert.equal(screen.initial.name, "Original");
+  assert.equal(screen.playbackRequests, 1);
+});
+
+test("late progress does not move a season the viewer picked", async () => {
+  const api = await setup(),
+    progress = deferred();
+  let screen;
+  const loading = loadScreen(
+    api,
+    deferred(),
+    () => ["cast"],
+    progress.promise,
+    (value) => {
+      screen = value;
+      screen.resolveInitialSelectedSeason = (_progress, items) => (items.length ? 3 : 1);
+    }
+  );
+  await flush();
+  api.advance(150);
+  await flush();
+  assert.equal(screen.selectedSeason, 1);
+  screen.selectedSeason = 2;
+  progress.resolve([{ contentId: "7", season: 3, episode: 1 }]);
+  await loading;
+  await flush();
+  assert.equal(screen.selectedSeason, 2);
 });
 
 test("prefetched ratings are reused, stale completions are ignored, and enriched IDs remain a fallback", async () => {

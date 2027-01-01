@@ -30,6 +30,8 @@ import { createHomeScreenMethods29 } from "./homeScreenMethods-29-setup-modern-t
 import { createHomeScreenMethods30 } from "./homeScreenMethods-30-cleanup.js";
 import { createHomeScreenMethods31 } from "./homeScreenMethods-31-modern-row-fade.js";
 import { createHomeScreenMethods31 as createHomeScreenMethods31SettleRowScroll } from "./homeScreenMethods-31-settle-row-scroll.js";
+import { createHomeRowCompletionMethods } from "./homeRowCompletion.js";
+import { Router } from "../../navigation/routerState.js";
 
 export * from "./homeScreenContext.js";
 export const HomeScreen = {
@@ -64,5 +66,6 @@ export const HomeScreen = {
   ...createHomeScreenMethods29(),
   ...createHomeScreenMethods30(),
   ...createHomeScreenMethods31(),
-  ...createHomeScreenMethods31SettleRowScroll()
+  ...createHomeScreenMethods31SettleRowScroll(),
+  ...createHomeRowCompletionMethods({ isHomeActive: () => Router.getCurrent() === "home" })
 };

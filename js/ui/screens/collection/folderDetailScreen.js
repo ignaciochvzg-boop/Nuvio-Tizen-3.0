@@ -8,9 +8,7 @@ import { watchedItemsRepository } from "../../../data/repository/watchedItemsRep
 import { watchedTitleStateRepository } from "../../../data/repository/watchedTitleStateRepository.js";
 import { CollectionsStore } from "../../../data/local/collectionsStore.js";
 import { LayoutPreferences } from "../../../data/local/layoutPreferences.js";
-import { TmdbService } from "../../../core/tmdb/tmdbService.js";
 import { TmdbSettingsStore } from "../../../data/local/tmdbSettingsStore.js";
-import { TmdbMetadataService } from "../../../core/tmdb/tmdbMetadataService.js";
 import { catalogSkipStep, catalogSupportsExtra } from "../../../core/addons/homeCatalogs.js";
 import { toTraktImageUrl } from "../../../core/trakt/traktImageUrl.js";
 import { TMDB_API_KEY, TRAKT_API_URL, TRAKT_CLIENT_ID } from "../../../config.js";
@@ -52,9 +50,7 @@ export {
   watchedTitleStateRepository,
   CollectionsStore,
   LayoutPreferences,
-  TmdbService,
   TmdbSettingsStore,
-  TmdbMetadataService,
   catalogSkipStep,
   catalogSupportsExtra,
   toTraktImageUrl,
@@ -103,10 +99,14 @@ export const FolderDetailScreen = {
   boundHomeViewport: null,
   homeRowWindow: null,
   homeRowWindowRoot: null,
+  rowMarkupCache: null,
+  renderedRowMarkups: null,
   _homeHoldDialog: null,
   continueWatchingMenu: null,
   posterHoldMenu: null,
   posterListPicker: null,
+  gridHoldTimer: null,
+  gridPosterOptions: null,
   pendingContinueWatchingHoldTimer: null,
   pendingContinueWatchingHoldTarget: null,
   pendingContinueWatchingEnterTimer: null,

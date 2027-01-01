@@ -48,6 +48,7 @@ test("SearchScreen.renderRows escapes untrusted addon metadata in row headers an
   const methods = createSearchScreenMethods02();
   const payload = '"><img src=x onerror=alert(1)>';
   const ctx = {
+    isSearchPending: () => false,
     rows: [
       {
         title: `Row <img src=x onerror=1> ${payload}`,
@@ -163,6 +164,7 @@ test("CatalogSeeAllScreen.render escapes item id, type, and focus-key attributes
     querySelectorAll: () => []
   };
   const ctx = {
+    ...methods,
     container: fakeContainer,
     params: { catalogName: "Discover", type: "movie", addonBaseUrl: "https://addon.example" },
     items: [

@@ -201,10 +201,10 @@ class CatalogRepository {
     extraArgs = {},
     supportsSkip = false
   }) {
-    const normalizedArgs = Object.entries(extraArgs)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, value]) => `${key}=${value}`)
-      .join("&");
+    // Kept as pairs: a value may itself contain "&" or "=" (issue #2671).
+    const normalizedArgs = Object.entries(extraArgs).sort(([left], [right]) =>
+      left.localeCompare(right)
+    );
 
     return JSON.stringify([
       addonRepository.canonicalizeUrl(addonBaseUrl),
@@ -237,6 +237,7 @@ class CatalogRepository {
       type: meta.type || "",
       poster: meta.poster || null,
       posterShape: posterShape === "landscape" || posterShape === "square" ? posterShape : "poster",
+      rawPosterUrl: meta._rawPosterUrl || meta.rawPosterUrl || null,
       background: meta.background || null,
       landscapePoster: meta.landscapePoster || null,
       logo: normalizeTmdbLogoUrl(meta.logo) || null,
@@ -244,10 +245,23 @@ class CatalogRepository {
       releaseInfo: meta.releaseInfo || "",
       released: meta.released || null,
       runtime: meta.runtime ?? null,
+      status: String(meta.status || "").trim() || null,
+      country: meta.country || null,
       genres: Array.isArray(meta.genres) ? meta.genres : [],
-      imdbId: meta.imdbId || meta.imdb_id || null
+      imdbId: meta.imdbId || meta.imdb_id || null,
+      imdbRating: mapImdbRating(meta.imdbRating)
     };
   }
+}
+
+// Android's CatalogMapper keeps imdbRating as toFloatOrNull(); blank or
+// non-numeric values must not become 0 or NaN for the card and hero rating.
+function mapImdbRating(value) {
+  if (value == null || String(value).trim() === "") {
+    return null;
+  }
+  const rating = Number(value);
+  return Number.isFinite(rating) ? rating : null;
 }
 
 export const catalogRepository = new CatalogRepository();

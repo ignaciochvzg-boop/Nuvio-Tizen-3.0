@@ -232,14 +232,25 @@ const ROUTE_SCREENS = {
 };
 
 const ROUTES = {};
+// Overrides keep the lazy getters replaceable: upstream's route loader assigns
+// the resolved screen back into Router.routes[routeName] once its chunk loads,
+// and tests attach the real screen directly onto the lazy route descriptor.
+const ROUTE_OVERRIDES = Object.create(null);
 Object.keys(ROUTE_SCREENS).forEach((routeName) => {
   Object.defineProperty(ROUTES, routeName, {
     enumerable: true,
+    configurable: true,
     get() {
+      if (ROUTE_OVERRIDES[routeName]) {
+        return ROUTE_OVERRIDES[routeName];
+      }
       if (routeName === "home" || LAZY_STATE.loaded) {
         return ROUTE_SCREENS[routeName]();
       }
       return lazyScreen(routeName);
+    },
+    set(screen) {
+      ROUTE_OVERRIDES[routeName] = screen;
     }
   });
 });

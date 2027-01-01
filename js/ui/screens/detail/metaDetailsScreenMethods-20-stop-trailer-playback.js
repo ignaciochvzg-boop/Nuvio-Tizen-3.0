@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./metaDetailsScreenContext.js";
 import { detachTrailerVideoSource } from "../../../core/media/trailerVideoSource.js";
 
@@ -89,7 +88,14 @@ export function createMetaDetailsScreenMethods20() {
       this.trailerControlsVisible = true;
       const shell = this.container?.querySelector(".series-detail-shell");
       if (shell) {
-        shell.classList.remove("detail-trailer-active", "detail-trailer-autoplay", "detail-trailer-manual", "detail-trailer-ready");
+        shell.classList.remove(
+          "detail-trailer-active",
+          "detail-trailer-autoplay",
+          "detail-trailer-manual",
+          "detail-trailer-background",
+          "detail-trailer-paused",
+          "detail-trailer-ready"
+        );
       }
       if (!keepDom) {
         if (wasVisualReady) {

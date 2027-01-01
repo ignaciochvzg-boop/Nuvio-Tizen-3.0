@@ -233,7 +233,7 @@ function requestRange(targetUrl, start, end, redirectCount, timeoutMs) {
       protocol: parsed.protocol,
       hostname: parsed.hostname,
       port: parsed.port,
-      path: parsed.path || "/",
+      path: (parsed.path || "/").replace(/[^\x00-\x7f]+/g, encodeURIComponent),
       method: "GET",
       headers: {
         Range: "bytes=" + requestedStart + "-" + requestedEnd,
@@ -259,7 +259,7 @@ function requestRange(targetUrl, start, end, redirectCount, timeoutMs) {
           Promise.resolve()
             .then(function () {
               return requestRange(
-                urlModule.resolve(targetUrl, location),
+                urlModule.resolve(targetUrl, location.replace(/[\x80-\xff]+/g, escape)),
                 requestedStart,
                 requestedEnd,
                 Number(redirectCount || 0) + 1,
@@ -816,6 +816,16 @@ function buildTx3gTimelinePayload(track) {
   };
 }
 
+function listTx3gTracks(options) {
+  return findMoov(new RangeReader(String((options && options.url) || "").trim(), options)).then(
+    function (moov) {
+      return parseTracks(moov.body).map(function (track) {
+        return { id: track.id, type: track.type, codec: track.codec, language: track.language };
+      });
+    }
+  );
+}
+
 function extractTx3gTimeline(options) {
   var sourceUrl = String(options && options.url || "").trim();
   if (!/^https?:\/\//i.test(sourceUrl)) {
@@ -912,6 +922,7 @@ function extractTx3gWindow(options) {
 }
 
 module.exports = {
+  listTx3gTracks: listTx3gTracks,
   extractTx3gWindow: extractTx3gWindow,
   extractTx3gTimeline: extractTx3gTimeline,
   buildTx3gTimelinePayload: buildTx3gTimelinePayload,

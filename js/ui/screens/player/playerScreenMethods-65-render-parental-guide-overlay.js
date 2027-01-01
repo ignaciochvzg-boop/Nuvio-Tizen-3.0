@@ -1,5 +1,6 @@
-/* eslint-disable no-unused-vars */
+import { loadEpisodePanelWatched } from "./playerEpisodeWatched.js";
 import * as internals from "./playerScreenContext.js";
+import { seasonDisplayName } from "../detail/seasonNavigation.js";
 
 // Compose tween() uses FastOutSlowInEasing: cubic-bezier(0.4, 0, 0.2, 1).
 function parentalGuideEasing(progress) {
@@ -259,6 +260,7 @@ export function createPlayerScreenMethods65() {
       this.renderSpeedDialog();
       this.renderSourcesPanel();
       this.renderEpisodePanel();
+      void loadEpisodePanelWatched(this);
     },
     getEpisodePanelSeasons() {
       const seen = new Set();
@@ -279,7 +281,10 @@ export function createPlayerScreenMethods65() {
       if (!Number.isFinite(Number(season))) {
         return t("episodes_panel_title", {}, "Episodes");
       }
-      return Number(season) === 0 ? t("episodes_specials", {}, "Specials") : t("episodes_season", [Number(season)], "Season %1$d");
+      return (
+        seasonDisplayName(this.episodes, season) ??
+        (Number(season) === 0 ? t("episodes_specials", {}, "Specials") : t("episodes_season", [Number(season)], "Season %1$d"))
+      );
     },
     syncEpisodePanelSeasonToIndex() {
       const seasons = this.getEpisodePanelSeasons();
@@ -322,13 +327,16 @@ export function createPlayerScreenMethods65() {
       const nextPosition = clamp(currentPosition + delta, 0, entries.length - 1);
       this.episodePanelIndex = entries[nextPosition]?.index ?? this.episodePanelIndex;
       this.episodePanelFocusZone = "episodes";
-      this.renderEpisodePanel();
+      this.syncEpisodePanelFocusDom();
     },
     isEpisodePanelCurrentEpisode(episode) {
       return Boolean(
         (episode?.id && episode.id === this.params?.videoId) ||
         (Number(episode?.season) === Number(this.params?.season) && Number(episode?.episode) === Number(this.params?.episode))
       );
+    },
+    isEpisodePanelWatched(episode) {
+      return Boolean(this.episodePanelWatchedKeys?.has(`${Number(episode?.season || 0)}:${Number(episode?.episode || 0)}`));
     },
     focusEpisodePanelSeasonEntry() {
       // Android focuses the episode whose streams were last opened, else the playing one, else the first.

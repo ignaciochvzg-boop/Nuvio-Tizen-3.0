@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./profileSelectionScreen.js";
 
 export function createProfileSelectionScreenMethods03() {
@@ -47,7 +46,7 @@ export function createProfileSelectionScreenMethods03() {
             <div class="profile-pin-overlay profile-focusable focusable" data-overlay-root="pin" data-focus-key="pin:root" tabindex="0">
               <div class="profile-pin-content">
                 <div class="profile-pin-heading">${escapeHtml(heading)}</div>
-                <div class="profile-pin-box-row" data-role="pin-box-row">${this.renderPinBoxes()}</div>
+                <div class="profile-pin-box-row" dir="ltr" data-role="pin-box-row">${this.renderPinBoxes()}</div>
                 <div class="profile-pin-support${this.pinOverlayError ? " is-error" : ""}">${escapeHtml(support)}</div>
                 <div class="profile-pin-keypad" aria-label="PIN keypad">${this.renderPinKeypad()}</div>
                 ${isSingleEntryMode ? `<div class="profile-pin-forgot">${escapeHtml(PROFILE_PIN_TEXT.forgot)}</div>` : ""}
@@ -260,17 +259,6 @@ export function createProfileSelectionScreenMethods03() {
         return false;
       }
       return String(node?.dataset?.focusKey || "") === String(recentActivation.focusKey || "");
-    },
-    suppressNextFocusClick(focusKey) {
-      const normalizedFocusKey = String(focusKey || "");
-      if (!normalizedFocusKey) {
-        this.suppressedFocusClick = null;
-        return;
-      }
-      this.suppressedFocusClick = {
-        focusKey: normalizedFocusKey,
-        at: Date.now()
-      };
     },
     getEditorNavigationState() {
       const overlayRoot = this.container?.querySelector("[data-overlay-root='editor']");

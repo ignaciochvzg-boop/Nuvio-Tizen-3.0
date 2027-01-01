@@ -4,6 +4,7 @@ import {
   nextUpReleaseTimestamp,
   refreshContinueWatchingReleaseState
 } from "./homeScreenHelpers-07-map-absolute-watched-episode-keys.js";
+import { shouldKeepNextUpForAiringSetting } from "./nextUpAiringVisibility.js";
 
 // Fields that belong to the series, not the episode (Android withSeriesFieldsFrom).
 const SERIES_FIELDS = [
@@ -124,6 +125,8 @@ export function stabilizeImmediateContinueWatchingItems({
 
 /** The longest a series confirmed to have no next episode is skipped before it is looked up again. */
 export const NO_NEXT_UP_RECHECK_MS = 24 * 60 * 60 * 1000;
+/** How long a seed whose metadata did not load waits, like Android's CW_META_NEGATIVE_CACHE_TTL_MS. */
+export const UNRESOLVED_META_RECHECK_MS = 5 * 60 * 1000;
 /** The longest single wait for a release; timers stall while the TV sleeps. */
 export const CW_RELEASE_REFRESH_MAX_WAIT_MS = 15 * 60 * 1000;
 /** Refreshes slightly after the release, so the episode already counts as aired. */
@@ -210,7 +213,8 @@ export function nextUpSeedKey(entry = {}) {
 
 export function isOlderNextUpSeedChecked(entry, nowMs = Date.now()) {
   const checkedAt = Number(entry?.at ?? entry);
-  return checkedAt > 0 && Number(nowMs) - checkedAt < NO_NEXT_UP_RECHECK_MS;
+  const validMs = entry?.unresolved ? UNRESOLVED_META_RECHECK_MS : NO_NEXT_UP_RECHECK_MS;
+  return checkedAt > 0 && Number(nowMs) - checkedAt < validMs;
 }
 
 /** Whether the check produced a card, so a card lost from the saved row is looked up again. */
@@ -244,7 +248,7 @@ export function selectOlderNextUpItems(
   const seen = new Set();
   const items = [];
   (Array.isArray(shownItems) ? shownItems : []).forEach((item) => {
-    if (!item?.isNextUp || (showUnairedNextUp === false && item.hasAired === false)) {
+    if (!item?.isNextUp || !shouldKeepNextUpForAiringSetting(item, showUnairedNextUp)) {
       return;
     }
     const contentId = String(item?.contentId || "").trim();

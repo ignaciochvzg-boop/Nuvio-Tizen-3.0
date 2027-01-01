@@ -2,6 +2,10 @@ import { requestAppExit } from "../../navigation/appExit.js";
 import * as internals from "./homeScreenContext.js";
 import { registerHomeDomNodes } from "./homeDomUpdate.js";
 
+function scaleUiPx(value) {
+  return Number(value) * (Number(globalThis.__NUVIO_WEBOS_UI_PLANE__?.scale) || 1);
+}
+
 export function createHomeScreenMethods28() {
   const {
     Router,
@@ -139,7 +143,7 @@ export function createHomeScreenMethods28() {
       }
       if ((keyCode === 37 || keyCode === 39) && this.layoutMode === "modern") {
         const current = this.getCurrentFocusedNode();
-        if (this.shouldUseImmediateHorizontalScrollForNode(current)) {
+        if (this.isConstrainedContinueWatchingCard(current)) {
           this.scheduleModernHeroUpdate(current);
           this.scheduleFocusedPosterFlow(current);
         }
@@ -189,14 +193,17 @@ export function createHomeScreenMethods28() {
       if (globalThis?.document?.body?.classList?.contains("nuvio-modal-open")) {
         return true;
       }
-      if (this.layoutMode === "modern") {
-        this.cancelFocusedPosterFlow();
-        this.collapseFocusedPoster();
-      }
       const sidebarFocused = Boolean(
         this.container?.querySelector(".modern-sidebar-panel .focusable.focused") ||
         this.container?.querySelector(".home-sidebar .focusable.focused")
       );
+      if (!sidebarFocused && !this.sidebarExpanded && (this.stopFullscreenHeroTrailer() || this.focusRowStart())) {
+        return true;
+      }
+      if (this.layoutMode === "modern") {
+        this.cancelFocusedPosterFlow();
+        this.collapseFocusedPoster();
+      }
       if (sidebarFocused || this.sidebarExpanded) {
         if (this.sidebarOpenedByBack) {
           // A first Back under "Confirm Exit" only shows the hint; keep the sidebar armed for the second.
@@ -226,7 +233,9 @@ export function createHomeScreenMethods28() {
       }
 
       const batchSize = this.getContinueWatchingRenderBatchSize();
-      const nextItems = items.slice(startIndex, startIndex + batchSize);
+      this.homeCwCompact = false;
+      // A compact first paint is topped up to the regular batch.
+      const nextItems = items.slice(startIndex, startIndex < batchSize ? batchSize : startIndex + batchSize);
       const rowKey = "continue_watching";
       const cardOptions = {
         useEpisodeThumbnails: this.layoutPrefs?.useEpisodeThumbnailsInCw !== false,
@@ -311,7 +320,7 @@ export function createHomeScreenMethods28() {
               return;
             }
             const firstCard = track.querySelector(".home-continue-card:not(.home-continue-card-loading)");
-            const stride = Math.max(1, Number(firstCard?.offsetWidth || 0) + 24);
+            const stride = Math.max(1, Number(firstCard?.offsetWidth || 0) + scaleUiPx(24));
             const distanceFromEnd = Number(track.scrollWidth || 0) - (Number(track.scrollLeft || 0) + Number(track.clientWidth || 0));
             if (distanceFromEnd <= stride * CW_RENDER_LOAD_AHEAD_ITEMS) {
               this.appendContinueWatchingBatch();

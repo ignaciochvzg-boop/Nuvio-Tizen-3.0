@@ -1,6 +1,6 @@
 import { Router } from "../../navigation/routerState.js";
 import { ScreenUtils } from "../../navigation/screen.js";
-import { CollectionsStore, CollectionPosterShape } from "../../../data/local/collectionsStore.js";
+import { CollectionsStore } from "../../../data/local/collectionsStore.js";
 import { addonRepository } from "../../../data/repository/addonRepository.js";
 import { NuvioDialog } from "../../components/nuvioDialog.js";
 import {
@@ -22,8 +22,6 @@ import {
   addSourceToFolder,
   addSourcesToFolder,
   buildAddonCatalogSource,
-  buildTmdbCollectionSource,
-  buildTraktListSource,
   buildTmdbSourcesFromState,
   buildTraktSourcesFromState,
   canSaveCollectionDraft,
@@ -31,24 +29,20 @@ import {
   createEmptyFolderDraft,
   createTmdbSourceState,
   createTraktSourceState,
-  emptyTmdbFilters,
-  moveSourceInFolder,
   nextInList,
   normalizeTmdbDraftFilters,
   parseNumericSourceId,
   removeSourceFromFolder,
   replaceSourceInFolder,
   sourceIdentity,
-  tmdbModeUsesFilters,
   tmdbModeUsesMediaControls,
   tmdbSortOptionsForMode,
-  titleWithMediaSuffix,
-  toggleCatalogSource
+  titleWithMediaSuffix
 } from "../../../core/collections/collectionEditorModel.js";
 import { collectionSourceResolver } from "../../../core/collections/collectionSourceResolver.js";
 
-function t(key, fallback) {
-  return I18n.t(key, {}, { fallback });
+function t(key, fallback, params = {}) {
+  return I18n.t(key, params, { fallback });
 }
 
 function escapeHtml(value) {
@@ -384,7 +378,7 @@ function cycleRow(key, label, value, action, extra = "") {
         <span class="collections-form-label">${escapeHtml(label)}</span>
         <span class="collections-form-value">${escapeHtml(value || "")}</span>
       </span>
-      <span class="material-icons collections-form-chevron" aria-hidden="true">chevron_right</span>
+      <span class="material-icons collections-form-chevron icon-directional" aria-hidden="true">chevron_right</span>
     </button>
   `;
 }
@@ -396,7 +390,7 @@ function buttonRow(key, label, action, extra = "", attrs = "") {
       <span class="collections-form-copy">
         <span class="collections-form-label">${escapeHtml(label)}</span>
       </span>
-      <span class="material-icons collections-form-chevron" aria-hidden="true">chevron_right</span>
+      <span class="material-icons collections-form-chevron icon-directional" aria-hidden="true">chevron_right</span>
     </button>
   `;
 }
@@ -475,7 +469,7 @@ function textRow(key, label, value, placeholder = "") {
           value || placeholder
         )}</span>
       </span>
-      <span class="material-icons collections-form-chevron" aria-hidden="true">chevron_right</span>
+      <span class="material-icons collections-form-chevron icon-directional" aria-hidden="true">chevron_right</span>
     </button>
   `;
 }
@@ -487,7 +481,7 @@ function actionRow(key, label, action, extra = "", attrs = "") {
       <span class="collections-form-copy">
         <span class="collections-form-label">${escapeHtml(label)}</span>
       </span>
-      <span class="material-icons collections-form-chevron" aria-hidden="true">chevron_right</span>
+      <span class="material-icons collections-form-chevron icon-directional" aria-hidden="true">chevron_right</span>
     </button>
   `;
 }
@@ -591,10 +585,7 @@ export const CollectionEditorScreen = {
             <div class="collections-source-copy">
               <h3>${escapeHtml(folder.title)}</h3>
               <p>${escapeHtml(
-                t("collections_editor_source_count", `${folder.sources.length} source(s)`).replace(
-                  "%1$d",
-                  String(folder.sources.length)
-                )
+                `${tileShapeLabel(folder.tileShape)} - ${t("collections_editor_source_count", "%1$d source(s)", [folder.sources.length])}`
               )}</p>
             </div>
             <div class="collections-source-actions">
@@ -683,10 +674,9 @@ export const CollectionEditorScreen = {
             <div class="collections-form-section">
               <span>${escapeHtml(t("collections_editor_folders", "Folders"))}</span>
               <span class="collections-form-section-meta">${escapeHtml(
-                t("collection_editor_folder_count_other", `${draft.folders.length} items`).replace(
-                  "%1$d",
-                  String(draft.folders.length)
-                )
+                draft.folders.length === 1
+                  ? t("collection_editor_folder_count_one", "%1$d item", [1])
+                  : t("collection_editor_folder_count_other", "%1$d items", [draft.folders.length])
               )}</span>
             </div>
             ${folders}
@@ -732,10 +722,9 @@ export const CollectionEditorScreen = {
                 this.installedAddonIds?.size &&
                 !this.installedAddonIds.has(String(source.addonId))
                   ? ` · ${escapeHtml(
-                      t("collections_editor_addon_missing", "Addon not installed: %1$s").replace(
-                        "%1$s",
-                        String(source.addonId)
-                      )
+                      t("collections_editor_addon_missing", "Addon not installed: %1$s", [
+                        source.addonId
+                      ])
                     )}`
                   : ""
               }</p>
@@ -851,10 +840,7 @@ export const CollectionEditorScreen = {
             <div class="collections-form-section">
               <span>${escapeHtml(t("collections_editor_sources", "Sources"))}</span>
               <span class="collections-form-section-meta">${escapeHtml(
-                t("collections_editor_source_count", `${folder.sources.length} source(s)`).replace(
-                  "%1$d",
-                  String(folder.sources.length)
-                )
+                t("collections_editor_source_count", "%1$d source(s)", [folder.sources.length])
               )}</span>
             </div>
             ${sources}
@@ -1120,20 +1106,10 @@ export const CollectionEditorScreen = {
         parts.push(result.owner);
       }
       if (Number.isFinite(Number(result.itemCount))) {
-        parts.push(
-          t("collections_editor_trakt_items_count", "%1$d items").replace(
-            "%1$d",
-            String(result.itemCount)
-          )
-        );
+        parts.push(t("collections_editor_trakt_items_count", "%1$d items", [result.itemCount]));
       }
       if (Number.isFinite(Number(result.likes)) && Number(result.likes) > 0) {
-        parts.push(
-          t("collections_editor_trakt_likes_count", "%1$d likes").replace(
-            "%1$d",
-            String(result.likes)
-          )
-        );
+        parts.push(t("collections_editor_trakt_likes_count", "%1$d likes", [result.likes]));
       }
       return parts.join(" • ");
     };
@@ -1929,10 +1905,9 @@ export const CollectionEditorScreen = {
         movie: t("type_movies", "Movies"),
         tv: t("type_series_plural", "Series")
       },
-      defaultTitle: t("collections_editor_trakt_list_with_id", "Trakt List %1$d").replace(
-        "%1$d",
-        String(metadata.traktListId)
-      )
+      defaultTitle: t("collections_editor_trakt_list_with_id", "Trakt List %1$d", [
+        metadata.traktListId
+      ])
     });
     this.applySourcesToFolder(sources, { coverImageUrl: metadata.coverImageUrl });
   },
@@ -2562,8 +2537,9 @@ export const CollectionEditorScreen = {
       title: t("collections_editor_delete_folder_title", "Delete Folder?"),
       subtitle: t(
         "collections_editor_delete_folder_subtitle",
-        `This will permanently delete "${folder.title}".`
-      ).replace("%1$s", folder.title),
+        'This will permanently delete "%1$s" and its contents.',
+        [folder.title]
+      ),
       widthVw: 42,
       buttons: [
         {

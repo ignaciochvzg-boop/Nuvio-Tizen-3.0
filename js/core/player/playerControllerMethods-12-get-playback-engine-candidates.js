@@ -1,4 +1,4 @@
-/* eslint-disable no-unused-vars */
+import { isInlineHlsUrl } from "./inlineHlsPlaylist.js";
 import * as internals from "./playerController.js";
 
 export function createPlayerControllerMethods12() {
@@ -7,6 +7,14 @@ export function createPlayerControllerMethods12() {
   return {
     getPlaybackEngineCandidates(url, sourceType = null, itemType = this.currentItemType) {
       const normalizedSourceType = String(sourceType || this.guessMediaMimeType(url) || "").trim();
+      if (this.video?.loadNativeSource) {
+        // Vega: one native player opens every source type.
+        if (this.isLikelyHlsMimeType(normalizedSourceType)) return ["native-hls"];
+        if (this.isLikelyDashMimeType(normalizedSourceType)) return ["native-dash"];
+        return ["native-file"];
+      }
+      // Neither the TV's native pipelines nor AVPlay can open a data: playlist.
+      if (isInlineHlsUrl(url)) return ["hls.js"];
       const avplayEngine = this.getPlatformAvplayEngineName();
       const isTizenRuntime = Platform.isTizen();
       const isLivePlayback = this.isLivePlaybackItemType(itemType);
@@ -44,6 +52,18 @@ export function createPlayerControllerMethods12() {
           // is unavailable; the normal path above has already preferred it when
           // MSE support was confirmed.
           pushCandidate(candidates, "hls.js");
+        }
+        // Chromium 53 can stall before hls.js receives the manifest. Keep
+        // custom loaders and requests with headers on the JS pipeline.
+        const webOsVersion = Platform.isWebOS() ? Platform.getWebOsMajorVersion() : 0;
+        if (
+          ((webOsVersion > 0 && webOsVersion <= 4) || Platform.getName() === "vidaa") &&
+          canPlayNativeHls &&
+          !this.currentClearKeys &&
+          !this.expiringHlsSession &&
+          !Object.keys(this.currentPlaybackHeaders || {}).length
+        ) {
+          pushCandidate(candidates, "native-hls");
         }
         if (!isTizenRuntime) {
           // Android opens HLS through HlsMediaSource, which reports manifest
@@ -83,7 +103,7 @@ export function createPlayerControllerMethods12() {
         if (isTizenRuntime && !isLivePlayback) {
           pushCandidate(candidates, "dash.js");
         }
-        if (!isTizenRuntime && canUseDashJs) {
+        if (!isTizenRuntime && (canUseDashJs || Platform.getName() === "vidaa")) {
           pushCandidate(candidates, "dash.js");
         }
         if (canUseAvPlay) {
@@ -233,7 +253,16 @@ export function createPlayerControllerMethods12() {
       const normalizedMimeType = this.normalizeMimeType(mimeType);
       const sourceMimeType =
         Platform.isWebOS() && (this.isEngineFsPlaybackUrl(url) || normalizedMimeType === "video/x-matroska") ? null : mimeType;
-      if (!nativeVideoEngine.load(this.video, url, sourceMimeType)) {
+      if (
+        !nativeVideoEngine.load(
+          this.video,
+          url,
+          sourceMimeType,
+          this.currentPlaybackHeaders,
+          this.currentClearKeys,
+          this.currentStreamAudioDelay
+        )
+      ) {
         return false;
       }
       this.playbackEngine = String(engineName || "native-file");

@@ -42,7 +42,7 @@ export async function openPhoneConfig(
   const token = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   let port;
   try {
-    const health = await PluginServiceClient.ensureReady();
+    const health = await PluginServiceClient.ensureReady({ force: true });
     port = Number(health.port || (Platform.isWebOS() ? 2721 : 2711));
   } catch (_) {
     fail("error_server_ports_unavailable");
@@ -60,7 +60,8 @@ export async function openPhoneConfig(
       return response.json();
     }, 15000);
   const html = buildPage({
-    t: (key, params) => I18n.t(key, params || {}),
+    // Without values the page script fills the placeholders itself.
+    t: (key, params) => (params ? I18n.t(key, params) : I18n.tTemplate(key)),
     dirAttrs: pageDirAttrs(I18n.getLocale?.()),
     extra
   });

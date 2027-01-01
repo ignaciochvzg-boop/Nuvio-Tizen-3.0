@@ -22,7 +22,7 @@ function buildHarness({ stiffness = 180, dampingRatio = 0.95, isTvRuntime = true
       MODERN_HOME_CONSTANTS: {
         springScrollStiffness: stiffness,
         springScrollDampingRatio: dampingRatio,
-        constrainedVerticalScrollDurationMs: 90
+        constrainedScrollDurationMs: 90
       },
       findHomeFocusIdentityMatch: () => null,
       MODERN_CAMERA_PAN_EASING: (t) => t
@@ -271,6 +271,38 @@ test("animateSpringScroll updates target mid-flight with integer-only writes", (
   assert.ok(xWrites.every((value) => Number.isInteger(value)));
   for (let i = 1; i < xWrites.length; i += 1) {
     assert.notEqual(xWrites[i], xWrites[i - 1]);
+  }
+});
+
+test("constrained tween never moves backwards and keeps sliding after a long frame (#2633)", () => {
+  const { screen, scheduledRafs, stepFrame } = buildHarness({ isTvRuntime: true });
+  // REVISAR: el fork conserva el snap inmediato en TVs restringidas
+  // (shouldUseImmediateFocusScroll=true) en vez del tween de 90 ms de upstream;
+  // este test upstream 1.9.3 se adapta para ejercitar el tween de animateScroll
+  // y la corrección #2633 sin cambiar la política inmediata del fork.
+  screen.shouldUseImmediateFocusScroll = () => false;
+  const { container, yWrites } = createTrackedContainer();
+  container.scrollTop = 1769;
+  yWrites.length = 0;
+
+  screen.animateScroll(container, "y", 2240, 90);
+  // Tizen 4 reports a frame time older than the call that started the tween.
+  stepFrame(-10);
+  assert.ok(container.scrollTop > 1769, `moved backwards to ${container.scrollTop}`);
+  stepFrame(324);
+  assert.ok(
+    container.scrollTop < 2140,
+    `a stalled frame must not jump ahead, got ${container.scrollTop}`
+  );
+  let frames = 0;
+  while (scheduledRafs.size && frames < 20) {
+    stepFrame(16);
+    frames += 1;
+  }
+  assert.equal(container.scrollTop, 2240);
+  assert.ok(frames <= 5, `expected the slide to finish right after the stall, got ${frames}`);
+  for (let i = 1; i < yWrites.length; i += 1) {
+    assert.ok(yWrites[i] > yWrites[i - 1]);
   }
 });
 

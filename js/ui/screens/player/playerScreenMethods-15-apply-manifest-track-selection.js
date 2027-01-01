@@ -1,4 +1,4 @@
-/* eslint-disable no-unused-vars */
+import { contentTextDirection } from "../../../core/util/contentTextDirection.js";
 import * as internals from "./playerScreenContext.js";
 
 export function createPlayerScreenMethods15() {
@@ -125,7 +125,7 @@ export function createPlayerScreenMethods15() {
             </div>
 
             <div id="playerBufferingSpinner" class="player-loading-spinner hidden" aria-hidden="true">
-              ${renderLoadingIndicator({ className: "player-loading-spinner-ring" })}
+              ${renderLoadingIndicator({ className: "player-loading-spinner-ring player-buffering-ring" })}
               <div class="player-loading-status player-loading-spinner-status hidden"></div>
             </div>
 
@@ -144,11 +144,11 @@ export function createPlayerScreenMethods15() {
 
             <div id="playerAspectToast" class="player-aspect-toast hidden"></div>
 
-            <div id="playerHtmlSubtitles" class="player-html-subtitles hidden" aria-hidden="true"></div>
+            <div id="playerHtmlSubtitles" class="player-html-subtitles hidden" dir="ltr" aria-hidden="true"></div>
             <canvas id="playerBitmapSubtitles" class="player-bitmap-subtitles hidden" aria-hidden="true"></canvas>
-            <div id="playerAssSubtitles" class="player-ass-subtitles hidden" aria-hidden="true"></div>
+            <div id="playerAssSubtitles" class="player-ass-subtitles hidden" dir="ltr" aria-hidden="true"></div>
 
-            <div id="playerSeekOverlay" class="player-seek-overlay hidden">
+            <div id="playerSeekOverlay" class="player-seek-overlay hidden" dir="ltr">
               <div id="playerSeekChapterTitle" class="player-chapter-current-title hidden"></div>
               <div class="player-seek-overlay-track"><div id="playerSeekFill" class="player-seek-fill"></div><div id="playerSeekChapterMarks" class="player-chapter-marks"></div></div>
               <div class="player-seek-overlay-bottom">
@@ -186,11 +186,11 @@ export function createPlayerScreenMethods15() {
                 <div class="player-meta">
                   <div class="player-title">${escapeHtml(header.title)}</div>
                   <div id="playerPlaybackBadges" class="player-playback-badges" hidden></div>
-                  ${header.subtitle ? `<div class="player-subtitle">${escapeHtml(header.subtitle)}</div>` : ""}
+                  ${header.subtitle ? `<div class="player-subtitle" dir="${contentTextDirection(header.subtitle)}">${escapeHtml(header.subtitle)}</div>` : ""}
                   ${header.meta ? `<div class="player-meta-secondary">${escapeHtml(header.meta)}</div>` : ""}
                 </div>
 
-                <div class="player-controls-bar">
+                <div class="player-controls-bar" dir="ltr">
                   <div id="playerChapterTitle" class="player-chapter-current-title hidden"></div>
                   <div id="playerProgressShell" class="player-progress-shell focusable${isLivePlayback ? " hidden" : ""}" role="slider" aria-label="${escapeAttribute(t("cd_seek_bar", {}, "Seek bar"))}" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" tabindex="-1" data-player-pointer-action="progress">
                     <div class="player-progress-track">

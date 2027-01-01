@@ -2553,7 +2553,6 @@
     <string name="supporters_error_api_http">Donations API এরর: %1$d</string>
     <string name="sponsors_error_api_http">Sponsors API এরর: %1$d</string>
     <string name="contributor_role_translator">ট্রান্সলেটর</string>
-    <string name="contributor_role_maintainer">মেইনটেইনার</string>
     <string name="network_error_empty_response_body">খালি রেসপন্স বডি</string>
     <string name="network_error_unknown">অজানা এরর ঘটেছে</string>
     <string name="network_fast_error_script_path_missing">fast.com: স্ক্রিপ্ট পাথ পাওয়া যায়নি</string>
@@ -3690,4 +3689,6 @@
     <string name="mdblist_library_lists_summary">%2$dটির মধ্যে %1$dটি দেখানো হয়েছে</string>
     <string name="advanced_player_stats_hud">প্লেব্যাক স্ট্যাটস ওভারলে</string>
     <string name="advanced_player_stats_hud_subtitle">প্লেব্যাকের সময় লাইভ cpu, মেমোরি, বাফার, বিটরেট এবং থার্মাল রিডিং টগল করতে স্ট্রিম ইনফোতে একটি বাটন দেখান</string>
+    <string name="mdblist_ratings_credentials_subtitle">ট্র্যাকিং-এ কানেক্ট করা আপনার MDBList অ্যাকাউন্ট ব্যবহার করুন, অথবা রেটিংয়ের জন্য একটি আলাদা API কি এন্টার করুন।</string>
+    <string name="mdblist_ratings_connected_account">কানেক্ট করা অ্যাকাউন্ট ব্যবহার করা হচ্ছে</string>
 </resources>

@@ -48,7 +48,7 @@ test("applyHeroToDom replaces div placeholder with img and animates backdrop swa
 
   const heroNode = {
     dataset: {},
-    classList: { toggle() {}, remove() {} },
+    classList: { toggle() {}, remove() {}, contains: () => false },
     querySelectorAll: () => [],
     querySelector: (selector) =>
       selector === ".home-hero-backdrop:not(.home-hero-backdrop-transition-ghost)"
@@ -63,7 +63,6 @@ test("applyHeroToDom replaces div placeholder with img and animates backdrop swa
     registerHomeDomNodes: (nodes) => registered.push(...nodes),
     createHeroDescriptionAutoScroller: () => ({ apply() {}, stop() {} }),
     internals: {
-      getTvHeroTransitionMode: () => "crossfade",
       focusWithoutAutoScroll: () => {},
       setLegacySidebarExpanded: () => {},
       HOME_LEGACY_HERO_BACKDROP_CROSSFADE_MS: 200,
@@ -114,4 +113,159 @@ test("applyHeroToDom replaces div placeholder with img and animates backdrop swa
   assert.ok(wrap.children[0] instanceof FakeImg, "div placeholder must be replaced with <img>");
   assert.equal(registered.length, 1);
   assert.deepEqual(swapped, [{ el: wrap.children[0], src: "https://img.example/bg.jpg" }]);
+});
+
+test("applyHeroToDom keeps the previous backdrop and copy untouched while enrichment is pending", () => {
+  const classes = new Set();
+  const indicators = { innerHTML: "" };
+  const registered = [];
+  let backdropQueries = 0;
+  let logoSwaps = 0;
+  let backdropSwaps = 0;
+  let titleReads = 0;
+
+  const heroNode = {
+    dataset: {},
+    classList: {
+      toggle: (name, force) => (force ? classes.add(name) : classes.delete(name)),
+      remove: (name) => classes.delete(name),
+      contains: (name) => classes.has(name)
+    },
+    querySelectorAll: () => [],
+    querySelector: (selector) => {
+      if (selector === ".home-hero-indicators") return indicators;
+      if (selector === ".home-hero-backdrop:not(.home-hero-backdrop-transition-ghost)") {
+        backdropQueries += 1;
+        return null;
+      }
+      if (selector === ".home-hero-title-text") {
+        titleReads += 1;
+        return null;
+      }
+      return null;
+    }
+  };
+
+  const context = vm.createContext({
+    HTMLImageElement: class {},
+    document: { createElement: () => ({ classList: { add() {}, remove() {} } }) },
+    registerHomeDomNodes: (nodes) => registered.push(...nodes),
+    ensureHeroMdbListRatings: () => {},
+    createHeroDescriptionAutoScroller: () => ({ apply() {}, stop() {} }),
+    internals: {
+      focusWithoutAutoScroll: () => {},
+      setLegacySidebarExpanded: () => {},
+      HOME_LEGACY_HERO_BACKDROP_CROSSFADE_MS: 200,
+      HOME_MODERN_HERO_BACKDROP_CROSSFADE_MS: 200,
+      escapeHtml: (v) => String(v || ""),
+      animateHeroBackdropSwap: () => {
+        backdropSwaps += 1;
+      },
+      animateHeroLogoSwap: () => {
+        logoSwaps += 1;
+      },
+      normalizeHomeRowItem: (x) => x,
+      normalizeContinueWatchingItem: (x) => x,
+      buildHeroDisplayModel: () => ({ title: "Italiano", backdrop: "new-bg", logo: "new-logo" }),
+      buildModernHeroPresentation: () => ({
+        title: "Italiano",
+        backdrop: "new-bg",
+        logo: "new-logo"
+      }),
+      renderModernHeroPrimary: () => "",
+      renderModernHeroSecondary: () => "",
+      renderMetaTokens: () => "",
+      buildHeroIndicators: () => "<span>indicator</span>"
+    }
+  });
+  context.globalThis = context;
+  vm.runInContext(`${source05}\nglobalThis.api = createHomeScreenMethods05();`, context);
+
+  const screen = Object.assign(Object.create(context.api), {
+    layoutMode: "modern",
+    heroItem: { id: "tt2", type: "movie", name: "Italiano", heroMetaEnriching: true },
+    heroCandidates: [],
+    container: { querySelector: (sel) => (sel === ".home-hero-card" ? heroNode : null) },
+    scheduleHomeTruncationUpdate() {},
+    syncCollectionHeroMedia() {},
+    applyHeroDescriptionAutoScroll() {}
+  });
+
+  screen.applyHeroToDom();
+
+  assert.equal(classes.has("is-hero-meta-enriching"), true);
+  assert.equal(heroNode.dataset.itemId, "tt2");
+  assert.equal(indicators.innerHTML, "<span>indicator</span>");
+  assert.equal(registered.length, 1);
+  assert.equal(backdropQueries, 0, "pending hero must not swap or preload catalog artwork");
+  assert.equal(titleReads, 0, "pending hero must not update the hidden copy");
+  assert.equal(backdropSwaps, 0);
+  assert.equal(logoSwaps, 0);
+});
+
+test("a new title drops the previous logo but keeps the same one (#2477)", () => {
+  const reveal = (paintedLogo, { itemId = "tt2", enriching = true } = {}) => {
+    const classes = new Set(enriching ? ["is-hero-meta-enriching"] : []);
+    const swaps = [];
+    const logo = {
+      heroLogoSourceUrl: paintedLogo,
+      removed: false,
+      getAttribute: () => "blob:logo",
+      remove() {
+        this.removed = true;
+      }
+    };
+    const brand = { firstChild: null, insertBefore() {} };
+    const heroNode = {
+      dataset: { itemId },
+      classList: {
+        toggle: (name, force) => (force ? classes.add(name) : classes.delete(name)),
+        remove: (name) => classes.delete(name),
+        contains: (name) => classes.has(name)
+      },
+      querySelectorAll: () => [],
+      querySelector: (selector) => {
+        if (selector.startsWith(".home-hero-logo")) return logo.removed ? null : logo;
+        return selector === ".home-hero-brand" ? brand : null;
+      }
+    };
+    const context = vm.createContext({
+      HTMLImageElement: class {},
+      document: { createElement: () => ({}) },
+      registerHomeDomNodes: () => {},
+      ensureHeroMdbListRatings: () => {},
+      createHeroDescriptionAutoScroller: () => ({ apply() {}, stop() {} }),
+      internals: {
+        animateHeroLogoSwap: (node, src) => swaps.push({ node, src }),
+        buildModernHeroPresentation: () => ({ title: "New", logo: "new-logo" })
+      }
+    });
+    context.globalThis = context;
+    vm.runInContext(`${source05}\nglobalThis.api = createHomeScreenMethods05();`, context);
+    Object.assign(Object.create(context.api), {
+      layoutMode: "modern",
+      heroItem: { id: "tt2", type: "movie", name: "New", heroMetaEnriching: false },
+      container: { querySelector: () => heroNode },
+      scheduleHomeTruncationUpdate() {},
+      syncCollectionHeroMedia() {},
+      applyHeroDescriptionAutoScroll() {}
+    }).applyHeroToDom();
+    assert.equal(swaps.length, 1);
+    assert.equal(swaps[0].src, "new-logo");
+    return { logo, swapped: swaps[0].node };
+  };
+
+  const stale = reveal("old-logo");
+  assert.equal(stale.logo.removed, true);
+  assert.equal(stale.swapped.hidden, true, "the new logo stays hidden until it has loaded");
+
+  const preloaded = reveal("old-logo", { itemId: "tt1", enriching: false });
+  assert.equal(preloaded.logo.removed, true, "a title enriched ahead behaves the same");
+
+  const patched = reveal("old-logo", { enriching: false });
+  assert.equal(patched.logo.removed, false, "an update of the same title crossfades its logo");
+
+  const same = reveal("new-logo");
+  assert.equal(same.logo.removed, false);
+  assert.equal(same.swapped, same.logo);
 });

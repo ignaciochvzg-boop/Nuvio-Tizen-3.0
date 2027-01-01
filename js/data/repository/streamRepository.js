@@ -139,10 +139,6 @@ class StreamRepository {
     this.activePluginAttemptControllers = new Set();
   }
 
-  getAddonRequestConcurrency() {
-    return getConstrainedRequestConcurrency(CONSTRAINED_ADDON_STREAM_CONCURRENCY);
-  }
-
   setLocalPluginSearchPaused(paused) {
     const next = Boolean(paused);
     this.localPluginSearchPaused = next;
@@ -261,10 +257,11 @@ class StreamRepository {
       const origin = group?.streamOrigin || {};
       const pluginId = group?.sourceProviderId || origin.sourceProviderId;
       if (pluginId) return `plugin:${pluginId}`;
-      const addonId = group?.addonId || origin.addonId;
-      if (addonId) return `addon:${addonId}`;
+      // One add-on installed twice shares its manifest id: only the base URL is unique.
       const addonBaseUrl = group?.addonBaseUrl || origin.addonBaseUrl;
       if (addonBaseUrl) return `addon-url:${addonBaseUrl}`;
+      const addonId = group?.addonId || origin.addonId;
+      if (addonId) return `addon:${addonId}`;
       const name = group?.addonName || origin.addonName || "";
       return `${origin.kind || "group"}:${name}`;
     };
@@ -448,11 +445,8 @@ class StreamRepository {
       }
     };
     const addonResultsPromise = (async () => {
-      const concurrency = Math.trunc(Number(this.getAddonRequestConcurrency?.() || 0));
-      if (concurrency > 0) {
-        const results = await mapWithConcurrency(addonSourceAddons, concurrency, runAddonTask);
-        return results.filter(Boolean);
-      }
+      // Every add-on starts at once, like Android: a queue would let slow add-ons
+      // hold back a fast one and its source chip.
       const settled = await Promise.allSettled(
         addonSourceAddons.map((addon) => runAddonTask(addon))
       );

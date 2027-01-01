@@ -1,12 +1,23 @@
+import { hasVidaaRuntime, VidaaPlaybackProxy } from "../../platform/vidaa/companion.js";
 import { observeProxyRedirects } from "./proxyRedirectObserver.js";
 import { attachClearKeyMediaKeys, releaseClearKeyGuard } from "./clearKeyEme.js";
+import { isInlineHlsUrl, normalizeInlineHlsUrl, resolveInlineHlsSource } from "./inlineHlsPlaylist.js";
 import { normalizeClearKeys } from "../streams/clearKeys.js";
 import { describeSourceHost, isDirectMediaProbeResponse, resolveTizenDirectRedirect } from "../../platform/tizen/tizenRedirectResolver.js";
-/* eslint-disable no-unused-vars */
+import { findExpiringLink } from "../streams/expiringLinks.js";
+import { ExpiringHlsSession } from "./expiringHls.js";
 import * as internals from "./playerController.js";
 
 export function createPlayerControllerMethods18() {
-  const { Platform, TizenPlaybackProxy, WebOsPlaybackProxy, logEngineFsDebug, logTizenAvPlayDebug, logWebOsPlaybackDebug } = internals;
+  const {
+    Platform,
+    TizenPlaybackProxy,
+    WebOsPlaybackProxy,
+    WebOsPlaybackBuffer,
+    logEngineFsDebug,
+    logTizenAvPlayDebug,
+    logWebOsPlaybackDebug
+  } = internals;
 
   return {
     setClearKeyAudioDisabled(value) {
@@ -60,11 +71,14 @@ export function createPlayerControllerMethods18() {
         requestHeaders = {},
         mediaSourceType = null,
         clearKeys = null,
+        streamAudioDelay = null,
         forceEngine = null,
         streamIdentity = null,
         cloudSessionToken = null,
         preserveTrackSelections = false,
-        forceLocalProxy = false
+        forceLocalProxy = false,
+        // Resolves the function that opens another version of the file in its place.
+        prepareNativeSource = null
       } = {}
     ) {
       this.cancelProxyRedirectObservation?.();
@@ -72,6 +86,7 @@ export function createPlayerControllerMethods18() {
       if (!this.video) return;
       this.stopWebOsDtsAudioTranscode({ resetFailures: true });
       this.stopTizenDtsAudioTranscode({ resetFailures: true });
+      this.stopWebOsPlaybackBuffer();
 
       const requestedUrl = String(url || "").trim();
       const playToken = Number(this.playRequestToken || 0) + 1;
@@ -121,6 +136,7 @@ export function createPlayerControllerMethods18() {
         this.currentPlaybackUrl = requestedUrl;
         this.currentPlaybackHeaders = { ...(requestHeaders || {}) };
         this.currentClearKeys = normalizeClearKeys(clearKeys);
+        this.currentStreamAudioDelay = streamAudioDelay;
         if (this.currentClearKeys) {
           this.clearKeyPlaybackUrl = requestedUrl;
         } else if (!this.clearKeySession || requestedUrl !== this.clearKeyPlaybackUrl) {
@@ -164,7 +180,7 @@ export function createPlayerControllerMethods18() {
           // packaged loopback headers service and hls.js over MSE.
           preferredEngine = "hls.js";
         }
-        if (this.currentClearKeys) {
+        if (this.currentClearKeys && !this.video.loadNativeSource) {
           // ClearKey only exists in the MSE path: the native pipelines cannot be
           // handed any key. DASH and HLS run on their MSE engine whatever the
           // setting or the caller asked for.
@@ -174,7 +190,7 @@ export function createPlayerControllerMethods18() {
         if (!this.isPlaybackRequestActive(playToken, requestedUrl)) {
           return;
         }
-        if (this.currentClearKeys || this.clearKeySession) {
+        if ((this.currentClearKeys && !this.video.loadNativeSource) || this.clearKeySession) {
           await this.prepareClearKeyPlayback();
           if (!this.isPlaybackRequestActive(playToken, requestedUrl)) {
             return;
@@ -182,11 +198,18 @@ export function createPlayerControllerMethods18() {
         }
 
         let playbackUrl = requestedUrl;
+        const isInlineHls = isInlineHlsUrl(requestedUrl);
         let tizenProxyUnavailable = false;
         let tizenAvPlayFallbackForProxyUnavailable = false;
         const canUseTizenPlaybackProxy =
           Platform.isTizen() && (this.canUseAvPlay() || preferredEngine === "hls.js" || preferredEngine === "native-hls");
-        const playbackProxy = canUseTizenPlaybackProxy ? TizenPlaybackProxy : Platform.isWebOS() ? WebOsPlaybackProxy : null;
+        const playbackProxy = canUseTizenPlaybackProxy
+          ? TizenPlaybackProxy
+          : Platform.isWebOS()
+            ? WebOsPlaybackProxy
+            : hasVidaaRuntime() && !isInlineHls
+              ? VidaaPlaybackProxy
+              : null;
         const isTizenAvPlayVod =
           Platform.isTizen() &&
           preferredEngine === this.getPlatformAvplayEngineName() &&
@@ -214,7 +237,15 @@ export function createPlayerControllerMethods18() {
         const isAdaptiveSource = this.isLikelyHlsMimeType(sourceType) || this.isLikelyDashMimeType(sourceType);
         const canPlayDirectWithoutHeaders =
           playbackProxy === WebOsPlaybackProxy || (Platform.isTizen() && preferredEngine === this.getPlatformAvplayEngineName());
-        const forceTizenLocalProxy = Boolean(forceLocalProxy) && playbackProxy === TizenPlaybackProxy;
+        // ExoPlayer ignores a live playlist that does not follow the previous one;
+        // the Samsung players mix them and replay scenes. The local proxy filters
+        // them (playback-stable-live-segments-patch.cjs).
+        const forceTizenLocalProxy =
+          playbackProxy === TizenPlaybackProxy &&
+          (Boolean(forceLocalProxy) ||
+            (preferredEngine !== "hls.js" &&
+              this.isLikelyHlsMimeType(sourceType) &&
+              this.isLivePlaybackItemType(itemType || this.currentItemType)));
         let routedThroughLocalProxy = false;
         let directResolution = null;
         if (
@@ -248,12 +279,10 @@ export function createPlayerControllerMethods18() {
           playbackUrl = directResolution.url;
           this.currentPlaybackUrl = playbackUrl;
         } else if (playbackProxy) {
-          const proxyResult = Platform.isTizen()
-            ? await playbackProxy.resolve(requestedUrl, requestHeaders, {
-                playbackEngine: preferredEngine,
-                forceProxy: forceTizenLocalProxy
-              })
-            : await playbackProxy.resolve(requestedUrl, requestHeaders);
+          const proxyOptions = Platform.isTizen() ? { playbackEngine: preferredEngine, forceProxy: forceTizenLocalProxy } : undefined;
+          const proxyResult = isInlineHls
+            ? await resolveInlineHlsSource(playbackProxy, requestedUrl, requestHeaders, proxyOptions)
+            : await playbackProxy.resolve(requestedUrl, requestHeaders, proxyOptions);
           if (!this.isPlaybackRequestActive(playToken, requestedUrl)) {
             return;
           }
@@ -264,6 +293,7 @@ export function createPlayerControllerMethods18() {
               resolveRedirects: false
             });
             const canFallbackToAvPlay =
+              !isInlineHls &&
               !forceEngine &&
               this.isLikelyHlsMimeType(sourceType) &&
               (preferredEngine === "hls.js" || preferredEngine === "native-hls") &&
@@ -277,10 +307,12 @@ export function createPlayerControllerMethods18() {
             } else {
               // Never start a raw browser request after EngineFS failed to
               // preserve headers that Android's HTTP data source would send.
-              tizenProxyUnavailable = TizenPlaybackProxy.requiresProxy(requestedUrl, requestHeaders, {
-                playbackEngine: preferredEngine,
-                resolveRedirects: false
-              });
+              tizenProxyUnavailable =
+                isInlineHls ||
+                TizenPlaybackProxy.requiresProxy(requestedUrl, requestHeaders, {
+                  playbackEngine: preferredEngine,
+                  resolveRedirects: false
+                });
             }
           }
           playbackUrl = String(proxyResult?.url || requestedUrl).trim() || requestedUrl;
@@ -318,11 +350,35 @@ export function createPlayerControllerMethods18() {
           }
         }
 
+        const expiringLink = findExpiringLink(requestedUrl);
+        this.expiringHlsSession = expiringLink
+          ? new ExpiringHlsSession({
+              link: expiringLink,
+              url: playbackUrl,
+              resolveUrl: async (nextUrl) => {
+                if (!routedThroughLocalProxy) return nextUrl;
+                const options = Platform.isTizen() ? { playbackEngine: "hls.js", forceProxy: true } : undefined;
+                return (await playbackProxy.resolve(nextUrl, requestHeaders, options)).url;
+              },
+              fetchPlaylist: async (playlistUrl) => {
+                const response = await fetch(playlistUrl, { headers: this.headersForHls(requestHeaders) });
+                return response.ok ? { url: response.url, text: await response.text() } : null;
+              }
+            })
+          : null;
+
+        if (isInlineHls && !routedThroughLocalProxy) {
+          playbackUrl = normalizeInlineHlsUrl(requestedUrl);
+          this.currentPlaybackUrl = playbackUrl;
+        }
+
         // Direct AVPlay sources are often redirect endpoints. AVPlay plays them
         // but rejects every seek with PLAYER_ERROR_INVALID_STATE, so hand it the
         // final media URL when the local proxy is not handling the source.
         if (isTizenAvPlayVod && !directResolution && playbackUrl === requestedUrl) {
-          const resolution = await resolveTizenDirectRedirect(playbackUrl, requestHeaders);
+          // Nothing else can resolve it from here, so wait as long as Android's
+          // player does for a slow add-on (PlayerPlaybackNetworking.kt).
+          const resolution = await resolveTizenDirectRedirect(playbackUrl, requestHeaders, { timeoutMs: 15000 });
           if (!this.isPlaybackRequestActive(playToken, requestedUrl)) {
             return;
           }
@@ -339,6 +395,40 @@ export function createPlayerControllerMethods18() {
           if (resolution.redirected && (status === 200 || status === 206)) {
             playbackUrl = resolution.url;
             this.currentPlaybackUrl = playbackUrl;
+          }
+        }
+
+        if (
+          Platform.isWebOS() &&
+          WebOsPlaybackBuffer.isSupported() &&
+          WebOsPlaybackBuffer.getRequestedMb() > 0 &&
+          WebOsPlaybackBuffer.canBufferSource(requestedUrl) &&
+          preferredEngine === "native-file" &&
+          !isAdaptiveSource &&
+          !this.isLivePlaybackItemType(itemType || this.currentItemType) &&
+          !this.isEngineFsPlaybackUrl(requestedUrl) &&
+          !this.isEngineFsPlaybackUrl(playbackUrl) &&
+          this.isRemoteDirectHttpSource(requestedUrl)
+        ) {
+          const bufferResult = await WebOsPlaybackBuffer.resolve(requestedUrl, requestHeaders, {
+            fallbackUrl: playbackUrl,
+            sourceType
+          });
+          if (!this.isPlaybackRequestActive(playToken)) {
+            if (bufferResult?.sessionId) WebOsPlaybackBuffer.stop(bufferResult.sessionId);
+            return;
+          }
+          if (bufferResult?.status === "success" && bufferResult.url) {
+            playbackUrl = bufferResult.url;
+            this.webOsPlaybackBufferSessionId = bufferResult.sessionId;
+            this.currentPlaybackUrl = playbackUrl;
+            this.cancelProxyRedirectObservation?.();
+            this.cancelProxyRedirectObservation = null;
+            logWebOsPlaybackDebug("PlayerController: webOS playback buffer selected", {
+              bufferMb: bufferResult.bufferMb,
+              requestedMb: bufferResult.requestedMb,
+              sourceHost: describeSourceHost(requestedUrl)
+            });
           }
         }
 
@@ -505,7 +595,12 @@ export function createPlayerControllerMethods18() {
               return fallbackStarted;
             }
           });
+        } else if (preferredEngine === "native-file" && prepareNativeSource && (await this.startReplacementSource(prepareNativeSource))) {
+          // The conversion loads the file by itself.
         } else {
+          if (!this.isPlaybackRequestActive(playToken, playbackUrl)) {
+            return;
+          }
           const isWebOsEngineFsPlayback = Platform.isWebOS() && this.isEngineFsPlaybackUrl(playbackUrl);
           const isWebOsMatroskaPlayback = Platform.isWebOS() && this.normalizeMimeType(sourceType) === "video/x-matroska";
           const shouldStageWebOsNativePlayback = isWebOsEngineFsPlayback || isWebOsMatroskaPlayback;
@@ -536,6 +631,9 @@ export function createPlayerControllerMethods18() {
           });
         }
 
+        if (!this.isPlaybackRequestActive(playToken)) {
+          return;
+        }
         this.isPlaying = true;
         this.syncPlaybackKeepAwake();
         this.startProgressSaving();

@@ -166,7 +166,6 @@
 .plugins-runtime-card,
 .plugins-settings-card,
 .plugins-repository-card,
-.plugins-preserved-card,
 .plugins-readonly-card,
 .plugins-confirm-dialog {
   border: 1px solid var(--border-color);
@@ -462,4 +461,42 @@
   transition:
     transform 120ms ease,
     background 120ms ease;
+}
+
+.debug-console-source {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary, rgba(255, 255, 255, 0.7));
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.debug-console-previous {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.debug-console-previous-heading {
+  margin: 8px 0 2px;
+  color: var(--text-secondary, rgba(255, 255, 255, 0.68));
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.debug-console-share-code {
+  margin: 8px 0 0;
+  color: #8ff0dc;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.debug-console-share-error {
+  margin: 8px 0 0;
+  color: #ff8a80;
+  font-size: 20px;
+  line-height: 1.3;
 }

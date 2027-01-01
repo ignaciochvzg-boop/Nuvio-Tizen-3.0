@@ -1,5 +1,5 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./webosEngineFsResolver.js";
+import { VegaTorrentService } from "./vegaTorrentService.js";
 
 export function createWebOsEngineFsResolverMethods03() {
   const { Platform, isWebOsCompanionServiceAvailable, requestWebOsCompanionService, normalizeInfoHash, withTimeout, describeError } =
@@ -8,6 +8,10 @@ export function createWebOsEngineFsResolverMethods03() {
   return {
     async remove(infoHash, { timeoutMs = 5000 } = {}) {
       const normalizedInfoHash = normalizeInfoHash(infoHash);
+      if (normalizedInfoHash && VegaTorrentService.isAvailable()) {
+        await VegaTorrentService.stop(normalizedInfoHash);
+        return { status: "success" };
+      }
       if (!Platform.isWebOS() || !normalizedInfoHash) {
         return { status: "unsupported" };
       }

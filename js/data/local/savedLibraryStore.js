@@ -374,10 +374,10 @@ export const SavedLibraryStore = {
       }
       const key = savedLibraryItemKey(normalized);
       if (!pendingDeletes.has(pendingItemKey(normalized))) {
-        byKey.set(
-          key,
-          normalizeItem(withPreservedLocalStatus(normalized, localByKey.get(key)), pid)
-        );
+        const local = localByKey.get(key);
+        const merged = normalizeItem(withPreservedLocalStatus(normalized, local), pid);
+        // The cloud has no logo column: Android withPreservedLogo keeps the local one.
+        byKey.set(key, merged.logo || !local?.logo ? merged : { ...merged, logo: local.logo });
       }
     });
     // Android's applySnapshot: keep local items the remote snapshot does not

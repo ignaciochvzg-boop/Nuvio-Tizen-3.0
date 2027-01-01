@@ -635,6 +635,9 @@ test("(d) initializePlayerMountState() and cleanup() reset all HDR presentation 
     assert.equal(harness.screen.hdrPlaybackSourceKey, "");
     assert.equal(harness.screen.hdrPlaybackSourceUrl, "");
     assert.equal(harness.screen.hdrPlaybackKey, "");
+    assert.equal(harness.screen.hdrPlaybackSourceSnapshot, null);
+    assert.equal(harness.screen.hdrPlaybackSnapshot, null);
+    assert.equal(harness.screen.hdrManifestVariantCache, null);
     assert.equal(harness.screen.hdrPlaybackFirstCheckedAt, 0);
     assert.equal(harness.screen.hdrPlaybackCheckedAt, 0);
     assert.equal(harness.screen.hdrAwaitingStreamStart, false);
@@ -653,6 +656,9 @@ test("(d) initializePlayerMountState() and cleanup() reset all HDR presentation 
     assert.equal(harness.screen.hdrPlaybackSourceKey, "");
     assert.equal(harness.screen.hdrPlaybackSourceUrl, "");
     assert.equal(harness.screen.hdrPlaybackKey, "");
+    assert.equal(harness.screen.hdrPlaybackSourceSnapshot, null);
+    assert.equal(harness.screen.hdrPlaybackSnapshot, null);
+    assert.equal(harness.screen.hdrManifestVariantCache, null);
     assert.equal(harness.screen.hdrPlaybackFirstCheckedAt, 0);
     assert.equal(harness.screen.hdrPlaybackCheckedAt, 0);
     assert.equal(harness.screen.hdrAwaitingStreamStart, false);
@@ -2916,6 +2922,47 @@ test("same-stream AVPlay recovery ignores the outgoing clock until teardown comp
     assert.equal(screen.pendingPlaybackRestore, null);
   } finally {
     screen.cancelResumePositionVerification?.();
+    harness.restore();
+  }
+});
+
+test("live channel recovery reconnects at the live edge without restoring the previous position", async () => {
+  const url = "https://cdn.example.invalid/live.m3u8";
+  const harness = createPlayerHarness({ streamUrl: url });
+  const { screen } = harness;
+  const previous = {
+    itemType: PlayerController.currentItemType,
+    season: PlayerController.currentSeason,
+    episode: PlayerController.currentEpisode
+  };
+  try {
+    PlayerController.avplayActive = true;
+    PlayerController.currentItemType = "tv";
+    PlayerController.currentSeason = null;
+    PlayerController.currentEpisode = null;
+    attachPlayStreamByUrlHarness(harness);
+    screen.hasPresentedPlaybackFrame = true;
+    screen.pendingPlaybackRestore = {
+      timeSeconds: 120,
+      paused: false,
+      attempts: 0,
+      lastAttemptAt: 0
+    };
+    await screen.playStreamByUrl(url, {
+      preservePlaybackState: true,
+      preservePendingRestore: true,
+      preservePlaybackRecoveryState: true,
+      forceEngine: "tizen-avplay"
+    });
+    assert.equal(
+      screen.pendingPlaybackRestore,
+      null,
+      "a live recovery must not reuse the previous session timestamp"
+    );
+  } finally {
+    PlayerController.currentItemType = previous.itemType;
+    PlayerController.currentSeason = previous.season;
+    PlayerController.currentEpisode = previous.episode;
     harness.restore();
   }
 });

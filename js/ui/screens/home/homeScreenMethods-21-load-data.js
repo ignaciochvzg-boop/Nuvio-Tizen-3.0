@@ -1,4 +1,5 @@
 import * as internals from "./homeScreenContext.js";
+import { catalogRequiredExtraDefaults } from "../../../core/addons/homeCatalogs.js";
 import { startHomeContinueWatchingLoad } from "./homeContinueWatchingLoad.js";
 import { HomeCatalogSnapshotStore, buildHomeCatalogSnapshotKey } from "../../../data/local/homeCatalogSnapshotStore.js";
 import {
@@ -12,6 +13,27 @@ import {
 
 const SNAPSHOT_READ_TIMEOUT_MS = 500;
 const SNAPSHOT_WRITE_INTERVAL_MS = 60 * 1000;
+
+function homeCatalogResilienceActive(screen) {
+  return Boolean(
+    typeof isHomeCatalogResilienceEnabled === "function" &&
+    typeof getHomeCatalogResilienceDeps === "function" &&
+    isHomeCatalogResilienceEnabled(getHomeCatalogResilienceDeps(screen))
+  );
+}
+
+function scheduleHomeCatalogRowRetryIfAvailable(screen) {
+  if (typeof scheduleHomeCatalogRowRetry === "function") {
+    scheduleHomeCatalogRowRetry(screen);
+  }
+}
+
+function limitRestoredHomeRows(rows, screen) {
+  if (typeof limitSnapshotRowsForRestore !== "function" || typeof getHomeCatalogResilienceDeps !== "function") {
+    return rows;
+  }
+  return limitSnapshotRowsForRestore(rows, getHomeCatalogResilienceDeps(screen));
+}
 
 function readSnapshotWithTimeout(options) {
   let timeoutId = null;
@@ -46,10 +68,10 @@ function persistHomeCatalogSnapshot(screen, token, { force = false } = {}) {
     void HomeCatalogSnapshotStore.write({
       key,
       rows: screen.rows,
-      maxItemsPerRow: isHomeCatalogResilienceEnabled(getHomeCatalogResilienceDeps(screen)) ? HOME_SNAPSHOT_MAX_ITEMS_PER_ROW : undefined
+      maxItemsPerRow: homeCatalogResilienceActive(screen) ? HOME_SNAPSHOT_MAX_ITEMS_PER_ROW : undefined
     }).catch(() => {});
   };
-  if (!isHomeCatalogResilienceEnabled(getHomeCatalogResilienceDeps(screen))) {
+  if (!homeCatalogResilienceActive(screen)) {
     write();
     return;
   }
@@ -76,6 +98,7 @@ export function createHomeScreenMethods21() {
     catalogShouldShowOnHome,
     catalogSkipStep,
     catalogSupportsExtra,
+    selectHeroOnlyCatalogDescriptors,
     selectHomeCatalogDescriptorsToLoad,
     getSidebarProfileState,
     CW_MAX_VISIBLE_ITEMS,
@@ -85,7 +108,6 @@ export function createHomeScreenMethods21() {
     shouldApplyLateContinueWatchingFocus,
     homePerfNow,
     logHomePerf,
-    uniqueById,
     getContinueWatchingNextUpSeedOptions,
     buildSidebarProfileSignature,
     buildHeroIdentity
@@ -185,7 +207,8 @@ export function createHomeScreenMethods21() {
               catalogName: catalog.name,
               type: catalog.apiType,
               supportsSkip: catalogSupportsExtra(catalog, "skip"),
-              skipStep: catalogSkipStep(catalog)
+              skipStep: catalogSkipStep(catalog),
+              extraArgs: catalogRequiredExtraDefaults(catalog)
             });
           });
       });
@@ -235,16 +258,43 @@ export function createHomeScreenMethods21() {
       // and follow the saved Home order, so the first batch holds the rows the
       // user sees first.
       const homeCatalogDescriptors = selectHomeCatalogDescriptorsToLoad(uniqueCatalogDescriptors, HomeCatalogStore.get());
+      // An add-on whose manifest is still downloading can bring catalogs with the next refresh.
+      this.homeCatalogsExpected =
+        homeCatalogDescriptors.length > 0 ||
+        addonRepository.getInstalledAddonUrls().filter((url) => addonRepository.isAddonEnabled(url)).length >
+          addonRepository.getCachedInstalledAddons().length;
       const initialCatalogLoad = this.getInitialCatalogLoadCount();
       const initialDescriptors = homeCatalogDescriptors.slice(0, initialCatalogLoad);
       const deferredDescriptors = homeCatalogDescriptors.slice(initialCatalogLoad);
+
+      // The Modern hero follows the focused card, so only the other layouts need these rows.
+      const heroOnlyDescriptors =
+        this.layoutMode !== "modern" && prefs.heroSectionEnabled
+          ? selectHeroOnlyCatalogDescriptors(uniqueCatalogDescriptors, homeCatalogDescriptors, prefs.heroCatalogKeys)
+          : [];
+      if (!heroOnlyDescriptors.length) {
+        this.heroOnlyRows = [];
+      }
+      const heroOnlyRowsPromise = this.fetchCatalogRows(heroOnlyDescriptors)
+        .catch((error) => {
+          console.warn("Hero catalog load failed", error);
+          return [];
+        })
+        .then((rows) => {
+          if (token !== this.homeLoadToken) {
+            return;
+          }
+          if (rows.length) {
+            this.heroOnlyRows = rows;
+          }
+        });
 
       const progressiveInitialRows = new Map();
       const initialRowsPromise = this.fetchCatalogRows(initialDescriptors, {
         allowLoading: true,
         // V3: constrained profiles resolve the first batch in small groups
         // (3-4 catalog requests in flight) instead of one parallel burst.
-        batchSize: isHomeCatalogResilienceEnabled(getHomeCatalogResilienceDeps(this)) ? this.getDeferredCatalogBatchSize() : 0,
+        batchSize: homeCatalogResilienceActive(this) ? this.getDeferredCatalogBatchSize() : 0,
         onRow: (row) => {
           if (token !== this.homeLoadToken || Router.getCurrent() !== "home") {
             return;
@@ -261,16 +311,14 @@ export function createHomeScreenMethods21() {
           const combinedByKey = new Map((this.rows || []).map((entry) => [entry.homeCatalogKey, entry]));
           progressiveInitialRows.forEach((entry, key) => combinedByKey.set(key, entry));
           this.rows = this.sortAndFilterRows(Array.from(combinedByKey.values()), this.collections);
-          this.heroCandidates = uniqueById(this.collectHeroCandidates(this.rows));
-          if (!this.heroItem) {
-            this.heroItem = this.pickInitialHero();
-          }
+          this.refreshHeroCandidates();
           this.releaseInitialHomeLoading();
           this.hasLoadedOnce = true;
           this.requestBackgroundRender();
           this.maybeStartPendingHomeBackgroundRefresh();
         }
       });
+      let hasRestoredSnapshot = false;
       if (!background && !this.hasLoadedOnce) {
         // Read the last successful catalog in parallel with the network. If
         // the addons answer first, the progressive rows above already won and
@@ -282,11 +330,12 @@ export function createHomeScreenMethods21() {
         ]);
         if (cachedRows?.length && token === this.homeLoadToken && Router.getCurrent() === "home" && !this.hasLoadedOnce) {
           this.loadedProfileId = String(ProfileManager.getActiveProfileId() || "");
-          this.rows = this.sortAndFilterRows(limitSnapshotRowsForRestore(cachedRows, getHomeCatalogResilienceDeps(this)), this.collections);
-          this.heroCandidates = uniqueById(this.collectHeroCandidates(this.rows));
+          this.rows = this.sortAndFilterRows(limitRestoredHomeRows(cachedRows, this), this.collections);
+          this.refreshHeroCandidates();
           this.heroItem = this.pickInitialHero();
           this.releaseInitialHomeLoading();
           this.hasLoadedOnce = true;
+          hasRestoredSnapshot = true;
           this.render();
         }
       }
@@ -309,6 +358,7 @@ export function createHomeScreenMethods21() {
               type: catalog.type,
               skip: 0,
               skipStep: catalog.skipStep,
+              extraArgs: catalog.extraArgs,
               supportsSkip: catalog.supportsSkip !== false
             })
           );
@@ -325,18 +375,19 @@ export function createHomeScreenMethods21() {
         // rebuilding Continue Watching, the hero, or the Home shell.
         this.lastHomeCatalogRefreshAtMs = Date.now();
       }
-      // A background refresh resolves only the initial catalog batch first, so
+      // A background refresh or a cold load that already painted saved
+      // snapshot rows resolves only the initial catalog batch first, so
       // assigning it directly discards every already-rendered row outside that
       // batch. Merge the configured rows and let fresh data replace duplicates.
       const configuredCatalogKeys = new Set(
         uniqueCatalogDescriptors.map((catalog) => buildCatalogOrderKey(catalog.addonId, catalog.type, catalog.catalogId))
       );
       const nextInitialRows = mergeRefreshedHomeRows(this.rows, initialRows, configuredCatalogKeys, {
-        background
+        background: background || hasRestoredSnapshot
       });
       this.rows = this.sortAndFilterRows(nextInitialRows, this.collections);
       persistHomeCatalogSnapshot(this, token);
-      scheduleHomeCatalogRowRetry(this);
+      scheduleHomeCatalogRowRetryIfAvailable(this);
       if (preserveContinueWatching) {
         this.continueWatchingLoading = false;
       } else if (
@@ -359,8 +410,8 @@ export function createHomeScreenMethods21() {
           this.forceInitialContinueWatchingFocus = true;
         }
       }
-      this.heroCandidates = uniqueById(this.collectHeroCandidates(this.rows));
-      if (preserveHomeReturnState) {
+      this.refreshHeroCandidates();
+      if (this.layoutMode === "modern" && preserveHomeReturnState) {
         const currentHeroIdentity = buildHeroIdentity(this.heroItem);
         const shouldRestorePreservedHero =
           Boolean(preservedHeroItem) && (!preservedHeroIdentity || currentHeroIdentity === preservedHeroIdentity);
@@ -374,7 +425,7 @@ export function createHomeScreenMethods21() {
         if (matchedHeroIndex >= 0) {
           this.heroIndex = matchedHeroIndex;
         }
-      } else if (!this.hasUserInteractedSinceHomePaint) {
+      } else if (this.layoutMode === "modern" && !this.hasUserInteractedSinceHomePaint) {
         this.heroIndex = 0;
         this.heroItem = this.pickInitialHero();
       }
@@ -418,15 +469,17 @@ export function createHomeScreenMethods21() {
             if (token !== this.homeLoadToken || Router.getCurrent() !== "home") {
               return;
             }
-            const combinedByKey = new Map((this.rows || []).map((entry) => [entry.homeCatalogKey, entry]));
-            combinedByKey.set(row.homeCatalogKey, row);
-            this.rows = this.sortAndFilterRows(Array.from(combinedByKey.values()), this.collections);
-            this.heroCandidates = uniqueById(this.collectHeroCandidates(this.rows));
-            if (!this.heroItem) {
-              this.heroItem = this.pickInitialHero();
-            }
-            void this.refreshWatchedTitleState({ token });
-            this.requestBackgroundRender();
+            this.queueLandedHomeRow(row, (landedRows) => {
+              if (token !== this.homeLoadToken || Router.getCurrent() !== "home") {
+                return;
+              }
+              const combinedByKey = new Map((this.rows || []).map((entry) => [entry.homeCatalogKey, entry]));
+              landedRows.forEach((entry, key) => combinedByKey.set(key, entry));
+              this.rows = this.sortAndFilterRows(Array.from(combinedByKey.values()), this.collections);
+              this.refreshHeroCandidates();
+              void this.refreshWatchedTitleState({ token });
+              this.requestBackgroundRender();
+            });
           }
         })
           .then((extraRows) => {
@@ -434,20 +487,22 @@ export function createHomeScreenMethods21() {
               return;
             }
             this.loadedHomeRouteInputSignature = routeInputSignature;
+            // extraRows holds every row still waiting to be published.
+            clearTimeout(this.homeFarRowsTimer);
+            this.homeFarRowsTimer = null;
+            this.homeFarRows = null;
             const combinedByKey = new Map();
             [...this.rows, ...extraRows].forEach((row) => {
               combinedByKey.set(row.homeCatalogKey, row);
             });
             this.rows = this.sortAndFilterRows(Array.from(combinedByKey.values()), this.collections);
-            this.heroCandidates = uniqueById(this.collectHeroCandidates(this.rows));
-            if (!this.heroItem) {
-              this.heroItem = this.pickInitialHero();
-            }
+            this.refreshHeroCandidates();
             void this.refreshWatchedTitleState({ token });
             persistHomeCatalogSnapshot(this, token, { force: true });
+            void this.enrichShownHero();
             this.requestBackgroundRender();
             this.retryPendingCatalogRows();
-            scheduleHomeCatalogRowRetry(this);
+            scheduleHomeCatalogRowRetryIfAvailable(this);
           })
           .catch((error) => {
             console.warn("Deferred home rows load failed", error);
@@ -455,7 +510,17 @@ export function createHomeScreenMethods21() {
       }
 
       if (this.layoutMode !== "modern") {
-        this.enrichHero(this.heroCandidates[0] || null)
+        heroOnlyRowsPromise
+          .then(() => {
+            if (token !== this.homeLoadToken || Router.getCurrent() !== "home") {
+              return;
+            }
+            if (heroOnlyDescriptors.length) {
+              this.refreshHeroCandidates();
+              this.requestBackgroundRender();
+            }
+            return this.enrichShownHero();
+          })
           .then(() => {
             if (token !== this.homeLoadToken || Router.getCurrent() !== "home") {
               return;
@@ -468,7 +533,7 @@ export function createHomeScreenMethods21() {
       }
 
       this.retryPendingCatalogRows();
-      scheduleHomeCatalogRowRetry(this);
+      scheduleHomeCatalogRowRetryIfAvailable(this);
     }
   };
 }

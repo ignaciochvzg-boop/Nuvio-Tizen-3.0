@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./authQrSignInScreen.js";
 
 export function createAuthQrSignInScreenMethods01() {
@@ -72,16 +71,10 @@ export function createAuthQrSignInScreenMethods01() {
       // o no hay ningún método de login disponible - nunca pantalla vacía ni
       // error: la misma pantalla con QR a la guía del README y acceso a
       // Ajustes → Claves y servicios.
-      this.missingConfigKeys = this.isSignedIn
-        ? []
-        : Array.isArray(missingConfigKeys)
-          ? missingConfigKeys
-          : readMissingBackendConfig();
+      this.missingConfigKeys = this.isSignedIn ? [] : Array.isArray(missingConfigKeys) ? missingConfigKeys : readMissingBackendConfig();
       this.configNeeded = this.isSignedIn
         ? false
-        : Boolean(configNeeded) ||
-          this.missingConfigKeys.length > 0 ||
-          (!this.supportsQrAuth && !this.supportsEmailAuth);
+        : Boolean(configNeeded) || this.missingConfigKeys.length > 0 || (!this.supportsQrAuth && !this.supportsEmailAuth);
       ScreenUtils.show(this.container);
       this.render();
 
@@ -121,6 +114,17 @@ export function createAuthQrSignInScreenMethods01() {
           ]
         : [...loginModeItem, { action: "connect-custom", label: I18n.t("server_options_connect_custom") }];
       const configNeeded = this.configNeeded && !this.isSignedIn;
+      const loginInstruction = this.isSignedIn
+        ? I18n.t("auth.qr.syncedData")
+        : configNeeded
+          ? ""
+          : this.useEmailLogin
+            ? I18n.t("auth.email.instruction")
+            : I18n.t("auth.qr.scanInstruction");
+      const cardSubtitle = this.getCardSubtitle();
+      // El subtítulo del fork y la instrucción de login comparten texto en el
+      // estado QR sin sesión; se pinta una sola vez (test upstream 1.9.3).
+      const visibleCardSubtitle = cardSubtitle && cardSubtitle !== loginInstruction ? cardSubtitle : "";
 
       this.container.innerHTML = `
           <div class="qr-layout">
@@ -142,19 +146,11 @@ export function createAuthQrSignInScreenMethods01() {
               <div class="qr-card">
                 <header class="qr-card-header">
                   <h2 class="qr-card-title">${configNeeded ? escapeHtml(I18n.t("auth_qr_config_title")) : I18n.t("auth.qr.cardTitle")}</h2>
-                  <p id="qr-card-subtitle" class="qr-card-subtitle">${this.getCardSubtitle()}</p>
+                  ${visibleCardSubtitle ? `<p id="qr-card-subtitle" class="qr-card-subtitle">${visibleCardSubtitle}</p>` : ""}
                 </header>
 
                 <p class="qr-login-instruction">
-                  ${
-                    this.isSignedIn
-                      ? I18n.t("auth.qr.syncedData")
-                      : configNeeded
-                        ? ""
-                        : this.useEmailLogin
-                          ? I18n.t("auth.email.instruction")
-                          : I18n.t("auth.qr.scanInstruction")
-                  }
+                  ${loginInstruction}
                 </p>
                 ${this.renderLoginContent()}
                 ${!this.isSignedIn && !configNeeded ? this.renderTermsAcknowledgement() : ""}
@@ -188,11 +184,7 @@ export function createAuthQrSignInScreenMethods01() {
         : this.isServerMenuOpen
           ? ".qr-server-menu-item.focusable"
           : this.focusAfterRender ||
-            (configNeeded
-              ? "#qr-config-keys-btn"
-              : this.useEmailLogin && !this.isSignedIn
-                ? "#auth-email-input"
-                : "#qr-refresh-btn");
+            (configNeeded ? "#qr-config-keys-btn" : this.useEmailLogin && !this.isSignedIn ? "#auth-email-input" : "#qr-refresh-btn");
       const focusContainer = this.showSignOutConfirmation ? this.container.querySelector(".auth-signout-confirm-dialog") : this.container;
       this.focusAfterRender = null;
       ScreenUtils.setInitialFocus(focusContainer, initialSelector);
@@ -241,9 +233,7 @@ export function createAuthQrSignInScreenMethods01() {
     renderConfigNeeded() {
       const missingList = this.missingConfigKeys.length
         ? `<p class="qr-config-missing-label">${escapeHtml(I18n.t("auth_qr_config_missing"))}</p>
-           <ul class="qr-config-missing">${this.missingConfigKeys
-             .map((key) => `<li>${escapeHtml(key)}</li>`)
-             .join("")}</ul>`
+           <ul class="qr-config-missing">${this.missingConfigKeys.map((key) => `<li>${escapeHtml(key)}</li>`).join("")}</ul>`
         : "";
       return `
           <div class="qr-config-needed">

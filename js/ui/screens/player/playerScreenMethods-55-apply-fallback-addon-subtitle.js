@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 
 export function createPlayerScreenMethods55() {
@@ -34,7 +33,14 @@ export function createPlayerScreenMethods55() {
       }
 
       const usingAvPlay = typeof PlayerController.isUsingAvPlay === "function" ? PlayerController.isUsingAvPlay() : false;
-      if ((usingAvPlay && Environment.isTizen()) || Environment.isWebOS()) {
+      // The TV itself draws embedded subtitles: stop it before showing ours.
+      if (Environment.isVidaa?.()) PlayerController.setNativeTextTrack(-1);
+      if (
+        (usingAvPlay && Environment.isTizen()) ||
+        Environment.isWebOS() ||
+        PlayerController.video?.loadNativeSource ||
+        Environment.isVidaa?.()
+      ) {
         try {
           if (await this.applyTvHtmlAddonSubtitle(subtitle, subtitleIndex, selectionToken)) {
             this.maybeRunAutomaticSubtitleSync(subtitle, {

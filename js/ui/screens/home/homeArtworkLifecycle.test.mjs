@@ -104,6 +104,7 @@ function makeImage(context, { row, src, left = 0, className = "content-poster" }
     height: 338
   });
   image.getAttribute = (name) => (attributes.has(name) ? attributes.get(name) : null);
+  image.hasAttribute = (name) => attributes.has(name);
   image.removeAttribute = (name) => {
     attributes.delete(name);
     if (name === "data-src") {
@@ -613,5 +614,134 @@ test("a rejected rescale falls back to the original artwork", async () => {
   const screen = makeScreen(context, { rows: [row], images: [image] });
   screen.hydrateHomeLazyImages(null, { forceFullScan: true, refreshIndex: true });
   await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(image.src, "https://art/fallback.jpg");
+});
+
+test("constrained D-pad stepping keeps focused-row prefetch narrow without reading anchor width", () => {
+  const context = buildHome();
+  const row = makeRow(context, { top: 100 });
+  const focusedImage = makeImage(context, { row, src: "https://art/focused.jpg", left: 120 });
+  const neighborImage = makeImage(context, { row, src: "https://art/neighbor.jpg", left: 2300 });
+  const screen = makeScreen(context, { rows: [row], images: [focusedImage, neighborImage] });
+  screen.isPerformanceConstrained = () => true;
+  screen.lastHomeInputAt = Date.now();
+  let offsetWidthReads = 0;
+  const anchor = {
+    closest: (selector) => (selector === ROW_SELECTOR ? row : null),
+    contains: (node) => node === focusedImage,
+    querySelector: () => null
+  };
+  Object.defineProperty(anchor, "offsetWidth", {
+    get: () => {
+      offsetWidthReads += 1;
+      return 220;
+    }
+  });
+
+  screen.hydrateHomeLazyImages(anchor, { forceFullScan: true, refreshIndex: true });
+  assert.equal(focusedImage.src, "https://art/focused.jpg");
+  assert.equal(
+    neighborImage.src,
+    "",
+    "a card beyond the narrow active-step margin waits for the settled pass"
+  );
+  assert.equal(offsetWidthReads, 0, "active constrained steps do not read anchor offsetWidth");
+
+  // Once the input quiet window has passed, the wider focused-row prefetch returns.
+  screen.lastHomeInputAt = Date.now() - 2000;
+  screen.hydrateHomeLazyImages(anchor, { forceFullScan: true, includeNeighborRows: true });
+  assert.equal(neighborImage.src, "https://art/neighbor.jpg");
+  assert.ok(offsetWidthReads >= 1, "the settled pass restores the wider focused-row margin");
+});
+
+test("a rescaled poster queues the direct url ahead of alternate fallback artwork", async () => {
+  const released = [];
+  const context = buildHome({
+    rescale: {
+      enabled: () => true,
+      rescale: () => Promise.resolve("blob:scaled"),
+      release: (url) => released.push(url)
+    }
+  });
+  const row = makeRow(context, { top: 100 });
+  const image = makeImage(context, { row, src: "https://art/poster.jpg" });
+  image.dataset.fallbackSrcs = encodeURIComponent("https://art/backup.jpg");
+  image.onerror = () => {};
+  const screen = makeScreen(context, { rows: [row], images: [image] });
+
+  screen.hydrateHomeLazyImages(null, { forceFullScan: true, refreshIndex: true });
+  await Promise.resolve();
+  assert.equal(image.src, "blob:scaled");
+  assert.equal(
+    image.dataset.fallbackSrcs,
+    `${encodeURIComponent("https://art/poster.jpg")}|${encodeURIComponent("https://art/backup.jpg")}`
+  );
+  image.dispatchEvent("error");
+  assert.deepEqual(released, ["blob:scaled"], "the failed blob is released for the fallback chain");
+});
+
+test("a resized poster without an inline fallback handler retries the original url on decode error", async () => {
+  const released = [];
+  const context = buildHome({
+    rescale: {
+      enabled: () => true,
+      rescale: () => Promise.resolve("blob:scaled"),
+      release: (url) => released.push(url)
+    }
+  });
+  const row = makeRow(context, { top: 100 });
+  const image = makeImage(context, { row, src: "https://art/poster.jpg" });
+  const screen = makeScreen(context, { rows: [row], images: [image] });
+
+  screen.hydrateHomeLazyImages(null, { forceFullScan: true, refreshIndex: true });
+  await Promise.resolve();
+  assert.equal(image.src, "blob:scaled");
+  image.dispatchEvent("error");
+  assert.equal(image.src, "https://art/poster.jpg");
+  assert.deepEqual(released, ["blob:scaled"]);
+});
+
+test("a card whose artwork failed is requested again a bounded number of times", () => {
+  const context = buildHome();
+  const timers = [];
+  context.setTimeout = (callback, delay) => timers.push({ callback, delay });
+  context.clearTimeout = () => {};
+  const row = makeRow(context, { top: 100 });
+  const image = makeImage(context, { row, src: "https://art/limited.jpg" });
+  const screen = makeScreen(context, { rows: [row], images: [image] });
+  screen.scheduleHomeLazyImageEviction = () => {};
+  const fail = () => {
+    // The inline handler drops the source once it runs out of fallbacks.
+    image.removeAttribute("src");
+    image.dispatchEvent("error");
+  };
+  screen.hydrateHomeLazyImages(null, { forceFullScan: true, refreshIndex: true });
+  for (const minimum of [4000, 15000, 45000]) {
+    assert.equal(image.src, "https://art/limited.jpg");
+    fail();
+    assert.equal(image.src, "");
+    const timer = timers.shift();
+    assert.ok(timer.delay >= minimum);
+    timer.callback();
+  }
+  assert.equal(image.src, "https://art/limited.jpg");
+  fail();
+  assert.equal(timers.length, 0, "a permanently broken url must not be retried forever");
+});
+
+test("a card that loaded a fallback is not requested again", () => {
+  const context = buildHome();
+  const timers = [];
+  context.setTimeout = (callback) => timers.push(callback);
+  const row = makeRow(context, { top: 100 });
+  const image = makeImage(context, { row, src: "https://art/broken.jpg" });
+  const screen = makeScreen(context, { rows: [row], images: [image] });
+  screen.scheduleHomeLazyImageEviction = () => {};
+  screen.hydrateHomeLazyImages(null, { forceFullScan: true, refreshIndex: true });
+  image.src = "https://art/fallback.jpg";
+  image.dispatchEvent("error");
+  image.complete = true;
+  image.naturalWidth = 300;
+  timers.shift()();
   assert.equal(image.src, "https://art/fallback.jpg");
 });

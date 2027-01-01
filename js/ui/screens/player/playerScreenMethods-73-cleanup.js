@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 import { clearPlaybackProbe } from "../../../core/player/playbackProbe.js";
 
@@ -56,6 +55,7 @@ export function createPlayerScreenMethods73() {
         this.clearPostPlayFocusTimer();
         this.clearPostPlayLongPressTimer();
         this.clearEpisodePanelLongPressTimer?.();
+        this.stopEpisodeDescriptionScroll?.();
         if (this.subtitleOptionHoldPending?.timer) {
           clearTimeout(this.subtitleOptionHoldPending.timer);
         }
@@ -156,6 +156,8 @@ export function createPlayerScreenMethods73() {
         this.clearTrackDiscoveryTimer();
         this.stopLoadingLogoFillAnimation();
         this.resetPlaybackEngineValidation();
+        this.tizenAvPlayRebufferLoopUrl = "";
+        this.tizenAvPlayRebufferLoopAt = [];
         this.clearPlaybackStallGuard();
         this.bufferingActive = false;
         this.clearBufferingSpinnerTimer();
@@ -260,10 +262,16 @@ export function createPlayerScreenMethods73() {
           }
         } catch (_) {}
         this.uiRefs = null;
+        this.sourceRows = null;
+        this.episodeRows = null;
+        this.episodeStreamRows = null;
         this.lastUiTickState = null;
         this.hdrPlaybackSourceKey = "";
         this.hdrPlaybackSourceUrl = "";
         this.hdrPlaybackKey = "";
+        this.hdrPlaybackSourceSnapshot = null;
+        this.hdrPlaybackSnapshot = null;
+        this.hdrManifestVariantCache = null;
         this.hdrPlaybackFirstCheckedAt = 0;
         this.hdrPlaybackCheckedAt = 0;
         this.currentPlaybackIsHdr = undefined;

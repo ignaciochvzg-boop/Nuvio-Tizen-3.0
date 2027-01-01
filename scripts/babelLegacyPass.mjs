@@ -290,7 +290,16 @@ function findSloppyScopeIssues(ast) {
 
 export async function verifyLegacySyntax({ distDir }) {
   console.log(`verifying Chrome ${CHROME_TARGET} syntax in dist...`);
-  const files = (await collectJsFiles(distDir)).sort();
+  // REVISAR (sync 1.9.3): JASSUB is built for Chromium 80+ (WASM, module
+  // workers). Chromium 47 never loads it (isJassubSupported() returns false)
+  // and package-tizen.mjs strips assets/libs/jassub from the Tizen 3 package,
+  // so those Chrome 80 files are not part of the Chrome 47 syntax contract.
+  const files = (await collectJsFiles(distDir))
+    .filter((filePath) => {
+      const relativePath = path.relative(distDir, filePath).split(path.sep).join("/");
+      return !relativePath.startsWith("assets/libs/jassub/");
+    })
+    .sort();
   const failures = [];
 
   for (const filePath of files) {

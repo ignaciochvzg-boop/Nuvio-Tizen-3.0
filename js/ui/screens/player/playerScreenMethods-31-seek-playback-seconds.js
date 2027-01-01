@@ -1,5 +1,4 @@
 import { syncHtmlSubtitleClearance } from "./subtitleOverlayClearance.js";
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 
 // A resume seek must be confirmed against the real clock a moment after it is
@@ -56,6 +55,11 @@ export function createPlayerScreenMethods31() {
       }
       // Android resends the current player state to tracking add-ons after a seek.
       TrackingScrobbleService?.seeked?.(() => this.buildScrobbleContext());
+      // A seek replaces the startup position a pending audio conversion would return to.
+      this.startupPlaybackBaselineSeconds = null;
+      if (PlayerController.webOsDtsAudioState) {
+        PlayerController.webOsDtsAudioState.startPosition = null;
+      }
       // Mark user-initiated seeks so the player can stay responsive while it settles.
       this.seekLoadingBaselineSeconds = this.getPlaybackCurrentSeconds();
       this.seekLoadingTargetSeconds = Number(seconds || 0);
@@ -108,7 +112,11 @@ export function createPlayerScreenMethods31() {
     },
     attemptPendingPlaybackRestore({ force = false } = {}) {
       const restore = this.pendingPlaybackRestore;
-      if (!restore) {
+      if (!restore || this.isDirectConversionPositioning?.()) {
+        return;
+      }
+      if (PlayerController.isLivePlaybackItemType?.() === true || this.isLivePlayback?.() === true) {
+        this.finalizePendingPlaybackRestore(restore);
         return;
       }
       // While a native (AVPlay) or HTML5 seek is in flight the position clock
@@ -125,12 +133,9 @@ export function createPlayerScreenMethods31() {
         return;
       }
 
-      // The outgoing AVPlay session still reports the saved position while
-      // the replacement stream loads. Its events must not complete the restore.
-      if (
-        PlayerController.playbackEngine === "tizen-avplay" &&
-        (this.hdrAwaitingStreamStart === "pending-bootstrap" || PlayerController.playbackTeardownPendingToken)
-      ) {
+      // The outgoing session still reports the saved position while the
+      // replacement stream loads. Its events must not complete the restore.
+      if (this.hdrAwaitingStreamStart === "pending-bootstrap" || PlayerController.playbackTeardownPendingToken) {
         return;
       }
 
@@ -244,12 +249,19 @@ export function createPlayerScreenMethods31() {
       if (!Number.isFinite(targetSeconds) || targetSeconds <= 0 || this.isLivePlayback?.()) {
         return;
       }
+      const playRequestToken = Number(PlayerController.playRequestToken || 0);
       const existing = this.resumeSeekVerification;
       if (existing) {
-        existing.targetSeconds = targetSeconds;
-        return;
+        if (existing.playRequestToken === playRequestToken) {
+          existing.targetSeconds = targetSeconds;
+          return;
+        }
+        // Sync 1.9.3: una peticion de reproduccion nueva invalida la
+        // verificacion de la sesion anterior; no debe re-buscar en el
+        // reproductor actual.
+        this.cancelResumePositionVerification();
       }
-      const verification = { targetSeconds, retried: false, deferredRuns: 0, timer: null };
+      const verification = { targetSeconds, retried: false, deferredRuns: 0, timer: null, playRequestToken };
       this.resumeSeekVerification = verification;
       verification.timer = setTimeout(() => this.runResumePositionVerification(verification), RESUME_VERIFY_DELAY_MS);
       this.logResumeDebug("restore verification scheduled", { appliedSeconds: targetSeconds });
@@ -267,6 +279,10 @@ export function createPlayerScreenMethods31() {
     },
     runResumePositionVerification(verification) {
       if (!verification || this.resumeSeekVerification !== verification) {
+        return;
+      }
+      if (this.playerRouteActive === false || verification.playRequestToken !== Number(PlayerController.playRequestToken || 0)) {
+        this.cancelResumePositionVerification();
         return;
       }
       verification.timer = null;

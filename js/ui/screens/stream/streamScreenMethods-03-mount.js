@@ -1,5 +1,4 @@
 import { activeStreamLinkProfile } from "../../../data/local/streamLinkCacheStore.js";
-/* eslint-disable no-unused-vars */
 import * as internals from "./streamScreen.js";
 
 export function createStreamScreenMethods03() {
@@ -76,10 +75,12 @@ export function createStreamScreenMethods03() {
         (String(this.params?.resumeStreamIdentity || "").trim() || String(this.params?.preferredStreamId || "").trim())
       );
       this.autoPlayAttempted = returningFromPlayer;
-      this.cancelAutoPlayCountdown();
       this.cancelAutoPlaySelectionWait();
+      this.cancelAutoPlayHardTimeout();
       const autoPlayWaitSeconds = Math.max(0, Math.trunc(Number(playerSettings.streamAutoPlayTimeoutSeconds || 0)));
+      this.autoPlayTimeoutUnlimited = autoPlayWaitSeconds === 2147483647;
       this.autoPlaySelectionReady = autoPlayWaitSeconds === 0;
+      this.initializeDirectAutoPlayFlow({ returningFromPlayer });
       if (autoPlayWaitSeconds > 0 && autoPlayWaitSeconds !== 2147483647) {
         this.autoPlaySelectionWaitTimer = setTimeout(() => {
           this.autoPlaySelectionWaitTimer = null;

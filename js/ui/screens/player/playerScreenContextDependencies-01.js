@@ -29,7 +29,8 @@ import {
   aspectModeIndex,
   normalizeAspectMode,
   parseAspectRatio,
-  resolveAspectRender
+  resolveAspectRender,
+  resolvePlatformAspectModeIds
 } from "../../../core/player/playerAspect.js";
 
 import { buildClockFormatOptions, resolveSystemHour12 } from "../../../core/player/clockFormat.js";
@@ -207,6 +208,8 @@ import {
 import { isAssSubtitle, convertAssBodyToVtt } from "../../../core/player/assSubtitle.js";
 
 import { createAssRenderer } from "../../../core/player/assRenderer.js";
+import { createJassubRenderer } from "../../../core/player/jassubRenderer.js";
+import { isJassubSupported } from "../../../core/player/jassubLoader.js";
 
 import { decodeSubtitleResponseBody } from "../../../core/player/subtitleCharsetDetector.js";
 
@@ -367,6 +370,7 @@ export {
   normalizeAspectMode,
   parseAspectRatio,
   resolveAspectRender,
+  resolvePlatformAspectModeIds,
   buildClockFormatOptions,
   resolveSystemHour12,
   calculateRemainingPlaybackMilliseconds,
@@ -471,6 +475,8 @@ export {
   isAssSubtitle,
   convertAssBodyToVtt,
   createAssRenderer,
+  createJassubRenderer,
+  isJassubSupported,
   decodeSubtitleResponseBody,
   sanitizeSubtitleMojibake,
   SUBTITLE_VIRTUALIZATION_DEFAULT_ROW_EXTENT,

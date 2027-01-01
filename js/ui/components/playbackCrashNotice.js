@@ -1,6 +1,9 @@
 import { I18n } from "../../i18n/index.js";
 import { NuvioDialog } from "./nuvioDialog.js";
-import { consumePlaybackProbe, shouldReportPlaybackProbe } from "../../core/player/playbackProbe.js";
+import {
+  consumePlaybackProbe,
+  shouldReportPlaybackProbe
+} from "../../core/player/playbackProbe.js";
 
 function t(key, params, fallback) {
   return I18n.t(key, params, { fallback });

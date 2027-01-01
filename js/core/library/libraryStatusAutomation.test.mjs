@@ -48,6 +48,37 @@ test("fully watched series come from the watched-title projection", async () => 
   assert.equal(ids.has("ttShow"), true);
 });
 
+test("each fully watched root is read once and matches alternate IDs", async () => {
+  let reads = 0;
+  const root = (contentId, extra = {}) => ({
+    contentType: "series",
+    ...extra,
+    get contentId() {
+      reads += 1;
+      return contentId;
+    }
+  });
+  const roots = [
+    root("ttDark"),
+    root("ttWire"),
+    root("trakt:1", { tmdbId: 1396 }),
+    root("tmdb:7", { contentType: "movie" })
+  ];
+  const ids = await resolveFullyWatchedSeriesIds(
+    [
+      { contentId: "ttLost", contentType: "series" },
+      { contentId: "tmdb:1396", contentType: "series" },
+      { contentId: "tmdb:7", contentType: "series" },
+      { contentId: "TTDARK", contentType: "anime" },
+      { contentId: "ttWire", contentType: "movie" }
+    ],
+    [],
+    { projector: { getTitleWatchedItems: async () => roots } }
+  );
+  assert.deepEqual([...ids], ["tmdb:1396", "TTDARK"]);
+  assert.equal(reads, 3);
+});
+
 test("a new local series starts Completed from a fully watched projection", async () => {
   storage.clear();
   SavedLibraryStore.replaceAll([]);

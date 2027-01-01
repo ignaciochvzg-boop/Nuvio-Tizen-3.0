@@ -122,17 +122,6 @@ function tagText(block = "", tag = "") {
   return match ? decodeXmlEntities(match[1]).trim() : "";
 }
 
-export function usenetApiUrl(indexer = {}, action = "search") {
-  const item = normalizeUsenetIndexer(indexer);
-  const endpoint = usenetIndexerEndpointUrl(item);
-  if (!endpoint) throw new Error("Invalid indexer API URL");
-  const url = new URL(endpoint.toString());
-  url.searchParams.set("apikey", item.apiKey);
-  url.searchParams.set("t", action);
-  url.searchParams.set("o", "xml");
-  return url;
-}
-
 function releaseSpellingTitle(value = "") {
   return releaseWords(value);
 }

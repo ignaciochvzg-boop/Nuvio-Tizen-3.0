@@ -369,14 +369,6 @@ export class AutoSyncProgressiveSession {
     this.drainPromise = null;
   }
 
-  get currentApplied() {
-    return this.lastApplied;
-  }
-
-  get expectedActiveKey() {
-    return this.currentExpectedKey;
-  }
-
   start() {
     return this;
   }
@@ -664,6 +656,97 @@ export class AutoSyncProgressiveSession {
   }
 }
 
+export const AUTO_SYNC_WEAK_CUT_REJECTION = "inconsistent local timing across sections";
+const PEAK_RADIUS_MS = 90000;
+const PEAK_BIN_MS = 100;
+const MIN_STEP_MS = 1500;
+const MIN_WEAK_RUN = 3;
+const MAX_WEAK_SPREAD_MS = 2000;
+const MIN_DISPLACEMENT_MS = 4500;
+
+/**
+ * Android AutoSyncLocalAlignment.tentativeShift for 13 windows across the subtitle: the delay most
+ * cue starts of a window agree on, or null. It is too weak to move cues and only vetoes a fit.
+ */
+function tentativeShifts(refStarts, mapped) {
+  const bins = new Int32Array((2 * PEAK_RADIUS_MS) / PEAK_BIN_MS + 1);
+  const count = Math.min(80, Math.max(35, Math.floor(mapped.length / 14)));
+  return Array.from({ length: 13 }, (_, probe) => {
+    const from = Math.floor(((mapped.length - count) * probe) / 12);
+    bins.fill(0);
+    for (let index = from; index < from + count; index += 1) {
+      const lower = mapped[index] - PEAK_RADIUS_MS;
+      // A cue counts once per 500 ms window, even beside stacked captions.
+      let previous = -1;
+      for (
+        let position = lowerBound(refStarts, lower);
+        position < refStarts.length && refStarts[position] <= mapped[index] + PEAK_RADIUS_MS;
+        position += 1
+      ) {
+        const bin = Math.floor((refStarts[position] - lower + PEAK_BIN_MS / 2) / PEAK_BIN_MS);
+        const end = Math.min(bin + 2, bins.length - 1);
+        for (let k = Math.max(bin - 2, previous + 1); k <= end; k += 1) bins[k] += 1;
+        previous = end;
+      }
+    }
+    let best = 0;
+    for (let k = 1; k < bins.length; k += 1) if (bins[k] > bins[best]) best = k;
+    const votes = bins[best];
+    if (votes < count * 0.3) return null;
+    if (bins.some((value, k) => Math.abs(k - best) >= 10 && value > votes - count * 0.05)) {
+      return null;
+    }
+    let last = Math.min(best + 9, bins.length - 1);
+    while (bins[last] !== votes) last -= 1;
+    return ((best + last) * PEAK_BIN_MS) / 2 - PEAK_RADIUS_MS;
+  });
+}
+
+/**
+ * Android contradictsGlobalFit: three windows in a row agree with the fit and three beside them are
+ * consistently far from it, so the subtitle belongs to a different cut. One window may be unclear.
+ */
+function contradictsGlobalFit(shifts) {
+  for (let start = 0; start <= shifts.length - 2 * MIN_WEAK_RUN; start += 1) {
+    if (shifts[start] == null) continue;
+    const startsAligned = Math.abs(shifts[start]) < MIN_STEP_MS;
+    let low = Infinity;
+    let high = -Infinity;
+    let seen = 0;
+    let missed = false;
+    for (let index = start; index < shifts.length; index += 1) {
+      const shift = shifts[index];
+      if (shift == null) {
+        if (missed) break;
+        missed = true;
+        continue;
+      }
+      if (seen < MIN_WEAK_RUN ? startsAligned : !startsAligned) {
+        if (Math.abs(shift) >= MIN_STEP_MS) break;
+      } else {
+        if (Math.abs(shift) < MIN_DISPLACEMENT_MS) break;
+        low = Math.min(low, shift);
+        high = Math.max(high, shift);
+        if (high - low > MAX_WEAK_SPREAD_MS) break;
+      }
+      seen += 1;
+      if (seen === 2 * MIN_WEAK_RUN) return true;
+    }
+  }
+  return false;
+}
+
+function lowerBound(values, value) {
+  let low = 0;
+  let high = values.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (values[mid] < value) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 /**
  * Local cut alignment, ported from Android AutoSyncLocalAlignment. When a
  * well-supported local delay contradicts the global affine fit, the target
@@ -675,6 +758,19 @@ export function validateAutoSyncLocalAlignment(
   timeline = null,
   { cancellationCheck = null } = {}
 ) {
+  let starts = null;
+  const checked = alignLocalCuts(referenceInput, targetInput, timeline, {
+    cancellationCheck,
+    onStarts: (refStarts, mapped) => {
+      starts = { refStarts, mapped };
+    }
+  });
+  if (checked !== timeline || !timeline?.confident || !starts) return checked;
+  if (!contradictsGlobalFit(tentativeShifts(starts.refStarts, starts.mapped))) return timeline;
+  return { ...timeline, confident: false, rejectReason: AUTO_SYNC_WEAK_CUT_REJECTION };
+}
+
+function alignLocalCuts(referenceInput, targetInput, timeline, { cancellationCheck, onStarts }) {
   if (!timeline) return timeline;
   const cueTimes = (cue) => {
     const startTimeMs =
@@ -710,17 +806,7 @@ export function validateAutoSyncLocalAlignment(
   const intercept = Number(timeline.interceptMs || 0) || 0;
   const refStarts = reference.map((cue) => cue.startTimeMs);
   const mapped = target.map((cue) => Math.round(cue.startTimeMs * scale + intercept));
-
-  const lowerBound = (values, value) => {
-    let low = 0;
-    let high = values.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if (values[mid] < value) low = mid + 1;
-      else high = mid;
-    }
-    return low;
-  };
+  onStarts(refStarts, mapped);
   const probeShift = (startIndex, endIndex) => {
     const toleranceMs = 15000;
     const binMs = 250;

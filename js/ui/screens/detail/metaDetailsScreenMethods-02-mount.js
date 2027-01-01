@@ -1,6 +1,5 @@
 import { detailShuffleSettings } from "./detailEpisodeShuffle.js";
 import { nextShuffleVisit } from "../../../core/player/episodeShuffle.js";
-/* eslint-disable no-unused-vars */
 import * as internals from "./metaDetailsScreenContext.js";
 
 export function createMetaDetailsScreenMethods02() {
@@ -46,7 +45,8 @@ export function createMetaDetailsScreenMethods02() {
       this.pendingHeroHoldTimer = null;
       this.streamChooserFocus = null;
       this.streamChooserLoadToken = 0;
-      this.isLoadingDetail = true;
+      // Leaving before the metadata arrives must not save the previous title's content for this one.
+      this.meta = null;
       this.detailLoadToken = (this.detailLoadToken || 0) + 1;
       this.cancelTraktCommentsRequest();
       this.libraryMembershipMutationToken = 0;
@@ -124,7 +124,6 @@ export function createMetaDetailsScreenMethods02() {
       if (this.hydrateFromRouteState(restoredRouteState, params)) {
         if (detailShuffleSettings(this).enabled || restoredRouteState?.episodeShuffleEnabled)
           this.nextEpisodeToWatch = this.computeNextEpisodeToWatch(this.resumeProgress);
-        this.isLoadingDetail = false;
         this.render(this.meta, this.pendingFocusRestore);
         const refreshToken = this.detailLoadToken;
         // Unlike Android's retained ViewModel, leaving Detail cancels its jobs.
@@ -193,7 +192,7 @@ export function createMetaDetailsScreenMethods02() {
           return;
         }
         console.warn("Detail background load failed", error);
-        this.renderError("Unable to load detail.");
+        this.renderError();
       });
     }
   };

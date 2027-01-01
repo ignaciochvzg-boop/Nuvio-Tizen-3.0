@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 
 export function createPlayerScreenMethods17() {
@@ -81,9 +80,7 @@ export function createPlayerScreenMethods17() {
           .join(" ")
       );
       const runtimeDetail = detail || eventErrorDetail || error?.message || error?.name || error?.errorText || error?.status || "";
-      const sourceLabel = [candidate?.addonName, candidate?.name || candidate?.title || candidate?.description, candidate?.id]
-        .filter(Boolean)
-        .join(" / ");
+      const sourceLabel = [candidate?.addonName, candidate?.name || candidate?.title || candidate?.description].filter(Boolean).join(" / ");
       const sourceType = [candidate?.mimeType, raw?.mimeType, candidate?.sourceType, raw?.sourceType, raw?.type].find(Boolean);
       const activeUrl =
         playbackUrl || this.activePlaybackUrl || candidate?.url || candidate?.externalUrl || raw?.url || raw?.externalUrl || "";
@@ -238,6 +235,15 @@ export function createPlayerScreenMethods17() {
       this.seekOverlayVisible = false;
       this.seekPreviewSeconds = null;
       this.pauseOverlayVisible = false;
+      // After the first frame the controls and these panels can be open. Android hides them all on an error.
+      this.closeStreamInfo?.({ restore: false });
+      this.closeChaptersPanel?.({ restoreFocus: false });
+      this.closeSubtitleSyncPanel?.();
+      this.closePartyModalDialog?.();
+      this.renderPartyPanel?.();
+      if (this.controlsVisible) {
+        this.setControlsVisible(false);
+      }
       this.updateLoadingVisibility();
       this.renderControlButtons();
       this.renderSourcesPanel();

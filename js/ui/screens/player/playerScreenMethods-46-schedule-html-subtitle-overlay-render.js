@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
 
 // The HTML subtitle overlay used to poll every 120 ms for the whole playback.
@@ -176,7 +175,12 @@ export function createPlayerScreenMethods46() {
       // ASS branch: fetch the raw body and render through ass.js when
       // detected. Native AVPlay subtitle handling cannot consume ASS text,
       // so the HTML overlay (or ass.js overlay) is the only presentation.
-      if (Environment.isWebOS() || (Environment.isTizen() && PlayerController.isUsingAvPlay?.())) {
+      if (
+        Environment.isWebOS() ||
+        PlayerController.video?.loadNativeSource ||
+        Environment.isVidaa?.() ||
+        (Environment.isTizen() && PlayerController.isUsingAvPlay?.())
+      ) {
         let raw = null;
         try {
           raw = await this.fetchSubtitleRawBody(sourceUrl, {

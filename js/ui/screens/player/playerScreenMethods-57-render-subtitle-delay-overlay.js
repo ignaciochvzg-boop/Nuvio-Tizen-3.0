@@ -1,5 +1,5 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./playerScreenContext.js";
+import { isAssSubtitle, convertAssBodyToVtt } from "../../../core/player/assSubtitle.js";
 
 export function createPlayerScreenMethods57() {
   const {
@@ -36,7 +36,7 @@ export function createPlayerScreenMethods57() {
               <div class="player-subtitle-delay-title">${escapeHtml(t("player_subtitle_delay", {}, "Subtitles Delay"))}</div>
               <div class="player-subtitle-delay-value" dir="ltr">${escapeHtml(formatSubtitleDelay(delayMs))}</div>
             </div>
-            <div class="player-subtitle-delay-slider focusable" data-subtitle-delay-focus="slider" tabindex="-1" role="slider" aria-valuemin="${SUBTITLE_DELAY_MIN_MS}" aria-valuemax="${SUBTITLE_DELAY_MAX_MS}" aria-valuenow="${delayMs}">
+            <div class="player-subtitle-delay-slider focusable" dir="ltr" data-subtitle-delay-focus="slider" tabindex="-1" role="slider" aria-valuemin="${SUBTITLE_DELAY_MIN_MS}" aria-valuemax="${SUBTITLE_DELAY_MAX_MS}" aria-valuenow="${delayMs}">
               <div class="player-subtitle-delay-slider-track"></div>
               <div class="player-subtitle-delay-slider-ticks" aria-hidden="true">
                 <span></span><span></span><span class="center"></span><span></span><span></span>
@@ -248,7 +248,10 @@ export function createPlayerScreenMethods57() {
           throw new Error("Subtitle body is empty");
         }
 
-        const parsedCues = this.parseSubtitleCues(raw.body)
+        const cueBody = isAssSubtitle(raw.body, { sourceUrl: subtitleUrl, contentType: raw.contentType })
+          ? convertAssBodyToVtt(raw.body)
+          : raw.body;
+        const parsedCues = this.parseSubtitleCues(cueBody)
           .map((cue) => ({
             startTimeMs: Math.max(0, Math.round(Number(cue.start || 0) * 1000)),
             endTimeMs: Math.max(0, Math.round(Number(cue.end || 0) * 1000)),

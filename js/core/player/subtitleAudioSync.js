@@ -155,6 +155,47 @@ export function createVideoAudioSpeechSampler(
   getVideo,
   { fftSize = 1024, sampleIntervalMs = DEFAULT_FRAME_INTERVAL_MS } = {}
 ) {
+  if (globalThis.__NUVIO_PLATFORM__ === "vega") {
+    let source = null;
+    let levels = [];
+    return {
+      isAvailable: () => Boolean(getVideo?.()?.canMeasureAudio?.()),
+      start() {
+        const video = getVideo?.();
+        if (!video?.canMeasureAudio?.()) return false;
+        source = video;
+        video.setAudioLevelListener((batch) => {
+          for (const frame of batch) {
+            const last = levels[levels.length - 1];
+            if (last && (frame.timeMs < last.timeMs || frame.timeMs - last.timeMs > 2000))
+              levels = [];
+            const previous = levels[levels.length - 1];
+            if (previous && frame.timeMs - previous.timeMs < sampleIntervalMs)
+              previous.rms = Math.max(previous.rms, frame.rms);
+            else levels.push({ ...frame });
+          }
+          if (levels.length > 36000) levels = levels.slice(-30000);
+        });
+        return true;
+      },
+      stop() {
+        source?.setAudioLevelListener(null);
+        source = null;
+      },
+      reset() {
+        levels = [];
+      },
+      frames() {
+        return levels.slice();
+      },
+      timeline() {
+        return buildSpeechActivityTimeline(levels);
+      },
+      hasUsableTimeline() {
+        return isUsableSpeechTimeline(this.timeline());
+      }
+    };
+  }
   let audioContext = null;
   let analyser = null;
   let sourceNode = null;

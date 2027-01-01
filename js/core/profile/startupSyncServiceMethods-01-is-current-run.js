@@ -1,4 +1,3 @@
-/* eslint-disable no-unused-vars */
 import * as internals from "./startupSyncService.js";
 import { Router } from "../../ui/navigation/routerState.js";
 import { PluginManager } from "../player/pluginManager.js";
@@ -138,13 +137,19 @@ export function createStartupSyncServiceMethods01() {
             this.foregroundPullPromise,
             this.watchStateInFlightPromise,
             this.libraryInFlightPromise,
-            this.addonPushPromise
+            this.addonPushPromise,
+            this.deferredSyncPromise
           ].filter((promise) => promise && typeof promise.then === "function")
         : [];
       this.started = false;
       this.runGeneration += 1;
       this.profileScopedSyncEnabled = false;
       this.pendingSyncRequest = null;
+      if (this.deferredSyncTimer) {
+        clearTimeout(this.deferredSyncTimer);
+        this.deferredSyncTimer = null;
+      }
+      this.deferredSyncPromise = null;
       this.lastPulledKey = null;
       this.lastPulledIncludedProfileSettings = false;
       this.lastPulledAtMs = 0;

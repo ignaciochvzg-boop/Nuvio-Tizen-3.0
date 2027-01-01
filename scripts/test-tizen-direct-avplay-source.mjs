@@ -124,6 +124,20 @@ const RESOLVE = "https://addon.example/resolve/rd/abc/1/movie.mkv";
 fetchPlan = "redirect-forbidden";
 assert.equal(await playSource(RESOLVE), RESOLVE);
 
+// 6b. A slow add-on (Android waits 15 s) still resolves: AVPlay cannot seek on
+// the redirect URL. Time runs 100 times faster here.
+{
+  const { fetch: plainFetch, setTimeout: realSetTimeout } = globalThis;
+  globalThis.setTimeout = (run, ms = 0, ...args) => realSetTimeout(run, ms / 100, ...args);
+  globalThis.fetch = async (...args) => {
+    await new Promise((resolve) => setTimeout(resolve, 9000));
+    return plainFetch(...args);
+  };
+  fetchPlan = "redirect";
+  assert.equal(await playSource(RESOLVE), CDN);
+  Object.assign(globalThis, { fetch: plainFetch, setTimeout: realSetTimeout });
+}
+
 // 7. A direct start is recorded as such so PlayerScreen can fall back...
 fetchPlan = "redirect";
 assert.equal(await playSource(CDN), CDN);
@@ -137,5 +151,23 @@ await PlayerController.play(CDN, { itemType: "movie", forceLocalProxy: true });
 assert.match(avplayUrl, /^http:\/\/127\.0\.0\.1:2710\/proxy\//);
 assert.equal(fetchCalls.length, 0);
 assert.deepEqual(PlayerController.lastTizenAvPlayRoute, { url: CDN, viaLocalProxy: true });
+
+// 9. A live HLS channel always reaches AVPlay through the proxy, which filters
+// playlists that do not follow the previous one (#2340). Other sources do not.
+const LIVE = "https://live.example/tv/a.m3u8";
+const HLS = "application/vnd.apple.mpegurl";
+PlayerController.isLivePlaybackItemType = (type) => type === "tv";
+await PlayerController.play(LIVE, {
+  itemType: "tv",
+  mediaSourceType: HLS,
+  forceEngine: "tizen-avplay"
+});
+assert.match(avplayUrl, /^http:\/\/127\.0\.0\.1:2710\/proxy\//);
+await PlayerController.play(LIVE, {
+  itemType: "movie",
+  mediaSourceType: HLS,
+  forceEngine: "tizen-avplay"
+});
+assert.equal(avplayUrl, LIVE);
 
 console.log("tizen direct avplay source tests passed");

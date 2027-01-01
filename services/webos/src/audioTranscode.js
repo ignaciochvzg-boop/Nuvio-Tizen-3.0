@@ -9,6 +9,9 @@ var fs = require("fs"),
   prepareCompatible = require("./audioTranscodeSource").prepareCompatible,
   createUnits = require("./audioTranscodeUnits").createUnits,
   planPrepare = require("./audioTranscodeUnits").planPrepare,
+  createReadAhead = require("./audioTranscodeUnits").createReadAhead,
+  createSourceRequest = require("./audioTranscodeUnits").createSourceRequest,
+  withRetry = require("./audioTranscodeUnits").withRetry,
   patches = require("./audioTranscodePatches"),
   reconcileDtsClock = require("./audioTranscodeClock").reconcileDtsClock;
 const BUFFER_BUDGET = 24 * 1024 * 1024;
@@ -16,6 +19,14 @@ const BUFFER_BUDGET = 24 * 1024 * 1024;
 // AVPlay to finish seeking, without converting an unbounded sparse cue range.
 const PREPARE_READ_AHEAD_MS = 15000;
 const PREPARE_MAX_AHEAD_MS = 60000;
+// The audio has ended after this many consecutive units without it that also
+// span this much time, so trailing video does not make the worker scan the rest
+// of the file. The count alone is not enough: at 100 Mb/s a unit is a Cluster of
+// a fraction of a second, and two in a row can hold only video (#2103).
+// shortcut: a longer audio gap is treated as the track end instead of a
+// discontinuity; raise the limit if such tracks must fail conversion.
+const EMPTY_INPUT_LIMIT = 2;
+const EMPTY_INPUT_MS = 5000;
 var source = null,
   meta = null,
   header = null,
@@ -23,6 +34,7 @@ var source = null,
   units = null,
   sessionId = "",
   requestContext = null,
+  mediaError = null,
   creation = 0;
 const waiters = new Set();
 let generation = 0,
@@ -40,8 +52,18 @@ const wait = () =>
       r();
     }, 250);
   });
-const fetchRange = (start, end, ctx) =>
-  t.requestRange(source.url, start, end, 8 * 1024 * 1024, 0, ctx || requestContext);
+const fetchRange = (start, end, context) => {
+  const request = source.request,
+    ctx = context || requestContext;
+  return withRetry(ctx, () => request(start, end, 8 * 1024 * 1024, ctx));
+};
+const sourceReader = (ctx) =>
+  createReadAhead(
+    (start, end) => fetchRange(start, end, ctx),
+    meta.cuesOffset,
+    // Tizen paces the conversion and serves prepared windows from small reads.
+    source.ahead === null
+  );
 async function unitFor(s, index) {
   if (s.units.has(index)) return s.units.get(index);
   if (index === 0) return null;
@@ -50,13 +72,17 @@ async function unitFor(s, index) {
   if (!s.unitLoads.has(index))
     s.unitLoads.set(
       index,
-      units.at(previous.end, s.requestContext).then((unit) => {
+      units.at(previous.end, s.requestContext, s.readAhead.peek).then((unit) => {
         if (s.cancelled) throw Error("cancelled");
         s.units.set(index, unit);
         return unit;
       })
     );
   return s.unitLoads.get(index);
+}
+async function prepareUnit(s, index) {
+  const unit = await unitFor(s, index);
+  return unit && (index === 0 || unit.timeMs < s.prepareUntilMs) ? unit : null;
 }
 function contextBytes(s) {
   let total = 0;
@@ -109,12 +135,24 @@ async function context(s, index) {
   while (contextBytes(s) + cacheBytes(s) + bytes > BUFFER_BUDGET) {
     if (evict(s)) continue;
     // An active prepared-window response frees its units as it serves them.
-    if (!Number.isFinite(s.preparedProtectFrom)) throw Error("buffer-budget");
+    // A unit read early for the worker waits until the current one is served.
+    if (!Number.isFinite(s.preparedProtectFrom) && index <= s.index) throw Error("buffer-budget");
     await wait();
     if (s.cancelled) throw Error("cancelled");
+    if (s.contexts.has(index)) return s.contexts.get(index);
   }
-  const promise = fetchRange(unit.start, end, s.requestContext).then((r) =>
-    mkv.parse(r.buffer, unit.start, s.trackNumber, source.format, source.sampleRate)
+  const read = s.readAhead.covers(unit)
+    ? s.readAhead.read(unit.start, end)
+    : fetchRange(unit.start, end, s.requestContext).then((r) => r.buffer);
+  const promise = read.then((buffer) =>
+    mkv.parse(
+      buffer,
+      unit.start,
+      s.trackNumber,
+      source.format,
+      source.sampleRate,
+      source.spareTracks
+    )
   );
   promise.bytes = bytes;
   s.contexts.set(index, promise);
@@ -128,17 +166,27 @@ function createGeneration(unit) {
   // A new generation starts where the player reads. Tizen AVPlay blocks the
   // page while it seeks, so /control cannot report that position first.
   playhead = unit.timeMs / 1000;
+  // Every seek starts a generation: a new connection each time added its
+  // handshakes to the wait.
+  const requests = t.createRangeRequestContext(source.agents);
   session = {
-    requestContext: { cancelled: false, requests: new Set() },
+    requestContext: requests,
+    readAhead: sourceReader(requests),
     g: ++generation,
     index: 0,
     nextInput: 0,
     units: new Map([[0, unit]]),
     unitLoads: new Map(),
     contexts: new Map(),
+    silent: new Set(),
+    emptyInputs: 0,
+    emptyMs: 0,
+    startMs: unit.timeMs,
+    emptyLimit: cues.length && unit.start === cues[0].start ? Infinity : EMPTY_INPUT_LIMIT,
     raw: [],
     rawCursor: 0,
     frames: [],
+    previousFrame: null,
     partial: Buffer.alloc(0),
     frameIndex: 0,
     wanted: 0,
@@ -149,6 +197,7 @@ function createGeneration(unit) {
     processed: 0,
     cache: new Map(),
     pinned: new Set(),
+    seekReaders: 0,
     preparedProtectFrom: Infinity,
     error: null,
     conversions: new Map(),
@@ -161,14 +210,24 @@ function createGeneration(unit) {
   wake();
   return session;
 }
+async function noteEmptyInput(s, index) {
+  const unit = await unitFor(s, index);
+  s.emptyInputs++;
+  if (unit) s.emptyMs = unit.timeMs - (s.expectedPts === null ? s.startMs : s.expectedPts);
+}
 async function input(s) {
   while (!s.cancelled) {
-    // A prepared Tizen seek holds the worker until AVPlay has settled, so it
-    // cannot consume the converted cache or chase the next generation early.
-    if (s.seekHold) {
+    // A seek can only settle after AVPlay receives the bytes it is waiting
+    // for. Keep the worker held unless a Range needs the next contiguous unit.
+    if (s.seekHold && s.seekReaders === 0) {
       await wait();
       continue;
     }
+    if (
+      s.emptyInputs >= (s.anchor === null ? s.emptyLimit : EMPTY_INPUT_LIMIT) &&
+      s.emptyMs >= EMPTY_INPUT_MS
+    )
+      return Buffer.alloc(0);
     if (s.raw.length) {
       // Each worker request is a synchronous round trip (on Tizen 5.0 through
       // the page thread), so hand over large chunks.
@@ -199,9 +258,22 @@ async function input(s) {
       continue;
     }
     const inputIndex = s.nextInput++;
+    if (s.silent.has(inputIndex)) {
+      await noteEmptyInput(s, inputIndex);
+      continue;
+    }
     const ctx = await context(s, inputIndex);
     if (s.cancelled) throw Error("cancelled");
     if (!ctx) return Buffer.alloc(0);
+    if (ctx.first === null) {
+      s.silent.add(inputIndex);
+      await noteEmptyInput(s, inputIndex);
+      // Looking further ahead must not use up the buffer: read it again later.
+      if (s.emptyInputs > EMPTY_INPUT_LIMIT && inputIndex > s.index) s.contexts.delete(inputIndex);
+      continue;
+    }
+    s.emptyInputs = 0;
+    s.emptyMs = 0;
     if (source.format === "dts") {
       await reconcileDtsClock(s, inputIndex, ctx, (i) => context(s, i));
       wake();
@@ -224,6 +296,21 @@ async function input(s) {
   }
   throw Error("cancelled");
 }
+// The last frames of a unit need audio of the next one to be encoded. For the unit
+// the player waits for after a start or a seek, leave them to the next unit, which
+// stores them with their own timestamps, instead of waiting for its download. A short
+// unit without room for them passes them on, as they are, to the one after it.
+// Tizen converts the whole window before it seeks, so it has nothing to gain.
+const FIRST_UNIT_SPARE_FRAMES = 3;
+function sparedFrames(ctx, unit) {
+  const blocks = ctx.slots.filter((slot) => !slot.crc && !slot.drop).length;
+  return source.format === "dts" &&
+    source.ahead === null &&
+    unit.end < meta.cuesOffset &&
+    blocks >= FIRST_UNIT_SPARE_FRAMES * 8
+    ? FIRST_UNIT_SPARE_FRAMES
+    : 0;
+}
 async function buildConverted(s, index) {
   if (s.cache.has(index)) return s.cache.get(index);
   if (index !== s.index) throw Error("noncontiguous");
@@ -243,58 +330,95 @@ async function buildConverted(s, index) {
   const ctx = await context(s, index);
   while (!s.cancelled) {
     if (s.error) throw Error(s.error);
-    if (source.format === "dts" && !ctx.clockReady) {
-      await wait();
-      continue;
-    }
-    if (s.anchor !== null) {
-      const wanted = Math.max(0, Math.ceil((ctx.last - s.anchor - 0.5) / 32) - s.frameIndex);
+    let out = ctx.b;
+    if (ctx.first !== null) {
+      if (source.format === "dts" && !ctx.clockReady) {
+        await wait();
+        continue;
+      }
+      if (s.anchor === null) {
+        await wait();
+        continue;
+      }
+      const spare = index === 0 ? sparedFrames(ctx, unit) : 0;
+      let wanted = Math.max(0, Math.ceil((ctx.last - s.anchor - 0.5) / 32) - s.frameIndex - spare);
       // /output must keep accepting frames until this unit's demand is met.
       if (wanted * source.frameBytes > 8 * 1024 * 1024) throw Error("frame-budget");
       s.wanted = wanted;
-      if (s.frames.length >= wanted) {
-        const converted = mkv.project(
-          ctx,
+      if (s.frames.length < wanted) {
+        await wait();
+        continue;
+      }
+      ctx.previousFrame = s.previousFrame;
+      let passedOn = 0;
+      const project = (parsed) =>
+        mkv.project(
+          parsed,
           s.frames.slice(0, wanted),
           s.anchor,
           s.frameIndex,
           source.frameBytes,
           source.format === "flac"
         );
-        if (converted.used !== wanted) throw Error("slot-capacity");
-        s.frames.splice(0, converted.used);
-        s.frameIndex += converted.used;
-        s.wanted = 0;
-        const stored = s.compact ? patches.compact(ctx, converted.out) : converted.out;
-        s.cache.set(index, stored);
-        pruneCache(s);
-        s.contexts.delete(index);
-        s.unitLoads.delete(index);
-        if (index >= 4 && !s.pinned.has(index - 4) && !s.cache.has(index - 4))
-          s.units.delete(index - 4);
-        s.processed++;
-        s.index++;
-        if (s.compact && s.prepareUnits) {
-          const next = s.prepareUnits[s.index];
-          const next2 = s.prepareUnits[s.index + 1];
-          // Stop before a unit that would not leave room for the worker to
-          // load the next units and resume, or after the whole planned seek
-          // window is converted.
-          const nextBytes = next ? next.end - next.start : 0;
-          // The unit after the planned window is bounded by the 8 MiB unit limit.
-          const reserve =
-            nextBytes +
-            (next2 ? next2.end - next2.start : next ? Math.max(nextBytes, 8 * 1024 * 1024) : 0);
-          if (!next || cacheBytes(s) + Math.max(contextBytes(s), reserve) > BUFFER_BUDGET) {
-            s.seekHold = true;
-            s.prepareEnd = s.index;
+      let converted;
+      try {
+        while (!converted) {
+          try {
+            converted = project(ctx);
+          } catch (error) {
+            if (error.message !== "slot-capacity" || !s.sparedFrames || !wanted) throw error;
+            s.sparedFrames--;
+            wanted--;
+            passedOn++;
           }
         }
-        wake();
-        return stored;
+      } catch (error) {
+        if (error.message !== "slot-capacity" || !source.lastResortTracks.length) throw error;
+        // The DTS blocks around the TrueHD ones leave no piece large enough.
+        const joined = mkv.parse(
+          ctx.b,
+          unit.start,
+          s.trackNumber,
+          source.format,
+          source.sampleRate,
+          source.lastResortTracks
+        );
+        joined.previousFrame = s.previousFrame;
+        converted = project(joined);
       }
+      if (converted.used !== wanted) throw Error("slot-capacity");
+      s.previousFrame = s.frames.splice(0, converted.used).pop() || s.previousFrame;
+      s.frameIndex += converted.used;
+      s.sparedFrames = spare || passedOn;
+      s.wanted = 0;
+      out = converted.out;
     }
-    await wait();
+    if (ctx.first === null) s.silent.add(index);
+    const stored = s.compact ? patches.compact(ctx, out) : out;
+    s.cache.set(index, stored);
+    pruneCache(s);
+    s.contexts.delete(index);
+    s.unitLoads.delete(index);
+    if (index >= 4 && !s.pinned.has(index - 4) && !s.cache.has(index - 4))
+      s.units.delete(index - 4);
+    s.processed++;
+    s.index++;
+    if (s.compact) {
+      const next = await prepareUnit(s, s.index);
+      const next2 = next && (await prepareUnit(s, s.index + 1));
+      // Stop before a unit that would not leave room for the worker to
+      // load the next units and resume, or after the whole planned seek
+      // window is converted.
+      const nextBytes = next ? next.end - next.start : 0;
+      // The unit after the planned window is bounded by the 8 MiB unit limit.
+      const reserve =
+        nextBytes +
+        (next2 ? next2.end - next2.start : next ? Math.max(nextBytes, 8 * 1024 * 1024) : 0);
+      if (!next || cacheBytes(s) + Math.max(contextBytes(s), reserve) > BUFFER_BUDGET)
+        s.seekHold = true;
+    }
+    wake();
+    return stored;
   }
   throw Error("cancelled");
 }
@@ -322,10 +446,11 @@ function cors(res) {
 }
 // Serve a unit prepared for a Tizen seek: the source bytes supply video and
 // other tracks, the compact patch pool supplies the converted audio blocks.
-async function writePreparedUnit(s, unit, entry, startPos, endPos, write, isClosed) {
-  const source = await fetchRange(unit.start, unit.end - 1, s.requestContext);
+async function writePreparedUnit(s, unit, entry, startPos, endPos, write, isClosed, reader) {
+  const buffer = reader.covers(unit)
+    ? await reader.read(unit.start, unit.end - 1)
+    : (await fetchRange(unit.start, unit.end - 1, s.requestContext)).buffer;
   if (isClosed()) return;
-  const buffer = source.buffer;
   if (buffer.length < unit.end - unit.start) throw Error("source-range");
   const from = startPos - unit.start;
   const to = endPos - unit.start + 1;
@@ -339,6 +464,7 @@ async function writePreparedUnit(s, unit, entry, startPos, endPos, write, isClos
 }
 async function handleRequest(req, res) {
   let operationSession = session;
+  const operationContext = requestContext;
   cors(res);
   // url.parse: the Tizen 5.0 service runs Node 4.4.3, which has no URL class.
   const u = parseUrl(req.url, true);
@@ -369,7 +495,7 @@ async function handleRequest(req, res) {
                 contexts: session.contexts.size,
                 clockCorrections: session.clockCorrections
               }
-            : { g: 0 }
+            : { g: 0, mediaError: mediaError }
         )
       );
     }
@@ -381,34 +507,20 @@ async function handleRequest(req, res) {
       const time = Number(u.query.time);
       if (!Number.isFinite(time) || time < 0) throw Error("prepare-time");
       const ctx = requestContext;
-      const planned = await planPrepare(
-        cues,
-        meta.cuesOffset,
-        units,
-        time * 1000,
-        ctx,
-        PREPARE_READ_AHEAD_MS,
-        PREPARE_MAX_AHEAD_MS
-      );
+      const plan = planPrepare(cues, time * 1000, PREPARE_READ_AHEAD_MS, PREPARE_MAX_AHEAD_MS);
+      const first = plan && (await units.at(plan.start, ctx));
       if (ctx.cancelled || requestContext !== ctx) throw Error("cancelled");
-      if (!planned.length) throw Error("prepare-units");
-      const s = createGeneration(planned[0]);
+      if (!first) throw Error("prepare-units");
+      const s = createGeneration(first);
       operationSession = s;
-      s.prepareUnits = planned;
-      s.prepareEnd = planned.length;
+      s.prepareUntilMs = plan.untilMs;
       s.compact = true;
-      for (let i = 0; i < planned.length; i++) {
-        if (s.seekHold) break;
-        const unit = await unitFor(s, i);
-        if (!unit) break;
+      for (let i = 0; !s.seekHold && (await prepareUnit(s, i)); i++) {
         s.pinned.add(i);
         await converted(s, i);
       }
       s.compact = false;
-      if (!s.seekHold) {
-        s.seekHold = true;
-        s.prepareEnd = s.index;
-      }
+      s.seekHold = true;
       res.setHeader("Content-Type", "application/json");
       return res.end(JSON.stringify({ g: s.g }));
     }
@@ -590,6 +702,7 @@ async function handleRequest(req, res) {
     }
     operationSession = s;
     mediaSession = s;
+    let reader = null;
     while (pos <= end && !closed && pos < meta.cuesOffset) {
       const unit = s.units.get(index);
       const cached = s.cache.get(index);
@@ -597,7 +710,8 @@ async function handleRequest(req, res) {
         if (!unit || pos < unit.start || pos >= unit.end) throw Error("offset");
         s.preparedProtectFrom = index;
         const unitEnd = Math.min(end, unit.end - 1);
-        await writePreparedUnit(s, unit, cached, pos, unitEnd, write, () => closed);
+        reader = reader || sourceReader(s.requestContext);
+        await writePreparedUnit(s, unit, cached, pos, unitEnd, write, () => closed, reader);
         pos = unitEnd + 1;
         index++;
         s.preparedProtectFrom = index;
@@ -605,9 +719,37 @@ async function handleRequest(req, res) {
         continue;
       }
       s.preparedProtectFrom = Infinity;
+      let endSeekRead;
+      if (
+        source.format === "dts" &&
+        source.ahead !== null &&
+        s.seekHold &&
+        !s.compact &&
+        !s.cancelled &&
+        !closed &&
+        !cached &&
+        index === s.index
+      ) {
+        s.seekReaders++;
+        endSeekRead = () => {
+          res.removeListener("close", endSeekRead);
+          s.seekReaders--;
+          endSeekRead = null;
+          wake();
+        };
+        res.once("close", endSeekRead);
+      }
       wake();
-      const b = await converted(s, index);
+      let b;
+      try {
+        b = await converted(s, index);
+      } finally {
+        if (endSeekRead) endSeekRead();
+      }
       if (closed) break;
+      // The unit was converted for a seek still being prepared: only its audio is
+      // kept, so serve it from the cache like the other prepared units (#2103).
+      if (b.prepared) continue;
       const offset = pos - s.units.get(index).start;
       if (offset < 0 || offset > b.length) throw Error("offset");
       const len = Math.min(b.length - offset, end - pos + 1);
@@ -634,7 +776,9 @@ async function handleRequest(req, res) {
     ) {
       session.error = e.message;
       wake();
-    }
+    } else if (!session && operationContext && operationContext === requestContext)
+      // No generation holds the error yet: keep the reason for /control.
+      mediaError = e.message;
     // A read aborted because a newer generation replaced this one (Node 4
     // reports the abort as "socket hang up") is superseded, not a failure.
     const superseded =
@@ -642,7 +786,8 @@ async function handleRequest(req, res) {
       e.message === "cancelled" ||
       Boolean(operationSession && operationSession.cancelled);
     if (!res.headersSent) res.writeHead(superseded ? 409 : 500);
-    res.end();
+    // The page logs why a seek could not be prepared.
+    res.end(u.pathname === "/prepare" ? JSON.stringify({ errorText: e.message }) : undefined);
   }
 }
 
@@ -656,7 +801,9 @@ function stop(id) {
   session = null;
   if (requestContext) t.cancelRequestContext(requestContext);
   requestContext = null;
+  mediaError = null;
   wake();
+  if (source && source.agents) t.destroyRangeAgents(source.agents);
   source = null;
   meta = null;
   header = null;
@@ -692,13 +839,18 @@ async function createSession(options) {
   // webOS window. Without it (webOS) the conversion is not paced by the playhead.
   const ahead = Number(options.ahead);
   source = {
-    url: options.url,
+    request: createSourceRequest(options.url, t.requestRange, prepared.resolvedUrl),
+    agents: t.createRangeAgents(),
     passthrough: Boolean(options.compatible),
     trackNumber: prepared.trackNumber,
     format: prepared.format,
     frameBytes: (prepared.bitrate || 640) * 4,
     sampleRate: prepared.sampleRate || 48000,
     codecPrivate: prepared.codecPrivate || null,
+    // AVPlay hides these tracks; webOS may list them, so their blocks stay as
+    // long as the conversion can do without them (#2562).
+    spareTracks: Number.isFinite(ahead) ? prepared.spareTracks : [],
+    lastResortTracks: Number.isFinite(ahead) ? [] : prepared.spareTracks,
     ahead: Number.isFinite(ahead) ? (ahead >= 8 && ahead <= 120 ? ahead : 8) : null
   };
   meta = prepared.meta;
@@ -711,6 +863,8 @@ async function createSession(options) {
     id: sessionId,
     path: "/audio-transcode/" + sessionId,
     trackIndex: prepared.trackIndex,
+    listedIndex: prepared.listedIndex,
+    listedCount: prepared.listedCount,
     downmix: prepared.downmix,
     format: prepared.format,
     bitrate: prepared.bitrate

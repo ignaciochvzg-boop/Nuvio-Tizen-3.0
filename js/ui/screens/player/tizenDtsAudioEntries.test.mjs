@@ -15,6 +15,7 @@ const { PlayerController } = await import("../../../core/player/playerController
 const { createPlayerScreenMethods40 } =
   await import("./playerScreenMethods-40-wait-for-initial-embedded-track-bootstrap.js");
 const {
+  applyTizenConvertibleAudioTrack,
   withTizenConvertibleAudioEntries,
   findTizenAvPlayAudioTrackIndex,
   isHiddenTizenConvertibleAudioTrack,
@@ -22,6 +23,8 @@ const {
 } = await import("./tizenDtsAudioEntries.js");
 const { resetTizenCapabilitiesCache } =
   await import("../../../platform/tizen/tizenCapabilities.js");
+const { localMediaTracksRepository } =
+  await import("../../../data/repository/localMediaTracksRepository.js");
 
 // The issue #1645 layout: DTS original first, AC3 commentary second. AVPlay on
 // a TV without DTS lists only the commentary, renumbered after the video track.
@@ -81,6 +84,26 @@ test("marks a pending conversion as the selection", () => {
     withTizenConvertibleAudioEntries(screen, avplayEntries).map((entry) => entry.selected),
     [false, true]
   );
+});
+
+test("lists every source track while AVPlay is still opening the file", () => {
+  const list = () =>
+    withTizenConvertibleAudioEntries(screen, []).map((entry) => [
+      entry.embeddedAudioTrackIndex,
+      entry.selected,
+      entry.canTryAudioConversion
+    ]);
+  withPlayback({ tracks: [] });
+  assert.deepEqual(list(), [
+    [0, false, true],
+    [1, false, false]
+  ]);
+  // Going back to the original file after a conversion.
+  withPlayback({ tracks: [], state: { targetIndex: 1, preparing: true } });
+  assert.deepEqual(list(), [
+    [0, false, true],
+    [1, true, false]
+  ]);
 });
 
 test("keeps the source list while AVPlay plays the converted file", () => {
@@ -146,5 +169,63 @@ test("leaves the AVPlay list untouched without a hidden DTS or TrueHD track", ()
     assert.equal(withTizenConvertibleAudioEntries(screen, avplayEntries), avplayEntries);
   } finally {
     globalThis.Worker = previousWorker;
+  }
+});
+
+test("picking the converted track that already plays does not convert it again", () => {
+  const mediaUrl = "http://127.0.0.1:2715/audio-transcode/x/media.mkv";
+  withPlayback({ tracks: [commentary], state: { targetIndex: 0, mediaUrl }, avplayUrl: mediaUrl });
+  const restarted = [];
+  const original = PlayerController.setTizenAudioTrackWithDtsConversion;
+  PlayerController.setTizenAudioTrackWithDtsConversion = ({ embeddedIndex }) =>
+    restarted.push(embeddedIndex) > 0;
+  const host = {
+    ...screen,
+    getEmbeddedAudioTrackByEmbeddedIndex: (index) => embeddedAudioTracks[index],
+    invalidateTrackDialogCaches() {},
+    refreshTrackDialogs() {}
+  };
+  const pick = (index) =>
+    applyTizenConvertibleAudioTrack(host, {
+      embeddedAudioTrackIndex: index,
+      canTryAudioConversion: index === 0
+    });
+  try {
+    assert.equal(pick(0), true);
+    assert.deepEqual(restarted, []);
+    pick(1);
+    PlayerController.tizenDtsAudioState.fallingBack = true;
+    pick(0);
+    assert.deepEqual(restarted, [1, 0]);
+  } finally {
+    PlayerController.setTizenAudioTrackWithDtsConversion = original;
+  }
+});
+
+test("a failed track read keeps the names already known", async () => {
+  const probeUrl = "http://source/movie.mkv";
+  const host = {
+    ...createPlayerScreenMethods40(),
+    embeddedAudioTracks,
+    embeddedSubtitleTracks: [],
+    lastEmbeddedTrackProbeUrl: probeUrl,
+    getTrackProbeUrl: () => probeUrl,
+    getCurrentStreamFilenameHint: () => "",
+    canDiscoverEmbeddedSubtitleTracks: () => true,
+    canDiscoverEmbeddedAudioTracks: () => true,
+    normalizeEmbeddedSubtitleTracks: () => [],
+    normalizeEmbeddedAudioTracks: () => [],
+    maybeReapplyTizenStartupAudioPreference: () => false,
+    warmBitmapSubtitleSharedResources() {},
+    refreshTrackDialogs() {}
+  };
+  const getTracks = localMediaTracksRepository.getTracks;
+  localMediaTracksRepository.getTracks = async () => [];
+  try {
+    await host.loadEmbeddedSubtitleTracks();
+    assert.equal(host.embeddedAudioTracks, embeddedAudioTracks);
+    assert.equal(host.embeddedAudioLoading, false);
+  } finally {
+    localMediaTracksRepository.getTracks = getTracks;
   }
 });

@@ -9,7 +9,7 @@ import {
   captureManualWatched,
   finishManualWatched
 } from "../mediaserver/manualServerWatched.js";
-import { WatchedItemsStore } from "../local/watchedItemsStore.js";
+import { WatchedItemsStore, limitWatchedItems } from "../local/watchedItemsStore.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
 import { TraktSettingsStore, WatchProgressSource } from "../local/traktSettingsStore.js";
 import { SimklAuthStore } from "../local/simklAuthStore.js";
@@ -146,10 +146,59 @@ function mergeTraktHistoryBodies(bodies = []) {
   };
 }
 
+/**
+ * Android TraktHistoryService.withoutWatchedEpisodes: Trakt adds a play for every episode it gets,
+ * so several marks at once send only the ones it does not have. A paused episode is still sent.
+ * `items` are in Trakt's numbering.
+ */
+async function withoutWatchedTraktEpisodes(items) {
+  let shows, playback;
+  try {
+    [shows, playback] = await Promise.all([
+      TraktAuthService.fetchWatchedShows(),
+      TraktAuthService.fetchPlaybackState({ limit: 250 })
+    ]);
+  } catch (error) {
+    console.warn("Trakt watched lookup before a batch mark failed", error);
+    return items;
+  }
+  const byContentId = new Map();
+  const stateOf = (item) => {
+    if (!byContentId.has(item.contentId)) {
+      const matches = shows.filter((show) => watchedItemsShareIdentity(show, item));
+      const paused = playback.filter(
+        (row) => row.type === "episode" && watchedItemsShareIdentity(row, item)
+      );
+      const watched =
+        matches.length === 1 ? [...matches[0].seasons, ...(matches[0].specials || [])] : [];
+      byContentId.set(item.contentId, {
+        watched: new Set(
+          watched.flatMap((season) =>
+            season.episodes.map((episode) => `${season.number}:${episode.number}`)
+          )
+        ),
+        paused: new Set(paused.map((row) => `${row.seasonNumber}:${row.episodeNumber}`))
+      });
+    }
+    return byContentId.get(item.contentId);
+  };
+  return items.filter((item) => {
+    if (item.season == null || item.episode == null) return true;
+    const key = `${Number(item.season)}:${Number(item.episode)}`;
+    const state = stateOf(item);
+    return state.paused.has(key) || !state.watched.has(key);
+  });
+}
+
 async function writeTraktHistoryBatch(items = [], remove = false) {
+  const profileId = activeProfileId();
   const bodies = [];
   // Episode marks are stored in the add-on's numbering; Trakt expects its own.
-  const mappedItems = await TraktEpisodeMappingService.remapItemsToTrakt(items).catch(() => []);
+  let mappedItems = await TraktEpisodeMappingService.remapItemsToTrakt(items).catch(() => []);
+  if (!remove && items.length > 1 && mappedItems.length) {
+    mappedItems = await withoutWatchedTraktEpisodes(mappedItems);
+    if (activeProfileId() !== profileId) return;
+  }
   (Array.isArray(mappedItems) ? mappedItems : []).forEach((item) => {
     try {
       bodies.push(traktHistoryBody(item));
@@ -389,61 +438,6 @@ function toTraktWatchedShowEpisodeItems(show = {}) {
   return items;
 }
 
-function watchedEpisodeRank(item = {}) {
-  return Number(item.season || 0) * 100000 + Number(item.episode || 0);
-}
-
-function byWatchedAtDescending(left, right) {
-  return Number(right?.watchedAt || 0) - Number(left?.watchedAt || 0);
-}
-
-/**
- * Trims a watched list to `limit` without dropping any title from it.
- *
- * The list is one entry per watched episode, in whatever order the tracker returned its library.
- * A handful of long-running series can therefore spend the whole budget before the rest is even
- * reached: a 1284-entry Simkl account projects to ~9000 episodes, and a plain slice at 2000 kept
- * only 81 of its 539 series - chosen by Simkl's ordering, not by anything the viewer did. Next Up
- * seeds from this list, so those series simply vanish from Continue Watching.
- *
- * Keeping the furthest-watched episode of every title first means each one stays represented, which
- * is all Next Up needs from it. The remaining budget then goes to the most recent episodes, which is
- * what the watched badges read.
- */
-function limitWatchedItems(items, limit) {
-  const all = Array.isArray(items) ? items : [];
-  const max = Math.max(0, Number(limit || 0));
-  if (max === 0) {
-    return [];
-  }
-  if (!Number.isFinite(max) || all.length <= max) {
-    return all;
-  }
-
-  const furthestByContent = new Map();
-  all.forEach((item) => {
-    const contentId = String(item?.contentId || "")
-      .trim()
-      .toLowerCase();
-    if (!contentId) return;
-    const existing = furthestByContent.get(contentId);
-    const itemRank = watchedEpisodeRank(item);
-    const existingRank = watchedEpisodeRank(existing);
-    if (
-      !existing ||
-      itemRank > existingRank ||
-      (itemRank === existingRank && Number(item?.watchedAt || 0) > Number(existing?.watchedAt || 0))
-    ) {
-      furthestByContent.set(contentId, item);
-    }
-  });
-
-  const furthest = Array.from(furthestByContent.values()).sort(byWatchedAtDescending);
-  const kept = new Set(furthest);
-  const rest = all.filter((item) => !kept.has(item)).sort(byWatchedAtDescending);
-  return [...furthest, ...rest].slice(0, max);
-}
-
 const watchedItemsSyncTimers = new Map();
 const watchedItemsSyncInFlightByProfile = new Map();
 let watchedItemsSyncGeneration = 0;
@@ -681,7 +675,7 @@ class WatchedItemsRepository {
         limit
       );
     }
-    if (!shouldUseSimkl()) return local.slice(0, limit);
+    if (!shouldUseSimkl()) return limitWatchedItems(local, limit);
     const remote = await SimklSyncService.getWatchedItems().catch(() => []);
     const remoteKeys = new Set(remote.flatMap(watchedIdentityKeys));
     return limitWatchedItems(
